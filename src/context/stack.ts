@@ -1,6 +1,7 @@
 // Detects the stack and the real build/test commands from manifest files.
 import { discoverMcpServers } from './ecosystem.ts'
 import { readText } from './files.ts'
+import { redactSecrets } from './secrets.ts'
 
 const truncate = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text)
 
@@ -26,7 +27,8 @@ function packageJson(text: string, files: Set<string>): string[] {
     if (scripts.length > 0) {
       out.push(`Scripts (run with "${manager} run <name>"):`)
       for (const [name, command] of scripts.slice(0, 25)) {
-        out.push(`  ${name}: ${truncate(command, 120)}`)
+        // A script is a command line and can carry a token (`--token=…`): masked, then cut.
+        out.push(`  ${name}: ${truncate(redactSecrets(String(command)), 120)}`)
       }
     }
   } catch {
@@ -54,7 +56,8 @@ function tomlSection(text: string, section: string, maxLines = 25): string | nul
       break
     }
     if (line.trim()) {
-      body.push(`  ${line.trim()}`)
+      // A dependency's address can carry a sign-in part, a setting a token.
+      body.push(`  ${redactSecrets(line.trim())}`)
     }
   }
   return body.length > 0 ? `[${section}]\n${body.join('\n')}` : null
@@ -79,11 +82,11 @@ export async function detectStack(root: string, fileList: string[]): Promise<str
     }
   } else if (files.has('requirements.txt')) {
     const reqs = (await read('requirements.txt')) ?? ''
-    out.push(`Python requirements: ${reqs.split(/\r?\n/).map((l) => l.split(/[=<>~ ]/)[0]).filter(Boolean).slice(0, 25).join(', ')}`)
+    out.push(`Python requirements: ${reqs.split(/\r?\n/).map((l) => redactSecrets(l).split(/[=<>~ ]/)[0]).filter(Boolean).slice(0, 25).join(', ')}`)
   }
 
   const gomod = await read('go.mod')
-  if (gomod) out.push(`Go module: ${gomod.split(/\r?\n/).slice(0, 3).join(' | ')} (test: go test ./...)`)
+  if (gomod) out.push(`Go module: ${gomod.split(/\r?\n/).slice(0, 3).map(redactSecrets).join(' | ')} (test: go test ./...)`)
 
   const cargo = await read('Cargo.toml')
   if (cargo) {

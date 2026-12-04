@@ -23,16 +23,16 @@ import {
   readCapabilityBody,
   type ScopedRule
 } from './ecosystem.ts'
-import { compilePatterns, isBinaryPath, isExcluded, isSensitive, readText, snippet, treeSummary, walkAgentDirs, walkFiles } from './files.ts'
+import { compilePatterns, isAgentConfig, isBinaryPath, isExcluded, isSensitive, readText, snippet, treeSummary, walkAgentDirs, walkFiles } from './files.ts'
 import { changedPaths, gitDiff, gitFiles, gitGrep, gitGrepCount, gitLog, gitStatus, isGitRepo, statusLinePaths } from './git.ts'
 import { readProjectRules } from './instructions.ts'
 import { contentScores, scoreFiles, weightedKeywords } from './relevance.ts'
 import { detectStack } from './stack.ts'
-import { agentsSummary, MAX_SESSIONS, otherAgents, readSession, SESSION_LINES } from './agents.ts'
+import { agentsSummary, MAX_SESSIONS, otherAgents, readSession, SESSION_LINES, type RunWorkspace } from './agents.ts'
 import { redactCode, redactSecrets } from './secrets.ts'
 import { agentActivity, savedFiles } from './activity.ts'
 import { forgetTerminal, learnTerminal, loadTerminals, workspacesOfTerminals } from './terminals.ts'
-import { namesWorkspace, workspaceTitle } from '../workspaces.ts'
+import { namesWorkspace, pathInWorkspaceId, workspaceTitle } from '../workspaces.ts'
 
 export type ContextItem = ContextItemView & { content: string }
 
@@ -64,8 +64,8 @@ export type GatherOptions = {
   exclude: Set<string>
   extraFiles: string[]
   excludePatterns: string
-  /** Max level: asks a model to pick files from the tree. */
-  pickFiles?: (tree: string[], prompt: string) => Promise<string[]>
+  /** Max level: asks a model to pick files from the tree. `by` names the model that picked them, for the step's line. */
+  pickFiles?: (tree: string[], prompt: string) => Promise<string[] | { paths: string[]; by?: string }>
   /** Privacy switches: no git commands, no terminal output. */
   allowGit?: boolean
   allowTerminal?: boolean
@@ -142,9 +142,20 @@ function fittingWorkspace(workspaces: readonly Workspace[], id: string, focused:
 }
 
 /**
+ * Whether Orca named the focused workspace by an id of its own, in one of the two shapes its
+ * workspace ids have (`identity:…`, `…::<path>`): a listed workspace answers to such an id or does
+ * not (`namesWorkspace`). An id of any other shape says nothing either way.
+ */
+function namedByOrca(focused: Focused): boolean {
+  const id = typeof focused.workspaceId === 'string' ? focused.workspaceId : ''
+  return id.startsWith('identity:') || pathInWorkspaceId(id) !== null
+}
+
+/**
  * The focused workspace's entry in workspace.list. Orca gives the focus only a name and a branch,
  * so it is found by its terminals first: Orca said which workspace each agent's terminal is in
- * (terminals.ts). Then by what the panel knows, then by name and branch when only one fits.
+ * (terminals.ts). Then by what the panel knows, then by name and branch when only one fits, which
+ * only a whole list can show.
  */
 export async function findFocusedWorkspace(
   orca: OrcaWorkerApi,
@@ -154,7 +165,8 @@ export async function findFocusedWorkspace(
 ): Promise<Workspace | null> {
   if (!orca.host.has('workspace.list')) return null
   try {
-    const workspaces: Workspace[] = (await orca.host.call('workspace.list', {})).workspaces
+    const list = await orca.host.call('workspace.list', {})
+    const workspaces: Workspace[] = list.workspaces
     const terminals = (focused.terminals ?? []).map((terminal) => terminal.id)
     // What an earlier run of the worker kept is read once; a lookup right after a start waits for it.
     await loadTerminals(orca)
@@ -180,6 +192,11 @@ export async function findFocusedWorkspace(
       const hinted = fittingWorkspace(workspaces, id, focused)
       if (hinted) return hinted
     }
+    // Nothing said which workspace this is; what is left is its name and its branch. A list Orca
+    // cut short need not hold the focused workspace, and when Orca named the focus by an id that
+    // led to none of the listed ones it is not among them: the only one called the same is then
+    // another project, and is not taken for it.
+    if (list.truncated || namedByOrca(focused)) return null
     const exact = workspaces.filter((ws) => ws.name === focused.displayName && (ws.branch ?? '') === focused.branch)
     if (exact.length === 1) return exact[0]
     const byBranch = focused.branch ? workspaces.filter((ws) => ws.branch === focused.branch) : []
@@ -247,6 +264,9 @@ export async function projectNameOf(orca: OrcaWorkerApi, focused: Focused, works
   if (workspace) return workspace.project?.trim() || workspace.name
   if (!orca.host.has('workspace.list')) return focused.displayName
   const list = await orca.host.call('workspace.list', {}).catch(() => null)
+  // As in findFocusedWorkspace: a list cut short, or one without the workspace Orca named, does
+  // not show how many workspaces share this name.
+  if (list?.truncated || namedByOrca(focused)) return null
   const alike = (list?.workspaces ?? []).filter((ws) => ws.name === focused.displayName && (ws.branch ?? '') === focused.branch)
   return alike.length > 1 ? null : focused.displayName
 }
@@ -272,8 +292,15 @@ export type StaticParts = {
 const staticCache = new Map<string, StaticParts>()
 const STATIC_TTL_MS = 90_000
 
+/**
+ * What was last read of a project, for the hook. A project has two entries, one read with "Run git"
+ * on and one with it off: the one read last is the answer, so an old read from before the switch
+ * was turned never stands in front of the one made since.
+ */
 export function cachedStatic(root: string): StaticParts | null {
-  const hit = staticCache.get(`git:${root}`) ?? staticCache.get(`nogit:${root}`)
+  const withGit = staticCache.get(`git:${root}`)
+  const without = staticCache.get(`nogit:${root}`)
+  const hit = withGit && without ? (without.at > withGit.at ? without : withGit) : (withGit ?? without)
   return hit && Date.now() - hit.at < STATIC_TTL_MS * 4 ? hit : null
 }
 
@@ -292,21 +319,27 @@ export async function staticParts(
   const isGit = allowGit && (await isGitRepo(root, signal))
   onProgress(0.15)
   let listed: string[]
+  // Rule files, skills, commands and the names of MCP servers are also looked for in the agent
+  // folders, which git often ignores (a local `.claude/`, `CLAUDE.local.md`). What that walk finds
+  // serves this discovery only: it is not added to the project's file list, which feeds the tree,
+  // the relevance pick and the quoted files, so a file git ignores is never listed or quoted.
+  let agentListed: string[] = []
   if (isGit) {
-    // Also scan agent dotdirs & local rule files: local `.claude/` or `CLAUDE.local.md` are often gitignored.
-    const [gitListed, agentListed] = await Promise.all([gitFiles(root, signal), walkAgentDirs(root, signal)])
-    listed = gitListed !== null ? [...new Set([...gitListed, ...agentListed])] : await walkFiles(root, undefined, undefined, signal)
+    const [gitListed, walked] = await Promise.all([gitFiles(root, signal), walkAgentDirs(root, signal)])
+    agentListed = walked
+    listed = gitListed ?? (await walkFiles(root, undefined, undefined, signal))
   } else {
     listed = await walkFiles(root, undefined, undefined, signal)
   }
   // A cancelled read is incomplete: never cache it.
   stopIfCancelled(signal)
   onProgress(0.5)
-  const files = listed.filter((file) => !isSensitive(file))
+  const files = listed.filter((file) => !isSensitive(file) && !isAgentConfig(file))
+  const known = [...new Set([...listed, ...agentListed])].filter((file) => !isSensitive(file))
   const [rulesResult, capabilities, stack] = await Promise.all([
-    readProjectRules(root, files, extraFiles, 9000),
-    discoverCapabilities(root, files),
-    detectStack(root, files)
+    readProjectRules(root, known, extraFiles, 9000),
+    discoverCapabilities(root, known),
+    detectStack(root, known)
   ])
   const items: ContextItem[] = []
   for (const rule of rulesResult.items) {
@@ -326,7 +359,7 @@ export async function staticParts(
     isGit,
     items,
     capabilities,
-    toolkits: detectToolkits(files),
+    toolkits: detectToolkits(known),
     scopedRules: rulesResult.scoped
   }
   staticCache.set(cacheKey, parts)
@@ -435,7 +468,7 @@ export async function gatherContext(orca: OrcaWorkerApi, options: GatherOptions)
   }
 
   if (level === 'max' && options.allowOtherAgents === true) {
-    items.push(...(await otherAgentItems(orca, options, step)))
+    items.push(...(await otherAgentItems(orca, options, step, focused, workspace)))
   }
 
   stopIfCancelled(signal)
@@ -575,13 +608,16 @@ async function dynamicParts(
     step('pick', 'running')
     try {
       const shortlist = [...new Set([...scored.slice(0, 150).map((s) => s.path), ...files])].slice(0, 600)
-      const chosen = await options.pickFiles(shortlist, options.prompt)
+      const answer = await options.pickFiles(shortlist, options.prompt)
+      const chosen = Array.isArray(answer) ? answer : answer.paths
       for (const path of chosen.filter((p) => files.includes(p)).slice(0, 8)) {
         if (!picked.some((entry) => entry.path === path)) {
           picked.push({ path, hits: [], why: msg('why.ai') })
         }
       }
-      step('pick', 'done', String(picked.length))
+      // The step's line names the model that got the prompt and the file list, when the caller
+      // says which it was (`by`); else how many files are chosen now.
+      step('pick', 'done', (Array.isArray(answer) ? undefined : answer.by) || String(picked.length))
     } catch (error) {
       stopIfCancelled(signal)
       notes.push(msg('note.picker_skipped', { reason: messageOf(error) }))
@@ -618,11 +654,31 @@ async function dynamicParts(
 }
 
 /**
- * The other agents of the focused workspace (not the one the prompt goes to): one summary item, then
+ * Whether the workspace in focus now is the one a run began in: by Orca's id of it when the focus
+ * carries one, else by its name, its branch and a terminal the two answers share (several projects
+ * can have one name and one branch).
+ */
+function stillFocused(began: Focused | null, now: Focused | null, workspace: Workspace | null): boolean {
+  if (!began || !now) return false
+  if (workspace && typeof now.workspaceId === 'string' && now.workspaceId) return namesWorkspace(now.workspaceId, workspace)
+  if (now.displayName !== began.displayName || now.branch !== began.branch) return false
+  const terminals = new Set((began.terminals ?? []).map((terminal) => terminal.id))
+  return (now.terminals ?? []).some((terminal) => terminals.has(terminal.id))
+}
+
+/**
+ * The other agents of the workspace the run began in (not the one the prompt goes to): one summary item, then
  * the newest output of each, as many as the person set (OTHER_AGENTS_LIMITS). An unticked item is not read; no other agent, or an
  * Orca without these calls, adds nothing and says nothing.
  */
-async function otherAgentItems(orca: OrcaWorkerApi, options: GatherOptions, step: StepReporter): Promise<ContextItem[]> {
+async function otherAgentItems(
+  orca: OrcaWorkerApi,
+  options: GatherOptions,
+  step: StepReporter,
+  /** What Orca had in focus when the run began, and that workspace's entry in workspace.list. */
+  focused: Focused | null,
+  workspace: Workspace | null
+): Promise<ContextItem[]> {
   const { signal } = options
   if (options.exclude.has('agents')) {
     step('agents', 'skipped')
@@ -631,7 +687,14 @@ async function otherAgentItems(orca: OrcaWorkerApi, options: GatherOptions, step
   step('agents', 'running')
   stopIfCancelled(signal)
   const limits = options.otherAgentsLimits ?? { agents: MAX_SESSIONS, lines: SESSION_LINES }
-  const agents = (await otherAgents(orca, options.terminalId, signal)).slice(0, limits.agents)
+  // This step comes last, seconds after the run began: the agents asked for are those of the run's
+  // own workspace, not of the one the person is looking at by now.
+  const own: RunWorkspace = {
+    id: focused?.workspaceId || workspace?.id,
+    terminals: (focused?.terminals ?? []).map((terminal) => terminal.id),
+    inFocus: async () => stillFocused(focused, await orca.host.call('workspace.readContext', {}).catch(() => null), workspace)
+  }
+  const agents = (await otherAgents(orca, options.terminalId, signal, own)).slice(0, limits.agents)
   stopIfCancelled(signal)
   if (agents.length === 0) {
     step('agents', 'done', '0')
@@ -650,7 +713,11 @@ async function otherAgentItems(orca: OrcaWorkerApi, options: GatherOptions, step
   return out
 }
 
-/** Keeps items in priority order until the budget; trims the one that crosses it. */
+/**
+ * Keeps items in priority order until the budget; trims the one that crosses it. A file, a diff or
+ * a rule file is cut at its end. What a terminal printed runs from old to new and is read for its
+ * end (the failure an agent just printed), so there the older lines go, and whole lines stay.
+ */
 export function fitBudget(items: ContextItem[], budget: number): ContextItem[] {
   // Other agents come after everything else, so they never push out what a run used before them.
   const priority: Record<string, number> = {
@@ -681,7 +748,11 @@ export function fitBudget(items: ContextItem[], budget: number): ContextItem[] {
       out.push(entry)
       used += entry.chars
     } else if (budget - used > 400) {
-      const content = `${entry.content.slice(0, budget - used)}\n…(trimmed to fit)`
+      const newest = entry.content.slice(-(budget - used))
+      const content =
+        entry.kind === 'terminal' || entry.kind === 'session'
+          ? `…(trimmed to fit)\n${newest.slice(newest.indexOf('\n') + 1)}`
+          : `${entry.content.slice(0, budget - used)}\n…(trimmed to fit)`
       out.push({ ...entry, content, chars: content.length, note: english(msg('why.trimmed')), why: msg('why.trimmed') })
       used = budget
     }

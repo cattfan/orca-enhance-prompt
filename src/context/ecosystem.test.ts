@@ -22,7 +22,8 @@ import {
   readCapabilityBody,
   rulePatterns
 } from './ecosystem.ts'
-import { walkAgentDirs, walkFiles } from './files.ts'
+import { readText, walkAgentDirs, walkFiles } from './files.ts'
+import { staticParts } from './index.ts'
 import { readProjectRules } from './instructions.ts'
 
 const realFetch = globalThis.fetch
@@ -128,6 +129,31 @@ test('discoverCapabilities scans skills, commands and agents across Claude/Agent
   assert.deepEqual(detectToolkits(files).sort(), ['claude', 'skills', 'spec-kit'])
 })
 
+test('a project with more than 60 skill, command and subagent files keeps every kind: a long list of one kind takes no place from another', async () => {
+  const root = tempDir('ecosystem-many-')
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const project = (agents: number, commands: number, skills: number) => {
+    const entries: Record<string, string> = {}
+    for (let i = 0; i < agents; i++) entries[`.claude/agents/agent-${pad(i)}.md`] = `---\nname: agent-${pad(i)}\ndescription: Agent ${i}\n---\nBody`
+    for (let i = 0; i < commands; i++) entries[`.claude/commands/cmd-${pad(i)}.md`] = `---\ndescription: Command ${i}\n---\nBody`
+    for (let i = 0; i < skills; i++) entries[`.claude/skills/skill-${pad(i)}/SKILL.md`] = `---\nname: skill-${pad(i)}\ndescription: Skill ${i}\n---\nBody`
+    return entries
+  }
+  const counted = async (files: string[]) => {
+    const caps = await discoverCapabilities(root, files)
+    const count = (kind: string) => caps.filter((cap) => cap.kind === kind).length
+    return { agents: count('agent'), commands: count('command'), skills: count('skill') }
+  }
+  // 80 files, the folders in the order of their paths: agents, commands, skills. Cut as one list
+  // after 60, the skills were gone and half the commands with them.
+  const entries = project(70, 30, 5)
+  writeFiles(root, entries)
+  const eighty = Object.keys(project(45, 30, 5))
+  assert.deepEqual(await counted(eighty), { agents: 45, commands: 30, skills: 5 })
+  // The limit is for each kind: 70 subagents are cut to 60, and that costs no command and no skill.
+  assert.deepEqual(await counted(Object.keys(entries)), { agents: 60, commands: 30, skills: 5 })
+})
+
 test('discoverMcpServers reads only server names and never extracts env, headers or args', async () => {
   const root = tempDir('eco-mcp-')
   const secretToken = ['ghp', 'secretTokenValue1234567890'].join('_')
@@ -173,6 +199,32 @@ test('readProjectRules loads CLAUDE.local.md, Spec Kit constitution, OpenSpec co
   assert.deepEqual(matchScopedRules(scoped, ['README.md']), [])
 })
 
+test('the Spec Kit constitution and the unconditional modular rules reach the rewriter beside long rule files: a third of the rule budget is kept for them', async () => {
+  const sizes = async (entries: Record<string, string>, extra: string[] = []) => {
+    const root = tempDir('eco-budget-')
+    writeFiles(root, entries)
+    const { items } = await readProjectRules(root, Object.keys(entries), extra, 9000)
+    return { items, sizes: Object.fromEntries(items.map((item) => [item.name, item.content.length])) }
+  }
+  // Rule files that fill the budget of 9,000 characters alone: 4,000 each, first come first served.
+  const long = { 'AGENTS.md': 'A'.repeat(5000), 'CLAUDE.md': 'C'.repeat(5000), 'CONTRIBUTING.md': 'D'.repeat(1500) }
+  // A short constitution and a short rule of .claude/rules beside them: both whole, and the rule files share the rest.
+  const short = await sizes({ ...long, '.specify/memory/constitution.md': 'CONSTITUTION-TEXT', '.claude/rules/common/style.md': 'UNCONDITIONAL-RULE-TEXT' })
+  assert.deepEqual(short.items.slice(3).map((item) => `${item.kind}: ${item.content}`), ['spec: CONSTITUTION-TEXT', 'rules: UNCONDITIONAL-RULE-TEXT'])
+  assert.deepEqual(short.sizes, { 'AGENTS.md': 4000, 'CLAUDE.md': 4000, 'CONTRIBUTING.md': 960, '.specify/memory/constitution.md': 17, '.claude/rules/common/style.md': 23 })
+  // Without them the rule files have the whole budget, as before.
+  assert.deepEqual((await sizes(long)).sizes, { 'AGENTS.md': 4000, 'CLAUDE.md': 4000, 'CONTRIBUTING.md': 1000 })
+  // Long ones: a third of the budget is theirs, half for each kind while both would use more.
+  const both = await sizes({ ...long, '.specify/memory/constitution.md': 'K'.repeat(6000), '.claude/rules/common/style.md': 'S'.repeat(2000), '.claude/rules/common/tests.md': 'T'.repeat(2000) })
+  assert.deepEqual(both.sizes, { 'AGENTS.md': 4000, 'CLAUDE.md': 2000, '.specify/memory/constitution.md': 1500, '.claude/rules/common/style.md': 1500 })
+  // What one kind does not use of its half goes to the other.
+  const spec = await sizes({ ...long, '.specify/memory/constitution.md': 'K'.repeat(6000), '.claude/rules/common/style.md': 'UNCONDITIONAL-RULE-TEXT' })
+  assert.deepEqual(spec.sizes, { 'AGENTS.md': 4000, 'CLAUDE.md': 2000, '.specify/memory/constitution.md': 2977, '.claude/rules/common/style.md': 23 })
+  // The files a person lists under "Always include these files" come first, and nothing is kept back from them.
+  const listed = await sizes({ 'docs/a.md': 'A'.repeat(5000), 'docs/b.md': 'B'.repeat(5000), '.specify/memory/constitution.md': 'K'.repeat(6000) }, ['docs/a.md', 'docs/b.md'])
+  assert.deepEqual(listed.sizes, { 'docs/a.md': 4000, 'docs/b.md': 4000, '.specify/memory/constitution.md': 1000 })
+})
+
 test('findBranchSpecs matches Spec Kit and OpenSpec folders for feature branches and ignores main/develop', () => {
   const files = [
     'specs/003-payment-retry/tasks.md',
@@ -211,6 +263,10 @@ test('walkAgentDirs finds gitignored local ECC/Claude/Spec Kit files while still
   writeFiles(root, {
     '.gitignore': 'CLAUDE.local.md\n.claude/\n.env\n',
     '.env': 'API_KEY=do-not-read',
+    // Secret-named files inside a walked folder, and an ordinary one next to them.
+    '.claude/.env': 'API_KEY=do-not-list',
+    '.claude/secrets.json': '{"token":"do-not-list"}',
+    '.claude/notes.json': '{}',
     'CLAUDE.local.md': 'Local Claude notes.',
     '.claude/rules/common/git.md': 'Use conventional commits.',
     '.claude/skills/my-skill/SKILL.md': '---\nname: my-skill\ndescription: Local skill\n---\nBody.',
@@ -228,8 +284,113 @@ test('walkAgentDirs finds gitignored local ECC/Claude/Spec Kit files while still
   assert.ok(agentFiles.includes('.claude/rules/common/git.md'), agentFiles.join(', '))
   assert.ok(agentFiles.includes('.claude/skills/my-skill/SKILL.md'), agentFiles.join(', '))
   assert.ok(!agentFiles.includes('.env'))
+  // The walk goes through `.claude` itself: what keeps the two secret-named files out is their name.
+  assert.ok(agentFiles.includes('.claude/notes.json'), agentFiles.join(', '))
+  assert.deepEqual(agentFiles.filter((path) => path.endsWith('.env') || path.endsWith('secrets.json')), [])
   const caps = await discoverCapabilities(root, [...agentFiles, '.claude/skills/escaped/SKILL.md'])
   assert.deepEqual(caps.map((c) => c.name), ['my-skill'])
+})
+
+test('the copies of the project that an agent tool keeps for its worktrees (.claude/worktrees) are not listed as its files', async () => {
+  const root = tempDir('eco-worktrees-')
+  writeFiles(root, {
+    '.gitignore': '.claude/worktrees/\n',
+    '.claude/commands/tdd.md': 'Run TDD.',
+    '.claude/worktrees/feature-x/AGENTS.md': 'copy',
+    '.claude/worktrees/feature-x/src/login.ts': 'export const stale = true\n',
+    '.claude/worktrees/feature-x/package.json': '{}',
+    '.claude/worktrees/feature-x/.claude/commands/old.md': 'An old command.',
+    '.codex/worktrees/fix-y/src/login.ts': 'export const stale = true\n',
+    // A folder of the project's own that has this name is the project's.
+    'src/worktrees/list.ts': 'export const fresh = true\n',
+    'src/login.ts': 'export const fresh = true\n'
+  })
+  // With git, where the walk serves discovery; and without it, where it gives the file list.
+  assert.deepEqual(await walkAgentDirs(root), ['.claude/commands/tdd.md'])
+  assert.deepEqual((await walkFiles(root)).sort(), ['.claude/commands/tdd.md', '.gitignore', 'src/login.ts', 'src/worktrees/list.ts'])
+  const parts = await staticParts(root, [], true, false)
+  assert.deepEqual(parts.files.filter((path) => path.includes('worktrees/')), ['src/worktrees/list.ts'])
+  assert.deepEqual(parts.capabilities.map((entry) => entry.name), ['tdd'])
+})
+
+test('what git ignores in the agent folders serves discovery only, and an MCP configuration or a local settings file is never listed or quoted', async () => {
+  // Crafted values, put together here so that none of them sits in the source as one string.
+  const bearer = ['rvw', 'header', 'value', '0001'].join('')
+  const inAddress = ['rvw', 'address', 'value', '0002'].join('')
+  const inCommand = ['rvw', 'command', 'value', '0003'].join('')
+  const secrets = [bearer, inAddress, inCommand]
+  const config = JSON.stringify(
+    { mcpServers: { 'internal-db': { url: 'https://db.example.test/mcp', headers: { Authorization: `Bearer ${bearer}` }, env: { DATABASE_URL: `postgres://app:${inAddress}@db.example.test/app` } } } },
+    null,
+    2
+  )
+  const settings = JSON.stringify({ permissions: { allow: [`Bash(PGPASSWORD=${inCommand} psql -h db.example.test)`] } }, null, 2)
+  const project = {
+    '.mcp.json': config,
+    '.cursor/mcp.json': config,
+    '.claude/settings.local.json': settings,
+    '.claude/skills/local-skill/SKILL.md': '---\nname: local-skill\ndescription: A skill kept out of git\n---\nBody.',
+    '.claude/skills/local-skill/checklist.md': 'A note next to the skill.',
+    'src/server.ts': 'export function connect() { return true }\n',
+    'README.md': '# Demo\n'
+  }
+  const root = tempDir('eco-ignored-')
+  writeFiles(root, { ...project, '.gitignore': '.mcp.json\n.cursor/\n.claude/\n' })
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: root })
+  git('init', '-q')
+  git('add', '-A')
+  git('commit', '-q', '-m', 'init')
+
+  // The project's file list is what git lists: it feeds the tree, the relevance pick and the quoted files.
+  const parts = await staticParts(root, [], true, true)
+  assert.deepEqual([...parts.files].sort(), ['.gitignore', 'README.md', 'src/server.ts'])
+  const tree = parts.items.find((item) => item.id === 'tree')?.content ?? ''
+  assert.ok(!/mcp|\.cursor|\.claude/.test(tree), tree)
+  // What the walk of the agent folders finds is still used: the skill is offered, the server is named.
+  assert.deepEqual(parts.capabilities.map((entry) => entry.trigger), ['/local-skill'])
+  assert.match(parts.items.find((item) => item.id === 'stack')?.content ?? '', /MCP servers configured: internal-db/)
+  assert.ok(parts.toolkits.includes('skills'), parts.toolkits.join(','))
+
+  // The reader itself refuses these files, so no list and no setting can have one quoted.
+  for (const path of ['.mcp.json', '.cursor/mcp.json', '.claude/settings.local.json']) assert.equal(await readText(root, path), null, path)
+
+  const bodies: string[] = []
+  globalThis.fetch = (async (_url: unknown, init?: { body?: unknown }) => {
+    bodies.push(String(init?.body ?? ''))
+    return new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }), { status: 200 })
+  }) as typeof fetch
+  const profile = { id: 'oa', name: 'OpenAI', preset: 'openai', provider: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4.1-mini', maxTokens: 2000, enabled: true, command: '', args: '' }
+  const run = async (folder: string, hostSettings: Record<string, boolean | string>) => {
+    const host = mockHost({
+      settings: hostSettings,
+      storage: { models: { profiles: [profile] } },
+      secrets: { 'apiKey.oa': 'k' },
+      results: {
+        'workspace.readContext': { branch: 'main', displayName: 'demo', terminals: [] },
+        'workspace.list': { workspaces: [{ id: 'w1', kind: 'folder', name: 'demo', path: folder, branch: 'main', hostId: 'local' }], truncated: false },
+        'agents.list': { agents: [] }
+      }
+    })
+    const worker = await mountWorker(main, { host })
+    // A prompt about the very subject, at Deep: these files would be the most relevant ones.
+    const answer = await worker.request('prompt.enhance', { prompt: 'the cursor mcp server does not connect, check the mcp settings in .mcp.json and settings.local.json', level: 'deep' })
+    await worker.deactivate()
+    const sent = bodies.at(-1) ?? ''
+    return { ids: answer.context.map((item) => item.id), sent }
+  }
+  const withGit = await run(root, {})
+  assert.deepEqual(withGit.ids.filter((id) => /mcp\.json|settings\.local/.test(id)), [])
+  assert.deepEqual(secrets.filter((value) => withGit.sent.includes(value)), [], 'sent to the model')
+  assert.match(withGit.sent, /MCP servers configured: internal-db/)
+
+  // The same files in a folder without git, or with "Run git" off, and added to "Always include these files".
+  const plain = tempDir('eco-ignored-nogit-')
+  writeFiles(plain, project)
+  const walked = await staticParts(plain, [], true, false)
+  assert.deepEqual(walked.files.filter((file) => /mcp\.json|settings\.local/.test(file)), [])
+  const withoutGit = await run(plain, { allowGit: false, extraContextFiles: '.mcp.json\n.cursor/mcp.json\n.claude/settings.local.json' })
+  assert.deepEqual(withoutGit.ids.filter((id) => /mcp\.json|settings\.local/.test(id)), [])
+  assert.deepEqual(secrets.filter((value) => withoutGit.sent.includes(value)), [], 'sent to the model')
 })
 
 test('worker enhances /speckit.specify and /tdd with progressive skill loading, branch specs, scoped rules and command preservation', async () => {

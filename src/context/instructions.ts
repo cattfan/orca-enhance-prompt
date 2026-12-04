@@ -33,8 +33,16 @@ const README_SECTIONS = /install|setup|getting started|usage|develop|test|build|
 export type TextItem = { name: string; content: string }
 export type RuleItem = TextItem & { kind: 'rules' | 'spec' }
 
+const CUT = '\n…(truncated)'
+
 function cap(text: string, max: number): string {
-  return text.length > max ? `${text.slice(0, max)}\n…(truncated)` : text
+  return text.length > max ? `${text.slice(0, max)}${CUT}` : text
+}
+
+/** `text` in at most `room` characters, the mark of the cut counted; null when nothing of it fits. */
+function within(text: string, room: number): string | null {
+  if (text.length <= room) return text
+  return room > CUT.length ? `${text.slice(0, room - CUT.length)}${CUT}` : null
 }
 
 /** Intro paragraph plus sections whose heading looks like setup/dev/test/architecture. */
@@ -72,6 +80,9 @@ const isModularRule = (file: string) =>
 
 const MAX_MODULAR_READS = 24
 const MAX_UNCONDITIONAL_MODULAR = 6
+/** The most a rule file or a governance file takes of the budget, and the most a modular rule takes. */
+const MAX_RULE_CHARS = 4000
+const MAX_MODULAR_CHARS = 1500
 
 /**
  * Reads primary rule files, SDD governance files (constitution / OpenSpec config), modular rules
@@ -97,36 +108,45 @@ export async function readProjectRules(
     Promise.all(modularNames.map(async (name) => ({ name, text: await readText(root, name) })))
   ])
 
-  const out: RuleItem[] = []
-  let used = 0
-
-  for (const { name, text } of primaryTexts) {
-    if (used >= budget) break
-    if (!text?.trim()) continue
-    const masked = redactCode(text.trim())
-    const content = cap(masked, Math.min(4000, budget - used))
-    used += content.length
-    out.push({ name, content, kind: specSet.has(name) ? 'spec' : 'rules' })
-  }
-
+  // Every text is masked before anything is cut from it.
+  const primary = primaryTexts.flatMap(({ name, text }) => (text?.trim() ? [{ name, text: redactCode(text.trim()), spec: specSet.has(name) }] : []))
   const scoped: ScopedRule[] = []
-  let modularIncluded = 0
+  const unconditional: TextItem[] = []
   for (const { name, text } of modularTexts) {
     if (!text?.trim()) continue
     const fm = parseFrontmatter(text)
     const patterns = rulePatterns(fm)
     const masked = redactCode((fm.body.trim() || text.trim()))
-    if (patterns.length > 0) {
-      scoped.push({ path: name, patterns, content: cap(masked, 1500) })
-      continue
-    }
-    if (modularIncluded < MAX_UNCONDITIONAL_MODULAR && used < budget) {
-      const content = cap(masked, Math.min(1500, budget - used))
-      used += content.length
-      modularIncluded++
-      out.push({ name, content, kind: 'rules' })
-    }
+    if (patterns.length > 0) scoped.push({ path: name, patterns, content: cap(masked, MAX_MODULAR_CHARS) })
+    else if (unconditional.length < MAX_UNCONDITIONAL_MODULAR) unconditional.push({ name, content: masked })
   }
+
+  // The governance files and the unconditional modular rules come after the rule files, and two
+  // long rule files fill the budget alone. So a third of it is kept for those two kinds, as much as
+  // they would take: half for each, and what one does not use of its half is the other's.
+  // The files the person listed themselves come first and are cut for nothing.
+  const wanted = (texts: string[], most: number) => texts.reduce((sum, text) => sum + Math.min(text.length, most), 0)
+  const listed = (entry: { name: string }) => extra.includes(entry.name)
+  const specWants = wanted(primary.filter((entry) => entry.spec && !listed(entry)).map((entry) => entry.text), MAX_RULE_CHARS)
+  const modularWants = wanted(unconditional.map((entry) => entry.content), MAX_MODULAR_CHARS)
+  const half = Math.floor(budget / 6)
+  const specKept = Math.min(specWants, half + Math.max(0, half - modularWants))
+  const modularKept = Math.min(modularWants, half + Math.max(0, half - specWants))
+
+  const out: RuleItem[] = []
+  let used = 0
+  /** Adds a text, cut to its own limit and to what is left up to `limit`. */
+  const add = (name: string, text: string, kind: RuleItem['kind'], most: number, limit: number) => {
+    const content = within(text, Math.min(most, limit - used))
+    if (content === null) return
+    used += content.length
+    out.push({ name, content, kind })
+  }
+  for (const entry of primary) {
+    const limit = listed(entry) ? budget : entry.spec ? budget - modularKept : budget - modularKept - specKept
+    add(entry.name, entry.text, entry.spec ? 'spec' : 'rules', MAX_RULE_CHARS, limit)
+  }
+  for (const entry of unconditional) add(entry.name, entry.content, 'rules', MAX_MODULAR_CHARS, budget)
 
   const readme = fileList.find((f) => /^readme(\.md|\.rst|\.txt)?$/i.test(f))
   if (readme && used < budget) {
@@ -136,14 +156,4 @@ export async function readProjectRules(
     }
   }
   return { items: out, scoped }
-}
-
-export async function readRuleFiles(
-  root: string,
-  fileList: string[],
-  extra: string[],
-  budget: number
-): Promise<TextItem[]> {
-  const { items } = await readProjectRules(root, fileList, extra, budget)
-  return items.map(({ name, content }) => ({ name, content }))
 }

@@ -5,7 +5,7 @@ import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import type { CapabilityKind, ProjectCapability } from '../protocol.ts'
-import { compilePatterns, isBinaryPath, isExcluded, isSensitive, readText } from './files.ts'
+import { compilePatterns, isBinaryPath, isExcluded, isSensitive, readAgentConfig, readText } from './files.ts'
 import { redactCode } from './secrets.ts'
 
 export type Frontmatter = {
@@ -182,9 +182,10 @@ const SKILL_ROOTS: { prefix: string; source: string; priority: number }[] = [
   { prefix: '.gemini/skills/', source: 'gemini', priority: 3 }
 ]
 
+/** How many files of each kind (skills, commands, subagents) are read in a project. */
 const MAX_CAPABILITY_READS = 60
 
-function collectCandidates(fileList: readonly string[], limit = MAX_CAPABILITY_READS): Candidate[] {
+function collectCandidates(fileList: readonly string[], perKind = MAX_CAPABILITY_READS): Candidate[] {
   const out: Candidate[] = []
   for (const path of fileList) {
     const lower = path.toLowerCase()
@@ -265,7 +266,11 @@ function collectCandidates(fileList: readonly string[], limit = MAX_CAPABILITY_R
       }
     }
   }
-  return out.sort((a, b) => a.priority - b.priority || a.path.localeCompare(b.path)).slice(0, limit)
+  // Each kind is cut by itself. As one list, sorted by path and then cut, `.claude/agents` stood
+  // before `.claude/commands` and that before `.claude/skills`: past the limit whole kinds dropped
+  // out, skills first.
+  const taken: Record<CapabilityKind, number> = { command: 0, skill: 0, agent: 0 }
+  return out.sort((a, b) => a.priority - b.priority || a.path.localeCompare(b.path)).filter((candidate) => taken[candidate.kind]++ < perKind)
 }
 
 const KIND_ORDER: Record<CapabilityKind, number> = { command: 0, skill: 1, agent: 2 }
@@ -584,7 +589,8 @@ export async function discoverPersonalCapabilities(
 
   const flat = discoveredFiles.flat()
   const byVirtual = new Map(flat.map((entry) => [entry.virtualPath, entry]))
-  const candidates = collectCandidates(flat.map((entry) => entry.virtualPath), MAX_PERSONAL_READS)
+  // The person's own folders keep one limit for all kinds together, as before.
+  const candidates = collectCandidates(flat.map((entry) => entry.virtualPath), MAX_PERSONAL_READS).slice(0, MAX_PERSONAL_READS)
 
   const parsed = await Promise.all(
     candidates.map(async (candidate): Promise<ProjectCapability | null> => {
@@ -685,7 +691,7 @@ export async function discoverMcpServers(root: string, fileList: readonly string
   const names = new Set<string>()
   await Promise.all(
     MCP_CONFIG_FILES.filter((file) => present.has(file)).map(async (file) => {
-      const text = await readText(root, file)
+      const text = await readAgentConfig(root, file)
       if (!text) return
       try {
         const parsed = JSON.parse(text) as { mcpServers?: unknown }

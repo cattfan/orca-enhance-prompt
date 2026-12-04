@@ -148,6 +148,74 @@ test('a long attached text goes to the model as an excerpt marked as trimmed; a 
   await worker.deactivate()
 })
 
+test('an attached text is masked before it is cut and sent: a log like terminal output, source code only where a value is certainly a credential', async () => {
+  // Crafted values, put together here so that none of them sits in the source as one string.
+  const openai = ['sk', 'proj', 'Ab12Cd34Ef56Gh78Ij90Kl12'].join('-')
+  const jwt = [['ey', 'J', 'hbGciOiJIUzI1NiJ9'].join(''), ['ey', 'J', 'zdWIiOiIxMjM0NTY3ODkwIn0'].join(''), 'abcdefghijklmnopqrstuvwxyz012345'].join('.')
+  const keyLine = ['MIIEow', 'IBAAKCAQEA'].join('')
+  const pem = ['-----BEGIN RSA PRIVATE KEY-----', keyLine, 'q1w2e3r4t5y6u7i8', '-----END RSA PRIVATE KEY-----'].join('\n')
+  const password = ['Sup3r', 'S3cret', 'Pw12abc'].join('')
+  const github = ['ghp', 'abcdefghijklmnopqrstuvwxyz0123456789'].join('_')
+  const secrets = [openai, jwt, keyLine, password]
+
+  const log = await attach('att-masked-log', 'deploy.log', ['$ ./deploy.sh', `export OPENAI_API_KEY=${openai}`, `Authorization: Bearer ${jwt}`, `DB_PASSWORD=${password}`, pem, 'at src/login.ts:14'].join('\n'))
+  const code = await attach('att-masked-code', 'client.ts', ['const token = getToken()', `const apiKey = "${openai}"`, 'export const retries = 3'].join('\n'))
+  const loaded = await loadFiles([log, code])
+  const [logText, codeText] = loaded.texts.map((entry) => entry.content)
+  assert.deepEqual(secrets.filter((value) => logText.includes(value)), [])
+  assert.match(logText, /OPENAI_API_KEY=\[redacted\]/)
+  assert.match(logText, /at src\/login\.ts:14$/)
+  // Source code keeps reading as code: only the key goes.
+  assert.equal(codeText, 'const token = getToken()\nconst apiKey = "[redacted]"\nexport const retries = 3')
+
+  // Before the cut: a key that lies across either place where a long text is cut is not shown in part.
+  const headCut = Math.floor(TEXT_MAX * 0.6)
+  for (const shift of [4, 12, 20, 30]) {
+    const before = 'a '.repeat((headCut - shift) / 2)
+    const middle = 'b '.repeat(TEXT_MAX)
+    const end = 'c '.repeat((TEXT_MAX - headCut - shift) / 2)
+    const long = await attach('att-masked-long', 'server.log', `${before}${github} ${middle}${github} ${end}`)
+    const { content, cut } = (await loadFiles([long])).texts[0]
+    assert.ok(cut > 0)
+    for (let length = 6; length <= github.length; length++) {
+      assert.ok(!content.includes(github.slice(0, length)) && !content.includes(github.slice(-length)), `shift ${shift}: ${length} characters of a key are shown`)
+    }
+  }
+
+  // And so in a run: none of them is in the request to the model.
+  const { worker, sent } = await workerWithModel()
+  await worker.request('prompt.enhance', { prompt: 'fix the deploy error', level: 'off', files: [log, code] })
+  await worker.deactivate()
+  assert.match(sent[0], /at src\/login\.ts:14/)
+  assert.deepEqual(secrets.filter((value) => sent[0].includes(value)), [])
+})
+
+test('an attached file is a picture or a text by its bytes, whatever its name says', async () => {
+  // A text file named like a picture, and a picture named like a text file.
+  const notes = await attach('att-kind-1', 'notes.png', 'ERROR: cannot find module x')
+  const shot = await attach('att-kind-2', 'screen.txt', PNG)
+  const loaded = await loadFiles([notes, shot])
+  assert.deepEqual(loaded.images.map((image) => [image.name, image.type, image.base64]), [['screen.txt', 'image/png', PNG.toString('base64')]])
+  assert.deepEqual(loaded.texts.map((text) => [text.name, text.content]), [['notes.png', 'ERROR: cannot find module x']])
+  assert.deepEqual(loaded.paths, [notes, shot])
+
+  // In a run, a model that reads images gets one picture, the PNG, and the text as text.
+  const bodies: { messages: { role: string; content: unknown }[] }[] = []
+  globalThis.fetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body)))
+    return new Response(JSON.stringify({ choices: [{ message: { content: 'Fix the missing module.' } }] }), { status: 200 })
+  }) as typeof fetch
+  const profile = { id: 'gpt', name: 'gpt', preset: 'openai', provider: 'openai', baseUrl: '', model: '', maxTokens: 2000, enabled: true }
+  const worker = await mountWorker(main, { host: mockHost({ storage: { models: { profiles: [profile] } }, secrets: { 'apiKey.gpt': 'k' } }) })
+  await worker.request('prompt.enhance', { prompt: 'fix the build', level: 'off', files: [notes, shot] })
+  const user = bodies[0].messages[1].content as { type: string; text?: string; image_url?: { url: string } }[]
+  const pictures = user.filter((part) => part.type === 'image_url')
+  assert.equal(pictures.length, 1)
+  assert.ok(pictures[0].image_url?.url.endsWith(PNG.toString('base64')), pictures[0].image_url?.url.slice(0, 40))
+  assert.match(user[0].text ?? '', /ERROR: cannot find module x/)
+  await worker.deactivate()
+})
+
 test('two attached files of one name are two context items; an unticked one keeps its path but its text is left out', async () => {
   const first = await attach('att-same-a', 'error.log', 'FIRST-LOG: timeout')
   const second = await attach('att-same-b', 'error.log', 'SECOND-LOG: refused')
@@ -222,6 +290,40 @@ test('"Delete everything" removes the attached files; one kept for more than a d
   // The next attachment starts a new folder.
   const again = await put('att-after-wipe', 'again.png')
   assert.ok('path' in again && existsSync(again.path))
+  await worker.deactivate()
+})
+
+test('an attached file kept for more than a day is not read or sent, and goes at the next run, also when nothing new was attached since', async () => {
+  const bodies: string[] = []
+  globalThis.fetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+    bodies.push(String(init?.body))
+    return new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }), { status: 200 })
+  }) as typeof fetch
+  const profile = { id: 'gpt', name: 'gpt', preset: 'openai', provider: 'openai', baseUrl: '', model: '', maxTokens: 2000, enabled: true }
+  const worker = await mountWorker(main, { host: mockHost({ storage: { models: { profiles: [profile] } }, secrets: { 'apiKey.gpt': 'k' } }) })
+  const put = (id: string, name: string, text: string) => worker.request('attachments.put', { id, name, index: 0, total: 1, data: Buffer.from(text).toString('base64') })
+  const old = await put('att-day-old', 'yesterday.log', 'OLD-LOG-LINE')
+  const left = await put('att-day-left', 'forgotten.log', 'FORGOTTEN-LINE')
+  const fresh = await put('att-day-new', 'today.log', 'NEW-LOG-LINE')
+  assert.ok('path' in old && 'path' in left && 'path' in fresh)
+  // Two days pass; the worker keeps running and nothing new is attached.
+  const twoDaysAgo = new Date(Date.now() - 2 * 24 * 3600_000)
+  for (const path of [old.path, left.path]) {
+    utimesSync(path, twoDaysAgo, twoDaysAgo)
+    utimesSync(dirname(path), twoDaysAgo, twoDaysAgo)
+  }
+  // The old file's chip is still in the composer: the run says the file is gone, and no model gets its text.
+  await assert.rejects(
+    worker.request('prompt.enhance', { prompt: 'fix the build', level: 'off', files: [fresh.path, old.path] }),
+    /yesterday\.log is no longer there \(attachments are kept for a day\)/
+  )
+  assert.equal(bodies.length, 0)
+  // Both old copies are off the disk, the one no run named too. The file of today stays and is read.
+  assert.ok(!existsSync(old.path) && !existsSync(left.path), 'an attachment older than a day is still on disk')
+  await worker.request('prompt.enhance', { prompt: 'fix the build', level: 'off', files: [fresh.path] })
+  assert.equal(bodies.length, 1)
+  assert.match(bodies[0], /NEW-LOG-LINE/)
+  assert.ok(!/OLD-LOG-LINE|FORGOTTEN-LINE/.test(bodies[0]), bodies[0])
   await worker.deactivate()
 })
 

@@ -1,7 +1,7 @@
 // Read-only git helpers. Fixed argument arrays, no shell; every call has a timeout and size cap.
 import { execFile } from 'node:child_process'
 import { killTree } from '../cli.ts'
-import { isSensitive } from './files.ts'
+import { isAgentConfig, isSensitive, SENSITIVE_FOLDERS, SENSITIVE_NAMES } from './files.ts'
 import { redactCode } from './secrets.ts'
 
 export function git(
@@ -51,13 +51,19 @@ export async function isGitRepo(root: string, signal?: AbortSignal): Promise<boo
   return (await git(root, ['rev-parse', '--is-inside-work-tree'], { timeoutMs: 2000, signal }))?.trim() === 'true'
 }
 
-/** Pathspecs that keep secrets and noise out of diffs and greps. */
+/**
+ * Lockfiles by their names (package-lock.json, yarn.lock, pnpm-lock.yaml, Cargo.lock, go.sum and
+ * the like): long, written by a tool, of no use in a diff or a search. Named one by one, since
+ * "lock" is also in `clock.ts`, `blocklist.ts` and `unlock.ts`.
+ */
+const LOCKFILES = ['*.lock', '*.lockb', '*.lockfile', '*-lock.json', '*-lock.yaml', '*-lock.yml', '*.lock.json', '*.lock.hcl', 'npm-shrinkwrap.json', 'go.sum']
+
+/** Pathspecs that keep secrets and noise out of diffs and greps. The secret names are `isSensitive`'s own list. */
 export const SAFE_PATHSPECS = [
   '.',
-  ':(exclude,glob)**/.env*',
-  ':(exclude,glob)**/*.pem',
-  ':(exclude,glob)**/*.key',
-  ':(exclude,glob)**/*lock*',
+  ...SENSITIVE_NAMES.map((name) => `:(exclude,glob,icase)**/${name}`),
+  ...SENSITIVE_FOLDERS.map((folder) => `:(exclude,glob,icase)**/${folder}/**`),
+  ...LOCKFILES.map((name) => `:(exclude,glob)**/${name}`),
   ':(exclude,glob)**/*.min.*',
   ':(exclude,glob)**/*.map'
 ]
@@ -122,11 +128,16 @@ export async function gitDiff(
   allow: (path: string) => boolean = () => true,
   signal?: AbortSignal
 ): Promise<{ stat: string; diff: string } | null> {
-  const names = await git(root, ['diff', 'HEAD', '--name-status', '-z', '-M', '--', ...SAFE_PATHSPECS], { signal })
+  // Every changed path is asked for, the secret ones too: were those left out here by pathspec,
+  // git would report the new name of a renamed secret file as a new file, and its content would
+  // be shown. `isSensitive` decides below, on both sides of a rename.
+  const names = await git(root, ['diff', 'HEAD', '--name-status', '-z', '-M', '--', '.'], { signal })
   if (names === null) return null
   const refused = new Set<string>()
   for (const paths of parseNameStatus(names)) {
-    if (paths.some((path) => isSensitive(path) || !allow(path))) paths.forEach((path) => refused.add(path))
+    // An MCP configuration or an agent tool's settings file holds tokens by design: its changed
+    // lines are not shown either, also when git tracks the file.
+    if (paths.some((path) => isSensitive(path) || isAgentConfig(path) || !allow(path))) paths.forEach((path) => refused.add(path))
   }
   if (refused.size > MAX_DIFF_EXCLUSIONS) return null
   const pathspecs = [...SAFE_PATHSPECS, ...[...refused].map((path) => `:(exclude,literal)${path}`)]

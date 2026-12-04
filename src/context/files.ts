@@ -13,15 +13,49 @@ export const AGENT_DOTDIRS = new Set(['.claude', '.agents', '.codex', '.gemini',
 /** Root-level local rule/config files that are often gitignored and therefore missed by `git ls-files`. */
 export const LOCAL_AGENT_FILES = ['CLAUDE.local.md', '.mcp.json']
 
+/**
+ * Names of files that hold credentials by convention, as globs (`*` is any run of characters of
+ * the name, `[._-]` one of those three), whatever the letters' case. `isSensitive` goes by this
+ * list, and git is told the same names (`SAFE_PATHSPECS` in git.ts), so the two cannot disagree.
+ */
+export const SENSITIVE_NAMES = [
+  // Environment files in every spelling: .env, .env.local, .envrc, .env-production, prod.env.
+  '.env*',
+  '*.env',
+  // Private keys, certificates that carry one, key stores.
+  ...['pem', 'key', 'p12', 'pfx', 'p8', 'ppk', 'keystore', 'jks'].map((ending) => `*.${ending}`),
+  'keystore.properties',
+  // SSH keys.
+  ...['rsa', 'dsa', 'ecdsa', 'ed25519'].map((kind) => `id_${kind}*`),
+  // Where package managers, databases, servers and cloud tools keep a sign-in.
+  ...['.npmrc', '.netrc', '.pgpass', '.pypirc', '.htpasswd', 'kubeconfig'],
+  ...['*.tfvars', '*.tfvars.json', '*.tfstate', '*.tfstate.*', '*service*account*.json', 'password*.txt', 'password*.csv'],
+  // A name with the word "secret" or "credentials" in it: secrets.json, aws-credentials.yml.
+  ...['secret', 'secrets', 'credential', 'credentials'].flatMap((word) => [word, `${word}[._-]*`, `*[._-]${word}`, `*[._-]${word}[._-]*`])
+]
+/** Folders whose every file counts as one, wherever they are in the path. */
+export const SENSITIVE_FOLDERS = ['secrets', '.ssh']
+
+const SENSITIVE_NAME = new RegExp(`^(?:${SENSITIVE_NAMES.map((glob) => glob.replace(/[.+^$(){}|\\]/g, '\\$&').replace(/\*/g, '.*')).join('|')})$`, 'i')
+const SENSITIVE_FOLDER = new RegExp(`(?:^|/)(?:${SENSITIVE_FOLDERS.map((name) => name.replace(/\./g, '\\.')).join('|')})/`, 'i')
+
 /** Paths that may hold secrets: never read, never listed for the model. */
 export function isSensitive(path: string): boolean {
   const name = path.split('/').pop() ?? path
-  return (
-    /^\.env(\..*)?$/i.test(name) ||
-    /\.(pem|key|p12|pfx|keystore|jks)$/i.test(name) ||
-    /(^|[._-])(secret|secrets|credentials?)([._-]|$)/i.test(name) ||
-    /^id_(rsa|ed25519|ecdsa)/.test(name)
-  )
+  return SENSITIVE_NAME.test(name) || SENSITIVE_FOLDER.test(path)
+}
+
+/**
+ * MCP configuration and the agent tools' own settings (`.mcp.json`, `.cursor/mcp.json`,
+ * `.claude/settings.local.json`, `.gemini/settings.json`, `.codex/config.toml`): they hold tokens by
+ * design (headers, env, allowed commands), and git often ignores them. Never part of the file list
+ * the model sees and never quoted: `readText` refuses them, and `readAgentConfig` reads one for
+ * the names of its MCP servers alone.
+ */
+const AGENT_CONFIG = /(^|\/)(?:\.?mcp(?:[._-][\w.-]*)?\.json|settings\.local\.json|\.(?:claude|gemini|codex|cursor)\/(?:settings\.json|config\.toml))$/i
+
+export function isAgentConfig(path: string): boolean {
+  return AGENT_CONFIG.test(path)
 }
 
 const BINARY = /\.(png|jpe?g|gif|webp|ico|bmp|pdf|zip|gz|tgz|7z|rar|jar|exe|dll|so|dylib|wasm|woff2?|ttf|otf|mp[34]|mov|avi|bin|dat|db|sqlite)$/i
@@ -58,9 +92,15 @@ export function isExcluded(path: string, patterns: RegExp[]): boolean {
   return patterns.some((pattern) => pattern.test(path))
 }
 
+/**
+ * Where an agent tool keeps the worktrees it makes (`.claude/worktrees/<name>/`), directly in its
+ * folder: whole copies of the project on other branches, not files of this project.
+ */
+const AGENT_WORKTREES = 'worktrees'
+
 export async function walkFiles(root: string, maxFiles = 8000, maxDepth = 6, signal?: AbortSignal): Promise<string[]> {
   const out: string[] = []
-  async function visit(dir: string, depth: number): Promise<void> {
+  async function visit(dir: string, depth: number, agentDir = false): Promise<void> {
     if (out.length >= maxFiles || depth > maxDepth || signal?.aborted) {
       return
     }
@@ -75,8 +115,9 @@ export async function walkFiles(root: string, maxFiles = 8000, maxDepth = 6, sig
         return
       }
       if (entry.isDirectory()) {
+        if (agentDir && entry.name === AGENT_WORKTREES) continue
         if (!WALK_SKIP.has(entry.name) && (!entry.name.startsWith('.') || (depth === 0 && AGENT_DOTDIRS.has(entry.name)))) {
-          await visit(join(dir, entry.name), depth + 1)
+          await visit(join(dir, entry.name), depth + 1, depth === 0 && AGENT_DOTDIRS.has(entry.name))
         }
       } else if (entry.isFile()) {
         out.push(relative(root, join(dir, entry.name)).split(sep).join('/'))
@@ -110,6 +151,8 @@ export async function walkAgentDirs(root: string, signal?: AbortSignal, perDirMa
         if (out.length >= perDirMax || signal?.aborted) return
         if (entry.isDirectory()) {
           if (WALK_SKIP.has(entry.name) || entry.name.startsWith('.')) continue
+          // Depth 1 is the agent folder itself.
+          if (depth === 1 && entry.name === AGENT_WORKTREES) continue
           if (inSkills && SKIP_IN_SKILLS.has(entry.name.toLowerCase())) continue
           await visit(join(dir, entry.name), depth + 1, inSkills || entry.name === 'skills')
         } else if (entry.isFile()) {
@@ -161,8 +204,18 @@ export function treeSummary(files: string[], maxLines = 70): string {
   return all.length > maxLines ? `${all.slice(0, maxLines).join('\n')}\n…(${all.length - maxLines} more)` : all.join('\n')
 }
 
-export async function readText(root: string, path: string, maxBytes = 200_000): Promise<string | null> {
-  if (isSensitive(path) || isBinaryPath(path) || path.includes('..')) {
+/** A project file's text; null for a secret file, an agent tool's configuration, a binary file or a path that leaves the workspace. */
+export function readText(root: string, path: string, maxBytes = 200_000): Promise<string | null> {
+  return readConfined(root, path, maxBytes, (name) => isSensitive(name) || isAgentConfig(name))
+}
+
+/** An agent tool's configuration, for `discoverMcpServers` alone: it takes the names of the servers and nothing else of the text. */
+export function readAgentConfig(root: string, path: string): Promise<string | null> {
+  return isAgentConfig(path) ? readConfined(root, path, 200_000, isSensitive) : Promise.resolve(null)
+}
+
+async function readConfined(root: string, path: string, maxBytes: number, refused: (path: string) => boolean): Promise<string | null> {
+  if (refused(path) || isBinaryPath(path) || path.includes('..')) {
     return null
   }
   try {
@@ -174,7 +227,7 @@ export async function readText(root: string, path: string, maxBytes = 200_000): 
     // A link is read as the file it leads to: one that leaves the workspace, or leads to a file
     // whose own name says it holds secrets (README.md -> .env), is not read.
     const actual = relative(await realpath(root), await realpath(full)).split(sep).join('/')
-    if (actual.startsWith('..') || isAbsolute(actual) || isSensitive(actual)) {
+    if (actual.startsWith('..') || isAbsolute(actual) || refused(actual)) {
       return null
     }
     const text = await readFile(full, 'utf8')

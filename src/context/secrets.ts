@@ -15,44 +15,120 @@ const SECRET_PATTERNS: RegExp[] = [
   /\bnpm_[A-Za-z0-9]{36}\b/g,
   // Not `\b` at the end: a key may end in "-", after which no word boundary follows.
   /\bAIza[0-9A-Za-z_-]{35}(?![\w-])/g,
-  /\bAKIA[0-9A-Z]{16}\b/g,
-  /\bxox[abprs]-[A-Za-z0-9-]{10,}/g,
+  /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,
+  /\b(?:xox[abprs]|xapp)-[A-Za-z0-9-]{10,}/g,
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g,
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g
+  // Hugging Face, xAI, Groq, SendGrid, a Stripe webhook secret, DigitalOcean, a Telegram bot, a Slack webhook address.
+  /\bhf_[A-Za-z0-9]{30,}\b/g,
+  /\bxai-[A-Za-z0-9]{32,}/g,
+  /\bgsk_[A-Za-z0-9]{32,}/g,
+  /\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}/g,
+  /\bwhsec_[A-Za-z0-9+/=]{24,}/g,
+  /\bdo[por]_v1_[a-f0-9]{64}\b/g,
+  /\b\d{8,10}:AA[A-Za-z0-9_-]{33}(?![\w-])/g,
+  /\bhooks\.slack\.com\/services\/[A-Za-z0-9_/-]{20,}/g
 ]
+/** A private key block; one that a cut left without its END line goes to the end of the text. */
+const KEY_BLOCK = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g
+/** The END line of a key, and a line of key text, each also as a diff shows it (` `, `+` or `-` first). */
+const KEY_END = /^[ \t]*[+-]?[ \t]*-----END [A-Z ]*PRIVATE KEY-----/
+const KEY_LINE = /^[ \t]*[+-]?[ \t]*[A-Za-z0-9+/=]+\s*$/
 /**
  * A name that says it holds a secret: `password`, `apiToken`, `CLIENT_SECRET`, `private_key`,
  * `accessKey`. "key" alone is too common a word in code, so it counts only after one of the
  * words that make it a credential.
  */
-const SECRET_NAME = '[A-Za-z0-9_]*(?:(?:api|private|access|auth|encryption|signing)[_-]?key|token|secret|passw(?:or)?d|credential)[A-Za-z0-9_]*'
+const SECRET_WORD = '(?:(?:api|private|access|auth|encryption|signing)[_-]?key|token|secret|passw(?:or)?d|credential)'
+// A name has a longest length: a long run of letters is then not walked again from each of its places.
+const SECRET_NAME = `[A-Za-z0-9_]{0,80}${SECRET_WORD}[A-Za-z0-9_]{0,80}`
 /** `API_KEY=...`, `"token": "..."`, `password: ...`: the name stays, the value goes. */
 const SECRET_ASSIGNMENT = new RegExp(`\\b(${SECRET_NAME})(["']?\\s*[:=]\\s*["']?)([^\\s"',;]{6,})`, 'gi')
+// The shapes below are for what was printed only (`redactSecrets`): going by them would cut source code.
+/** The same with the value in quotes: it goes to its closing quote, whatever stands inside (`password="a,b;c d"`). */
+const SECRET_QUOTED = new RegExp(`\\b(${SECRET_NAME})(["']?\\s*[:=]\\s*)(?:"([^"\\n]{6,})"|'([^'\\n]{6,})')`, 'gi')
+/** A flag whose name says it holds a secret, and its value after a blank: `--password value`, `--api-key "a b"`. */
+const SECRET_FLAG = new RegExp(`(^|\\s)(--?[A-Za-z0-9_-]{0,80}${SECRET_WORD}[A-Za-z0-9_-]{0,80}[ \\t]+)(?!-)("[^"\\n]{6,}"|'[^'\\n]{6,}'|\\S{6,})`, 'gi')
+/** `curl -u name:password`, `--user name:password`: what follows the colon. */
+const USER_FLAG = /((?:^|\s)(?:-u|--user|--proxy-user)[ =]+["']?[^\s:"']+:)([^\s"']+)/g
+/** `Authorization: Bearer <value>`, `authorization: Basic <value>`, and `Bearer <value>` wherever it stands. */
+const AUTH_HEADER = /\b(authorization["']?[ \t]*[:=][ \t]*["']?(?:[A-Za-z]+[ \t]+)?)([^\s"',;]{6,})/gi
+const BEARER = /\b(Bearer[ \t]+)([A-Za-z0-9._~+/=-]{16,})/g
+/** An address with a sign-in part, under whatever name (`postgres://app:password@host`): the password. */
+const URL_PASSWORD = /\b([a-z][a-z0-9+.-]{1,20}:\/\/[^\s:@/]*:)([^\s@/]+)(?=@)/gi
+/** The key of an Azure storage connection string. */
+const ACCOUNT_KEY = /\b(AccountKey[ \t]*=[ \t]*)([^\s"',;]{6,})/gi
 /**
  * What may stand between such a name and its value in source code: `=`, `:`, `:=` (Go), `=>` (PHP,
  * Ruby), a type in between (`apiKey: string = "..."`), and the end of a subscript before it
- * (`config['SECRET_KEY'] = "..."`).
+ * (`config['SECRET_KEY'] = "..."`). Also the comma of a call or a pair that gives the value to the
+ * quoted name (`define('DB_PASSWORD', '...')`, `getenv("API_KEY", "...")`), and a fallback
+ * (`process.env.API_KEY ?? "..."`, `|| '...'`, `os.environ.get("API_KEY") or "..."`).
  */
-const GIVEN = `["']?\\]?\\s*(?::\\s*[A-Za-z_][\\w.<>\\[\\]|? ]{0,40}?\\s*=|:=|=>|[:=])\\s*`
+const GIVEN = `(?:["']?\\]?\\s*(?::\\s*[A-Za-z_][\\w.<>\\[\\]|? ]{0,40}?\\s*=|:=|=>|[:=])|["']\\s*,|["']?[\\])]{0,2}\\s*(?:\\?\\?|\\|\\||\\bor\\b))\\s*`
 /** The same name given a quoted literal: `apiKey: "..."`, `"client_secret": '...'`. */
 const SECRET_LITERAL = new RegExp(`\\b(${SECRET_NAME}${GIVEN})(["'\`])([^"'\`\\s]{12,})\\2`, 'gi')
 
 /** `[redacted]`, and as many line breaks as the value had: the lines after it keep their numbers. */
 const masked = (match: string) => `[redacted]${'\n'.repeat(match.split('\n').length - 1)}`
 
+/**
+ * The rest of a private key whose first line is not in the text: a terminal is read from where its
+ * last lines begin, a diff hunk from where the change does. The lines of key text that stand right
+ * above an END line go, and that line with them; the line breaks stay. Line by line, not by one
+ * pattern: a long file of one-word lines must not be walked again from each of its lines.
+ */
+function maskKeyTails(text: string): string {
+  if (!text.includes('PRIVATE KEY-----')) return text
+  const lines = text.split('\n')
+  for (let end = 1; end < lines.length; end++) {
+    if (!KEY_END.test(lines[end])) continue
+    let first = end
+    while (first > 0 && KEY_LINE.test(lines[first - 1])) first--
+    if (first === end) continue
+    lines.fill('', first, end + 1)
+    lines[first] = '[redacted]'
+  }
+  return lines.join('\n')
+}
+
 function maskFormats(text: string): string {
-  let out = text
+  // Key blocks first, whole ones before the ends of cut ones: the other patterns must not change
+  // a line of key text into one that no longer reads as such.
+  let out = maskKeyTails(text.replace(KEY_BLOCK, masked))
   for (const pattern of SECRET_PATTERNS) out = out.replace(pattern, masked)
   return out
 }
 
 /** Masks values that look like keys, tokens or passwords. */
 export function redactSecrets(text: string): string {
-  // A count of tokens is not a token: `max_tokens: 200000`, `input_tokens=1234567` and
-  // `{"max_tokens": 200000}` (the value takes the closing brace with it) stay as they are.
-  return maskFormats(text.replace(DASHED_KEY, '[redacted]')).replace(SECRET_ASSIGNMENT, (match, name: string, sep: string, value: string) =>
-    /tokens$/i.test(name) && /^\d+[\]})]*$/.test(value) ? match : `${name}${sep}[redacted]`
-  )
+  // A count of tokens is not a token: `max_tokens: 200000`, `input_tokens=1234567`, `--max-tokens 4096`
+  // and `{"max_tokens": 200000}` (the value takes the closing brace with it) stay as they are.
+  const count = (name: string, value: string) => /tokens\s*$/i.test(name) && /^\d+[\]})]*$/.test(value)
+  return maskFormats(text.replace(DASHED_KEY, '[redacted]'))
+    .replace(URL_PASSWORD, '$1[redacted]')
+    .replace(BEARER, '$1[redacted]')
+    .replace(AUTH_HEADER, '$1[redacted]')
+    .replace(ACCOUNT_KEY, '$1[redacted]')
+    // `-u 1000:1000` is a user and a group, not a sign-in.
+    .replace(USER_FLAG, (match, lead: string, value: string) => (/^\d+$/.test(value) ? match : `${lead}[redacted]`))
+    .replace(SECRET_FLAG, (match, start: string, flag: string, value: string) => (count(flag, value) ? match : `${start}${flag}[redacted]`))
+    .replace(SECRET_QUOTED, (match, name: string, sep: string, double?: string, single?: string) => {
+      const quote = double === undefined ? "'" : '"'
+      return count(name, double ?? single ?? '') ? match : `${name}${sep}${quote}[redacted]${quote}`
+    })
+    .replace(SECRET_ASSIGNMENT, (match, name: string, sep: string, value: string) => (count(name, value) ? match : `${name}${sep}[redacted]`))
+}
+
+/**
+ * Whether a dashed key at `offset` goes on from a longer name (`my-sk-…`, `--rk-colors-…`). A
+ * hyphen that begins a line (a diff's removed line) or follows ":" (a shell default,
+ * `${KEY:-sk-…}`) belongs to no name.
+ */
+function continuesName(text: string, offset: number): boolean {
+  const before = text[offset - 1] ?? ''
+  if (before !== '-') return /\w/.test(before)
+  const earlier = text[offset - 2] ?? '\n'
+  return earlier !== '\n' && earlier !== ':'
 }
 
 /** An address with a scheme and no sign-in part (`https://auth.example.com/oauth2/token`): an endpoint, not a secret. */
@@ -63,14 +139,15 @@ const PLAIN_URL = /^[a-z][a-z0-9+.-]*:\/\/[^@]*$/i
  * getToken()`, `password: string`, `tokenUrl = '/oauth/token'`). Masked here:
  * - a value in one of the credential formats; of `sk-…`, `pk-…` and `rk-…` only one that holds a
  *   digit and does not go on from a longer name, since CSS classes and file names start that way
- *   too (`sk-circleBounceDelay`, `--rk-colors-accentColor`);
+ *   too (`sk-circleBounceDelay`, `--rk-colors-accentColor`); the "-" of a removed diff line and
+ *   the ":-" of a shell default are not a name;
  * - a quoted literal of 12 characters or more, with both letters and digits, given to a name that
  *   says it holds a secret, unless it is a plain address.
  * Everything else stays, and a masked value keeps its line breaks, so the lines still read as the
  * code they are and keep their numbers.
  */
 export function redactCode(text: string): string {
-  const keys = text.replace(DASHED_KEY, (match, offset: number) => (/\d/.test(match) && !/[\w-]/.test(text[offset - 1] ?? '') ? '[redacted]' : match))
+  const keys = text.replace(DASHED_KEY, (match, offset: number) => (/\d/.test(match) && !continuesName(text, offset) ? '[redacted]' : match))
   return maskFormats(keys).replace(SECRET_LITERAL, (match, lead: string, quote: string, value: string) =>
     /[A-Za-z]/.test(value) && /\d/.test(value) && !PLAIN_URL.test(value) ? `${lead}${quote}[redacted]${quote}` : match
   )

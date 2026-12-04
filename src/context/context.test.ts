@@ -3,9 +3,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, test } from 'orca/testing'
 import { compilePatterns, isExcluded, isSensitive, readText, snippet, treeSummary } from './files.ts'
-import { fitBudget, type ContextItem } from './index.ts'
+import { cachedStatic, fitBudget, staticParts, type ContextItem } from './index.ts'
 import { readmeDigest } from './instructions.ts'
-import { extractKeywords, scoreFiles } from './relevance.ts'
+import { contentScores, extractKeywords, scoreFiles, weightedKeywords } from './relevance.ts'
+import { detectStack } from './stack.ts'
 
 test('extractKeywords keeps identifiers and paths, drops stop words (EN + VI)', () => {
   const words = extractKeywords('sửa lỗi validateSession trong `src/auth/session.ts` khi token rỗng, please fix the login page')
@@ -14,6 +15,64 @@ test('extractKeywords keeps identifiers and paths, drops stop words (EN + VI)', 
   assert.ok(words.includes('session.ts'))
   assert.ok(words.includes('login'))
   assert.ok(!words.includes('the') && !words.includes('trong') && !words.includes('fix'))
+})
+
+test('a request in Vietnamese is read by its words: no keyword is the ASCII piece between two accented letters', async () => {
+  const requests = [
+    'kiểm tra lại trang thanh toán giúp mình, đang bị lỗi hiển thị',
+    'tìm chỗ hiển thị thông báo hết hạn phiên đăng nhập',
+    'quyền truy cập của tài khoản quản trị'
+  ]
+  for (const request of requests) {
+    const said = request.split(/[\s,]+/)
+    // "đang" gave "ang", "chuyển khoản" gave "chuy" and "kho", "quyền" gave "quy", "phiên" gave "phi".
+    assert.deepEqual(extractKeywords(request).filter((word) => !said.includes(word)), [], request)
+    // The same letters typed as a base letter and its marks (decomposed) are the same words.
+    assert.deepEqual(extractKeywords(request.normalize('NFD')), extractKeywords(request), request)
+  }
+  // Words kept whole; the stop words are dropped, those with accents too ("kiểm tra", "lại", "giúp", "mình", "đang", "lỗi").
+  assert.deepEqual(extractKeywords(requests[0]), ['thanh', 'toán', 'hiển', 'thị'])
+  assert.deepEqual(extractKeywords('không được xoá của tôi'), [])
+  // So no file is a "keyword match" for a piece ("ang" stood in range.ts and language.ts, "tra" in the
+  // other two), and the page the request is about is found by the words of its comment, as they were typed.
+  const project: Record<string, string> = {
+    'src/checkout/payment.ts': '// trang thanh toán\nexport function renderPayment() {\n  return 1\n}\n',
+    'src/range.ts': 'export const range = 1\n',
+    'src/language.ts': 'export const language = 1\n',
+    'src/strategy.ts': 'export const strategy = 1\n',
+    'src/translate.ts': 'export const translate = 1\n'
+  }
+  const files = Object.keys(project)
+  const weighted = weightedKeywords(requests[0])
+  assert.deepEqual(scoreFiles(files, weighted, new Map(), new Set(), false), [])
+  const { execFileSync } = await import('node:child_process')
+  const { gitGrepCount } = await import('./git.ts')
+  const root = mkdtempSync(join(tmpdir(), 'vi-words-'))
+  const run = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: root })
+  try {
+    for (const [path, text] of Object.entries(project)) {
+      mkdirSync(join(root, path, '..'), { recursive: true })
+      writeFileSync(join(root, path), text)
+    }
+    run('init', '-q')
+    run('add', '-A')
+    run('commit', '-q', '-m', 'init')
+    assert.deepEqual([...(await gitGrepCount(root, 'toán')).keys()], ['src/checkout/payment.ts'])
+    // As the gather does it: the words of four letters or more are searched in the content, then the files are scored.
+    const searched = weighted.filter((entry) => entry.word.length >= 4)
+    const perWord = await Promise.all(searched.map((entry) => gitGrepCount(root, entry.word)))
+    const content = contentScores(perWord, files.length, searched.map((entry) => entry.weight))
+    assert.deepEqual(scoreFiles(files, weighted, content, new Set(), false).map((entry) => entry.path), ['src/checkout/payment.ts'])
+  } finally {
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  }
+  // A name next to an accented word is still found whole, and a path between such words too.
+  const mixed = extractKeywords('lỗi ở validateSession, xem src/auth/session.ts và đăng_nhập.ts')
+  for (const word of ['validatesession', 'src/auth/session.ts', 'session.ts', 'đăng_nhập.ts']) assert.ok(mixed.includes(word), `${word}: ${mixed.join(',')}`)
+  assert.ok(!mixed.includes('p.ts') && !mixed.includes('ng_nh'), mixed.join(','))
+  // Chinese is written without spaces: a name or a path inside a sentence is found by itself, as before.
+  const chinese = extractKeywords('修复validateSession函数,看看src/auth/session.ts的问题')
+  assert.deepEqual([...chinese].sort(), ['auth', 'session', 'session.ts', 'src', 'src/auth/session.ts', 'validate', 'validatesession'])
 })
 
 test('scoreFiles ranks name matches, grep hits and changed files', () => {
@@ -34,6 +93,50 @@ test('sensitive files and exclude patterns', () => {
   assert.ok(isExcluded('yarn.lock', patterns))
   assert.ok(isExcluded('src/api/types.gen.ts', patterns))
   assert.ok(!isExcluded('src/distance.ts', patterns))
+})
+
+test('files that hold credentials by convention are never read or searched: every spelling of .env, SSH keys, the sign-in files of tools', async () => {
+  const { execFileSync } = await import('node:child_process')
+  const { gitDiff, gitGrepCount } = await import('./git.ts')
+  const secret = [
+    // What docs/privacy.md promises: ".env*" and SSH keys.
+    '.env', '.envrc', '.env-production', '.env_local', 'apps/api/.ENV.Local', 'id_rsa', 'id_dsa', 'id_ecdsa.pub', 'deploy/.ssh/config',
+    // Files that hold credentials by convention.
+    'prod.env', '.npmrc', '.netrc', '.pgpass', '.htpasswd', '.pypirc', 'kubeconfig', 'terraform.tfvars', 'infra/terraform.tfstate', 'secrets/prod.yaml',
+    'serviceAccountKey.json', 'AuthKey_AB12CD34EF.p8', 'deploy.ppk', 'keystore.properties', 'release.jks', 'passwords.txt', 'aws-credentials.json', 'client_secret.json'
+  ]
+  // Ordinary files whose names only come near: they stay readable.
+  const ordinary = ['src/environment.ts', 'src/env.ts', 'docs/environment.md', 'src/password-reset.ts', 'src/keyboard.ts', 'src/secretary.ts', 'src/services/account.ts', 'src/idle_rsa.ts', 'package.json']
+  assert.deepEqual(secret.filter((path) => !isSensitive(path)), [])
+  assert.deepEqual(ordinary.filter((path) => isSensitive(path)), [])
+
+  const root = mkdtempSync(join(tmpdir(), 'secret-names-'))
+  try {
+    for (const path of [...secret, ...ordinary]) {
+      mkdirSync(join(root, path, '..'), { recursive: true })
+      writeFileSync(join(root, path), `the word findmehere stands in every file${secret.includes(path) ? ', KEPT-OUT in the secret ones' : ''}\n`)
+    }
+    for (const path of secret) assert.equal(await readText(root, path), null, path)
+    for (const path of ordinary) assert.match((await readText(root, path)) ?? '', /findmehere/, path)
+    // git is told the same names: its content search (which ranks the files to quote) leaves them out.
+    const run = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: root })
+    run('init', '-q')
+    const found = [...(await gitGrepCount(root, 'findmehere')).keys()].sort()
+    assert.deepEqual(found, [...ordinary].sort())
+    // A secret file under a new, ordinary name is still that file: the diff shows neither side.
+    run('add', '-A')
+    run('commit', '-q', '-m', 'init')
+    run('mv', '.env', 'settings.txt')
+    run('mv', 'id_dsa', 'notes.txt')
+    run('mv', 'prod.env', 'src/values.ts')
+    writeFileSync(join(root, 'src/env.ts'), 'export const changed = true\n')
+    const diff = await gitDiff(root, 20_000)
+    const shown = `${diff?.stat}\n${diff?.diff}`
+    assert.match(shown, /export const changed = true/)
+    assert.ok(!/KEPT-OUT|settings\.txt|notes\.txt|values\.ts/.test(shown), shown)
+  } finally {
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  }
 })
 
 test('readmeDigest keeps intro and setup/test sections', () => {
@@ -60,6 +163,30 @@ test('treeSummary and fitBudget', () => {
   const fitted = fitBudget([mk('tree', 'tree', 500), mk('rules', 'rules', 800), mk('file', 'file', 900)], 2150)
   assert.deepEqual(fitted.map((i) => i.id), ['rules', 'file', 'tree'])
   assert.equal(fitted[2].note, 'trimmed')
+})
+
+test('terminal output that crosses the budget keeps its newest lines, where the failure is; other items keep their start', () => {
+  const lines = Array.from({ length: 99 }, (_, index) => `line ${String(index + 1).padStart(3, '0')} ${'.'.repeat(70)}`)
+  lines.push('FAIL src/auth/session.test.ts > rejects an empty token: expected 401, got 200')
+  const printed = lines.join('\n')
+  const mk = (id: string, kind: string, content: string): ContextItem => ({ id, kind, label: id, content, chars: content.length })
+  for (const kind of ['terminal', 'session']) {
+    // 3,000 of the 8,000 characters the terminal printed still fit.
+    const [, cut] = fitBudget([mk('rules', 'rules', 'x'.repeat(2000)), mk(kind, kind, printed)], 5000)
+    assert.equal(cut.note, 'trimmed', kind)
+    assert.equal(cut.chars, cut.content.length, kind)
+    assert.ok(cut.chars <= 3000 + '…(trimmed to fit)\n'.length, kind)
+    // The mark stands where the older lines were, then whole lines up to the last one printed.
+    const kept = cut.content.split('\n')
+    assert.equal(kept[0], '…(trimmed to fit)', kind)
+    assert.match(kept[1], /^line \d{3} \.{70}$/, kind)
+    assert.equal(kept.at(-1), lines.at(-1), kind)
+    assert.ok(kept.length > 30, kind)
+  }
+  // A file, a diff or a rule file reads from its start: cut at its end, as before.
+  const [, file] = fitBudget([mk('rules', 'rules', 'x'.repeat(2000)), mk('file:src/a.ts', 'file', printed)], 5000)
+  assert.ok(file.content.startsWith('line 001 '))
+  assert.ok(file.content.endsWith('\n…(trimmed to fit)'))
 })
 
 test('git diff leaves out secret files, renames of them and excluded paths', async () => {
@@ -114,6 +241,147 @@ test('git diff leaves out secret files, renames of them and excluded paths', asy
   assert.deepEqual(statusLinePaths('R  secrets.json -> "data file.json"'), ['secrets.json', 'data file.json'])
 })
 
+test('git diff leaves out the changed lines of an MCP configuration or an agent tool\'s settings, also when git tracks the file', async () => {
+  const { execFileSync } = await import('node:child_process')
+  const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { gitDiff } = await import('./git.ts')
+  const root = mkdtempSync(join(tmpdir(), 'diff-agent-config-'))
+  const run = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: root })
+  try {
+    run('init', '-q')
+    for (const folder of ['.claude', '.cursor', 'src']) mkdirSync(join(root, folder))
+    // Crafted values, in the places these files keep a token: a header, an env entry, an allowed command.
+    const files: Record<string, [string, string]> = {
+      '.mcp.json': ['{"mcpServers":{"db":{"headers":{"X-Api":"OLD-MCP"}}}}\n', '{"mcpServers":{"db":{"headers":{"X-Api":"NEW-MCP-HEADER"}}}}\n'],
+      '.cursor/mcp.json': ['{"mcpServers":{}}\n', '{"mcpServers":{"x":{"env":{"PGPASS":"NEW-CURSOR-ENV"}}}}\n'],
+      '.claude/settings.json': ['{"permissions":{}}\n', '{"permissions":{"allow":["Bash(curl -u admin:NEW-CLAUDE-ALLOW *)"]}}\n'],
+      '.claude/settings.local.json': ['{}\n', '{"env":{"TOKEN":"NEW-LOCAL-ENV"}}\n'],
+      'src/app.ts': ['export const a = 1\n', 'export const a = 2 // VISIBLE\n']
+    }
+    for (const [path, [before]] of Object.entries(files)) writeFileSync(join(root, path), before)
+    run('add', '-A', '-f')
+    run('commit', '-q', '-m', 'init')
+    for (const [path, [, after]] of Object.entries(files)) writeFileSync(join(root, path), after)
+
+    const result = await gitDiff(root, 20_000)
+    assert.ok(result)
+    const all = `${result.stat}\n${result.diff}`
+    assert.match(all, /VISIBLE/)
+    for (const kept of ['NEW-MCP-HEADER', 'NEW-CURSOR-ENV', 'NEW-CLAUDE-ALLOW', 'NEW-LOCAL-ENV', 'OLD-MCP', 'mcp.json', 'settings.json', 'settings.local.json']) {
+      assert.ok(!all.includes(kept), `${kept} is in the diff:\n${all}`)
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a changed file whose name only holds the letters "lock" is in the diff and in the content search; lockfiles are in neither', async () => {
+  const { execFileSync } = await import('node:child_process')
+  const { gitDiff, gitGrepCount } = await import('./git.ts')
+  const source = ['src/clock.ts', 'src/blocklist.ts', 'src/unlock.ts', 'src/blocks/hero.ts', 'docs/locking.md']
+  const lockfiles = [
+    ...['package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lockb', 'Cargo.lock', 'go.sum'],
+    ...['apps/api/poetry.lock', 'packages.lock.json', '.terraform.lock.hcl', 'gradle.lockfile']
+  ]
+  const root = mkdtempSync(join(tmpdir(), 'lock-names-'))
+  const run = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: root })
+  const writeAll = (version: string) => {
+    for (const path of [...source, ...lockfiles]) {
+      mkdirSync(join(root, path, '..'), { recursive: true })
+      writeFileSync(join(root, path), `tickClock ${version}\n`)
+    }
+  }
+  try {
+    writeAll('one')
+    run('init', '-q')
+    run('add', '-A')
+    run('commit', '-q', '-m', 'init')
+    writeAll('two')
+    const diff = await gitDiff(root, 20_000)
+    const found = await gitGrepCount(root, 'tickClock')
+    const inDiff = (path: string) => (diff?.stat ?? '').includes(path) && (diff?.diff ?? '').includes(`+++ b/${path}`)
+    assert.deepEqual(source.filter((path) => !inDiff(path) || !found.has(path)), [], diff?.stat)
+    assert.deepEqual(lockfiles.filter((path) => (diff?.stat ?? '').includes(path) || found.has(path)), [], diff?.stat)
+  } finally {
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  }
+})
+
+test('the stack item is masked before it is cut: a token in a package.json script, a sign-in part in a requirements, pyproject, go.mod or Cargo line', async () => {
+  // Crafted values, put together here so that none of them sits in the source as one string.
+  const plain = ['Sup3r', 'S3cret', 'Pw12abc'].join('')
+  const npm = ['npm', 'abcdefghijklmnopqrstuvwxyz0123456789'].join('_')
+  const gitlab = ['glpat', 'abcdefghij0123456789'].join('-')
+  const github = ['ghp', 'abcdefghijklmnopqrstuvwxyz0123456789'].join('_')
+  const node = mkdtempSync(join(tmpdir(), 'stack-masked-'))
+  const python = mkdtempSync(join(tmpdir(), 'stack-masked-py-'))
+  try {
+    const scripts = {
+      test: 'vitest run',
+      deploy: `vercel deploy --prod --token=${plain}`,
+      release: `NPM_TOKEN=${npm} npm publish`,
+      // The token lies across the place where a long script is cut.
+      notify: `echo ${'x'.repeat(100)} ${github}`
+    }
+    writeFileSync(join(node, 'package.json'), JSON.stringify({ name: 'shop', scripts }))
+    writeFileSync(join(node, 'requirements.txt'), `requests==2.32.0\ngit+https://oauth2:${gitlab}@gitlab.example.com/acme/internal.git#egg=internal\n`)
+    writeFileSync(join(node, 'go.mod'), `module example.com/acme/shop // fetched with ${github}\n\ngo 1.22\n`)
+    writeFileSync(join(node, 'Cargo.toml'), `[package]\nname = "shop"\n\n[dependencies]\nserde = "1.0"\ninternal = { git = "https://deploy:${github}@github.com/acme/internal" }\n`)
+    const stack = (await detectStack(node, ['package.json', 'requirements.txt', 'go.mod', 'Cargo.toml'])) ?? ''
+    for (const value of [plain, npm, gitlab, github]) assert.ok(!stack.includes(value), stack)
+    for (let length = 8; length <= github.length; length++) assert.ok(!stack.includes(github.slice(0, length)), `the first ${length} characters of a token are shown:\n${stack}`)
+    // What holds no secret reads as before.
+    assert.match(stack, /^ {2}test: vitest run$/m)
+    assert.match(stack, /^ {2}deploy: vercel deploy --prod --token=\[redacted\]$/m)
+    assert.match(stack, /^ {2}release: NPM_TOKEN=\[redacted\] npm publish$/m)
+    assert.match(stack, /Python requirements: requests, git\+https:\/\/oauth2:\[redacted\]@gitlab\.example\.com/)
+    assert.match(stack, /Go module: module example\.com\/acme\/shop/)
+    assert.match(stack, /^ {2}serde = "1\.0"$/m)
+
+    writeFileSync(join(python, 'pyproject.toml'), `[project]\nname = "shop"\ndependencies = [\n  "internal @ git+https://oauth2:${gitlab}@gitlab.example.com/acme/internal.git",\n]\n`)
+    const pyproject = (await detectStack(python, ['pyproject.toml'])) ?? ''
+    assert.match(pyproject, /name = "shop"/)
+    assert.ok(!pyproject.includes(gitlab), pyproject)
+  } finally {
+    rmSync(node, { recursive: true, force: true })
+    rmSync(python, { recursive: true, force: true })
+  }
+})
+
+test('a file of the project is read through readText alone: no other module under src/context reads file content itself', async () => {
+  const { readdirSync, readFileSync } = await import('node:fs')
+  const folder = new URL('./', import.meta.url)
+  const sources = readdirSync(folder).filter((name) => name.endsWith('.ts') && !name.endsWith('.test.ts'))
+  const source = (name: string) => readFileSync(new URL(name, folder), 'utf8')
+  /** Where a source calls one of the named functions, as "<the function the call is in>: <the name>". */
+  const calls = (text: string, names: string) => {
+    const lines = text.split(/\r?\n/)
+    const declared = /^(?:export )?(?:async )?function (\w+)/
+    return lines.flatMap((line, index) => {
+      const call = new RegExp(`\\b(${names})\\s*\\(`).exec(line)
+      if (!call || declared.test(line) || /^\s*(?:\/\/|\*)/.test(line)) return []
+      const inside = lines.slice(0, index).reverse().map((above) => declared.exec(above)?.[1]).find(Boolean)
+      return [`${inside ?? '(top level)'}: ${call[1]}`]
+    })
+  }
+  /** The calls that read a file's content themselves. */
+  const reads = (text: string) => calls(text, 'readFile(?:Sync)?|createReadStream|readSync|openSync|openAsBlob')
+  const found = Object.fromEntries(sources.map((name) => [name, reads(source(name))] as const).filter(([, list]) => list.length > 0))
+  // Two readers and no third: the one every project read goes through (it refuses secret files,
+  // agent configurations and links that lead outside), and the one for the person's own skills folders.
+  assert.deepEqual(found, { 'ecosystem.ts': ['readPersonalText: readFile'], 'files.ts': ['readConfined: readFile'] })
+  // This check sees a read that goes around readText: the stack files read directly.
+  const stack = source('stack.ts')
+  const direct = stack.replace('readText(root, name, 300_000)', "readFile(join(root, name), 'utf8')")
+  assert.notEqual(direct, stack)
+  assert.deepEqual(reads(direct), ['detectStack: readFile'])
+  // An agent tool's configuration is read by one caller, for the names of its MCP servers alone.
+  const configReads = sources.flatMap((name) => calls(source(name), 'readAgentConfig').map((call) => `${name} ${call}`))
+  assert.deepEqual(configReads, ['ecosystem.ts discoverMcpServers: readAgentConfig'])
+})
+
 test('a link is read as the file it leads to: never out of the workspace, never to a secret file', async () => {
   const base = mkdtempSync(join(tmpdir(), 'links-'))
   try {
@@ -147,5 +415,30 @@ test('a link is read as the file it leads to: never out of the workspace, never 
     console.log(`file links ${fileLinks ? 'checked' : 'not checked (this system refuses to make them)'}`)
   } finally {
     rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  }
+})
+
+test('the project context kept for auto-enhance is the one read last: an older read made with "Run git" on does not hide the read made after it was turned off', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'static-cache-'))
+  const realNow = Date.now
+  try {
+    writeFileSync(join(root, 'AGENTS.md'), 'Use pnpm.\n')
+    const withGit = await staticParts(root, [], true, true)
+    assert.equal(cachedStatic(root), withGit)
+    // A minute later "Run git" is off: both reads are in time, and the newer one is the one kept.
+    Date.now = () => realNow() + 60_000
+    const withoutGit = await staticParts(root, [], true, false)
+    assert.notEqual(withoutGit, withGit)
+    assert.equal(cachedStatic(root), withoutGit)
+    // Seven minutes on (a read is kept for six) the project is read again, still without git: the
+    // read made with git is out of time by now, and must not stand in front of this one.
+    Date.now = () => realNow() + 8 * 60_000
+    assert.equal(cachedStatic(root), null)
+    const later = await staticParts(root, [], true, false)
+    assert.equal(cachedStatic(root), later)
+    assert.ok(later.items.some((entry) => entry.id === 'rules:AGENTS.md'))
+  } finally {
+    Date.now = realNow
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })

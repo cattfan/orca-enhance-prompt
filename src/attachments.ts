@@ -5,9 +5,10 @@
 // so the agent can open it.
 import { appendFile, mkdir, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, isAbsolute, join, relative, resolve } from 'node:path'
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { MAX_ATTACHMENT_BYTES, MAX_CHUNK_BASE64, MAX_IMAGE_BYTES, MAX_IMAGES, sizeOver } from './image-limits.ts'
 import { megabytes, sniffImage, type ImageData } from './images.ts'
+import { redactCode, redactSecrets } from './context/secrets.ts'
 import { LlmError } from './llm.ts'
 import { msg } from './messages.ts'
 
@@ -65,15 +66,21 @@ export async function putChunk(input: { id: string; name: string; index: number;
 }
 
 /**
- * Removes attachments older than a day. Called when the worker starts and whenever a new file
- * arrives: a worker can run for days, and "removed after a day" must not wait for its next start.
+ * Removes attachments older than a day, and answers which folders those were (also one that could
+ * not be removed, its file being open in another program). Called when the worker starts, whenever
+ * a new file arrives and before every run (`loadFiles`): a worker can run for days, and "removed
+ * after a day" must not wait for its next start, nor for the next attached file.
  */
-export async function cleanAttachments(now = Date.now()): Promise<void> {
+export async function cleanAttachments(now = Date.now()): Promise<string[]> {
+  const old: string[] = []
   const entries = await readdir(ATTACHMENTS_DIR).catch(() => [] as string[])
   for (const entry of entries) {
     const info = await stat(join(ATTACHMENTS_DIR, entry)).catch(() => null)
-    if (info && now - info.mtimeMs > DAY_MS) await rm(join(ATTACHMENTS_DIR, entry), { recursive: true, force: true }).catch(() => undefined)
+    if (!info || now - info.mtimeMs <= DAY_MS) continue
+    old.push(entry.toLowerCase())
+    await rm(join(ATTACHMENTS_DIR, entry), { recursive: true, force: true }).catch(() => undefined)
   }
+  return old
 }
 
 /** Removes every attachment now ("Delete everything"). */
@@ -118,14 +125,26 @@ export function excerpt(text: string, max = TEXT_MAX): { text: string; cut: numb
   return { text: `${head}\n…(${cut.toLocaleString('en-US')} characters left out)…\n${tail}`, cut }
 }
 
-/** Reads attached files: images as images, text as text (a long one as an excerpt), anything else by path only. */
+/**
+ * Source code and markup, by the file's ending: masked like the project's own source lines
+ * (`redactCode`), so the code stays readable. Any other text (a log, a configuration, a file with
+ * no ending) is masked like terminal output (`redactSecrets`), which goes by the name and may cut
+ * too much.
+ */
+const CODE_FILE = /\.(?:[cm]?[jt]sx?|py|go|rs|java|kts?|swift|dart|scala|lua|c|h|cc|cpp|hpp|cs|rb|php|vue|svelte|astro|css|scss|less|html?|sql|sh|bash|zsh|ps1|mdx?)$/i
+
+/** Reads attached files: images as images, text as text (masked, a long one as an excerpt), anything else by path only. */
 export async function loadFiles(paths: readonly string[]): Promise<LoadedFiles> {
   const out: LoadedFiles = { images: [], texts: [], paths: [] }
+  // Before every run, with attached files or without: what was kept for more than a day goes now,
+  // and a file of it is not read even where it could not be removed.
+  const old = await cleanAttachments()
   for (const path of paths) {
     // Only what the panel uploaded (attachments.put): a request cannot have another file of this
     // machine read and sent to a model.
     if (!isAttachment(path)) throw new LlmError(msg('error.attachment_bad'), 'invalid_params')
-    const info = await stat(path).catch(() => null)
+    const folder = relative(ATTACHMENTS_DIR, resolve(path)).split(sep)[0].toLowerCase()
+    const info = old.includes(folder) ? null : await stat(path).catch(() => null)
     if (!info || !info.isFile()) throw new LlmError(msg('error.attachment_missing', { name: basename(path) }), 'invalid_params')
     if (info.size > MAX_ATTACHMENT_BYTES) {
       throw new LlmError(msg('error.file_too_large', { name: basename(path), size: sizeOver(info.size, MAX_ATTACHMENT_BYTES), max: megabytes(MAX_ATTACHMENT_BYTES) }), 'too_large')
@@ -139,7 +158,9 @@ export async function loadFiles(paths: readonly string[]): Promise<LoadedFiles> 
     }
     // Text: no image, and no NUL byte anywhere in it.
     if (type || bytes.includes(0)) continue
-    const { text: content, cut } = excerpt(bytes.toString('utf8'))
+    // Masked before it is cut: a key that the cut would split is not recognised afterwards.
+    const text = bytes.toString('utf8')
+    const { text: content, cut } = excerpt(CODE_FILE.test(path) ? redactCode(text) : redactSecrets(text))
     out.texts.push({ path, name: basename(path), content, cut })
   }
   return out
