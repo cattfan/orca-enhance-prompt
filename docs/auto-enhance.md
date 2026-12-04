@@ -21,7 +21,7 @@ Switch modes in any of these places:
 - The command palette: **Enhance Prompt: Auto-enhance off / with rules / with AI**, or **Cycle auto-enhance**.
 - **Settings → Plugins → Enhance Prompt → Auto-enhance**.
 
-The status bar item reads **Enhance: On** while auto-enhance is on (with rules or with AI) and **Enhance: Off** otherwise. It is bright while on and dimmed while off, and its tooltip says which of the two is on. With AI on and no enabled API model to ask, it is marked as a warning instead, and its tooltip and the answer of the command that set the mode say **Auto-enhance (AI) is on, but has no API model to use: add one in the Models tab, or use Rules.**
+The status bar item reads **Enhance: On** while auto-enhance is on (with rules or with AI) and **Enhance: Off** otherwise. It is bright while on and dimmed while off, and its tooltip says which of the two is on. With AI on and no enabled API model to ask, it is marked as a warning instead, and its tooltip and the answer of the command that set the mode say **Auto-enhance (AI) is on, but has no API model to use: add one in the Models tab, or use Rules.** It is marked as a warning as well after a prompt auto-enhance left unchanged (see [Did it do anything?](#did-it-do-anything)).
 
 ## Which project's rules and context
 
@@ -41,13 +41,19 @@ did with the last prompt: rewritten (and with which model), your text added, or 
 why (no enabled API model, the model was too slow, an empty answer). With the panel open, a prompt
 left unchanged also shows as a note.
 
+With the panel closed, the status bar item says it: while auto-enhance is on, its tooltip carries
+the same line, with the time (**Last prompt (14:32): left unchanged for claude. llama-3.3-70b-versatile
+did not answer within 2 s.**), and after a prompt left unchanged the item is marked as a warning
+until the next prompt auto-enhance enhances. A prompt it lets through on purpose (one too short,
+one that is only a command, one you started an agent with from the panel) changes neither.
+
 ## The 2-second limit
 
 Orca waits at most 2 seconds for a plugin before sending the prompt anyway. In AI mode:
 
 - Use a fast API model as the **Auto-enhance hook model**. Its menu is in the panel's Settings section, shown when the mode is AI and two or more API models are enabled; a single enabled API model is used without a menu, and there is none while the models come from environment variables. Subscription CLIs are skipped because they take longer than that to start.
 - Project context comes from a cache, so there is no extra wait: the plugin keeps it warm for the focused workspace, and reads another project the first time a prompt goes to it (that first prompt goes with the workspace's name alone). One kind of first prompt does wait: one whose first word looks like a command that only the project's list can tell (`/shipit …`, `/tdd …`) waits for the read, 0.6 seconds at most; read in time and in the list, the command stays in front and the project's context goes with it, otherwise the prompt is sent unchanged. Turn this off with **Auto-enhance: use cached project context**.
-- If the model doesn't answer in time, or fails, the original prompt is sent unchanged and the reason is in `orca plugin logs cattfan.enhance-prompt`.
+- If the model doesn't answer in time, or fails, the original prompt is sent unchanged; the reason is in the status bar item's tooltip, in the panel's Settings section and in `orca plugin logs cattfan.enhance-prompt`.
 
 ## Settings
 

@@ -284,6 +284,10 @@ Gemini CLI) in one click, or an API with its key. Models are tried top to bottom
   it may do, what it may keep and fetch), what is stored, and **Delete everything**. Under each
   switch, **Risk and when to use it** opens what can go wrong, what it does and when it is worth
   turning on. See [Privacy & permissions](privacy.md).
+- **Auto-enhance** works out of sight, so the status bar item says what it did with the last prompt
+  Orca sent: hover it for the line (rewritten and with which model, your text added, or left
+  unchanged and why), and after a prompt left unchanged the item is marked as a warning until the
+  next one auto-enhance enhances. See [Did it do anything?](auto-enhance.md#did-it-do-anything).
 
 ### Switches that read or do more (all off until you turn them on)
 

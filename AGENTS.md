@@ -202,7 +202,9 @@ The test suite usually finishes in seconds, but some tests start real processes 
   giving the status bar item another text or icon asks again as well (a panel goes by its id, a
   command by its id, action and scope: their titles may change). So those entries are frozen:
   what the status bar shows is set at run time (`statusBar.update` in `src/worker.ts`; the
-  manifest's own text shows only until the worker's first update), and a preference of the panel
+  manifest's own text shows only until the worker's first update: its tooltip also says what
+  auto-enhance did with the last prompt, and its tone is the warning one after a prompt left
+  unchanged, until the next one enhanced, as `noteHook` records them), and a preference of the panel
   lives in the panel's state (a `persist: 'plugin'` atom), not in `contributes.settings`.
   `src/manifest.test.ts` holds a fingerprint of every entry; when one must change or the manifest
   must grow, say in the changelog that Orca will ask (as 2.5.0 did). Orca also saves no setting

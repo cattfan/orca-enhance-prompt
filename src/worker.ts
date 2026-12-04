@@ -39,7 +39,7 @@ import { createProgress, planSteps, type StepReporter } from './progress.ts'
 import { MODELS_KEY } from './presets.ts'
 import { BRAND, BRAND_SHORT } from './brand.ts'
 import { LlmError, messageOf, sameEndpoint } from './llm.ts'
-import { english, msg, raw, withMessage, type Message } from './messages.ts'
+import { english, msg, raw, render, withMessage, type Message } from './messages.ts'
 
 const AUTO_MODES = ['off', 'rules', 'ai'] as const
 type AutoMode = (typeof AUTO_MODES)[number]
@@ -603,34 +603,34 @@ export const statusBarText = (mode: AutoMode): string => `${BRAND_SHORT}: ${mode
  * What the worker itself says, per panel language: the status bar's tooltip, and the answers of
  * its commands, which Orca shows.
  */
-const WORKER_WORDS: Record<string, { modes: Record<AutoMode, string>; tooltip: (state: string) => string; answer: (mode: string) => string; noModel: string; bar: { hidden: string; shown: string } }> = {
+const WORKER_WORDS: Record<string, { modes: Record<AutoMode, string>; tooltip: (state: string, last: string) => string; answer: (mode: string) => string; noModel: string; bar: { hidden: string; shown: string } }> = {
   en: {
     modes: { off: 'off', rules: 'on (rules)', ai: 'on (AI)' },
-    tooltip: (state) =>
-      `Click: open the right sidebar (${SIDEBAR_KEY}), then the lightbulb tab "${BRAND}".\n${state} Change it under the panel's gear icon or in the command palette.\nSettings and updates: Settings → Plugins → ${BRAND}.`,
+    tooltip: (state, last) =>
+      `Click: open the right sidebar (${SIDEBAR_KEY}), then the lightbulb tab "${BRAND}".\n${state} Change it under the panel's gear icon or in the command palette.${last}\nSettings and updates: Settings → Plugins → ${BRAND}.`,
     answer: (mode) => `Auto-enhance is ${mode}.`,
     noModel: 'Auto-enhance (AI) is on, but has no API model to use: add one in the Models tab, or use Rules.',
     bar: { hidden: 'Status bar item hidden.', shown: 'Status bar item shown.' }
   },
   es: {
     modes: { off: 'desactivada', rules: 'activada (reglas)', ai: 'activada (IA)' },
-    tooltip: (state) =>
-      `Clic: abre la barra lateral derecha (${SIDEBAR_KEY}), luego la pestaña de la bombilla «${BRAND}».\n${state} Cámbiala en el engranaje del panel o en la paleta de comandos.\nAjustes y actualizaciones: Ajustes → Plugins → ${BRAND}.`,
+    tooltip: (state, last) =>
+      `Clic: abre la barra lateral derecha (${SIDEBAR_KEY}), luego la pestaña de la bombilla «${BRAND}».\n${state} Cámbiala en el engranaje del panel o en la paleta de comandos.${last}\nAjustes y actualizaciones: Ajustes → Plugins → ${BRAND}.`,
     answer: (mode) => `La mejora automática está ${mode}.`,
     noModel: 'La mejora automática (IA) está activada, pero no tiene ningún modelo de API que usar: añade uno en Modelos, o usa Reglas.',
     bar: { hidden: 'Elemento de la barra de estado oculto.', shown: 'Elemento de la barra de estado visible.' }
   },
   vi: {
     modes: { off: 'tắt', rules: 'bật (quy tắc)', ai: 'bật (AI)' },
-    tooltip: (state) =>
-      `Bấm: mở thanh bên phải (${SIDEBAR_KEY}), rồi chọn tab bóng đèn "${BRAND}".\n${state} Đổi ở biểu tượng bánh răng của panel hoặc trong command palette.\nCài đặt và cập nhật: Settings → Plugins → ${BRAND}.`,
+    tooltip: (state, last) =>
+      `Bấm: mở thanh bên phải (${SIDEBAR_KEY}), rồi chọn tab bóng đèn "${BRAND}".\n${state} Đổi ở biểu tượng bánh răng của panel hoặc trong command palette.${last}\nCài đặt và cập nhật: Settings → Plugins → ${BRAND}.`,
     answer: (mode) => `Tự cải thiện đang ${mode}.`,
     noModel: 'Tự cải thiện (AI) đang bật nhưng không có model API nào để dùng: thêm một model trong tab Model, hoặc dùng Luật.',
     bar: { hidden: 'Đã ẩn mục trên thanh trạng thái.', shown: 'Đã hiện mục trên thanh trạng thái.' }
   },
   zh: {
     modes: { off: '关', rules: '开（规则）', ai: '开（AI）' },
-    tooltip: (state) => `点击：打开右侧边栏（${SIDEBAR_KEY}），再选灯泡标签 “${BRAND}”。\n${state}可在面板的齿轮图标下或命令面板中更改。\n设置与更新：Settings → Plugins → ${BRAND}。`,
+    tooltip: (state, last) => `点击：打开右侧边栏（${SIDEBAR_KEY}），再选灯泡标签 “${BRAND}”。\n${state}可在面板的齿轮图标下或命令面板中更改。${last}\n设置与更新：Settings → Plugins → ${BRAND}。`,
     answer: (mode) => `自动优化：${mode}。`,
     noModel: '自动优化（AI）已开启，但没有可用的 API 模型：请在“模型”中添加一个，或改用规则。',
     bar: { hidden: '状态栏项目已隐藏。', shown: '状态栏项目已显示。' }
@@ -682,22 +682,42 @@ async function modeAnswer(orca: OrcaWorkerApi, mode: AutoMode): Promise<string> 
   return (await modeState(orca, { ...(await readSettings(orca)), autoEnhanceMode: mode })).sentence
 }
 
+/**
+ * What auto-enhance did with the last prompt, as the status bar's tooltip says it: the line of the
+ * panel's Settings section (the same texts), with the time of day for "when", since a tooltip is not
+ * redrawn while minutes pass.
+ */
+function lastHookLine(lang: UiLanguage, last: HookRecord): string {
+  const say = (text: string, params?: Record<string, string>) => translate(lang, text, params)
+  const at = new Date(last.at)
+  const when = `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`
+  const agent = last.agent ?? say('an agent')
+  if (last.outcome === 'rewritten') return say('Last prompt ({when}): rewritten for {agent} with {model}.', { when, agent, model: last.model ?? '?' })
+  if (last.outcome === 'appended') return say('Last prompt ({when}): your text was added for {agent}.', { when, agent })
+  return say('Last prompt ({when}): left unchanged for {agent}. {reason}', { when, agent, reason: last.reason ? render(last.reason, say) : '' }).trim()
+}
+
 async function refreshStatusBar(orca: OrcaWorkerApi): Promise<void> {
   if (!orca.host.has('statusBar.update')) return
   const all = await orca.settings.get()
   const settings = await readSettings(orca)
   const { autoEnhanceMode } = settings
   const display = typeof all.statusBarItem === 'string' ? all.statusBarItem : 'full'
-  const words = await workerWords(orca)
+  const lang = await workerLanguage(orca)
+  const words = WORKER_WORDS[lang] ?? WORKER_WORDS.en
   const state = await modeState(orca, settings)
+  // While auto-enhance is at work, the item says what it did with the last prompt (read after the
+  // waits above, so the newest one): a prompt it let through unchanged marks the item as a
+  // warning until the next prompt it enhances. Only what `statusBar.update` may change is touched.
+  const last = autoEnhanceMode === 'off' ? null : lastHook
   await orca.host
     .call('statusBar.update', {
       id: 'auto-enhance',
       visible: display !== 'hidden',
       text: display === 'icon' ? '' : statusBarText(autoEnhanceMode),
       icon: 'lightbulb',
-      tone: autoEnhanceMode === 'off' ? 'neutral' : state.stuck ? 'warning' : 'accent',
-      tooltip: words.tooltip(state.sentence)
+      tone: autoEnhanceMode === 'off' ? 'neutral' : state.stuck || last?.outcome === 'skipped' ? 'warning' : 'accent',
+      tooltip: words.tooltip(state.sentence, last ? `\n${lastHookLine(lang, last)}` : '')
     })
     .catch(() => undefined)
 }
@@ -1282,6 +1302,7 @@ function registerDataHandlers(orca: OrcaWorkerApi): void {
       forgetActivity()
       launchedPrompts.clear()
       lastHook = null
+      void refreshStatusBar(orca)
       await forgetTerminals(orca)
       // The copies of attached files (the panel forgets its list of them as well).
       await clearAttachments().catch((error) => orca.log(`attachments: ${(error as Error).message}`))
@@ -1305,15 +1326,22 @@ function wasLaunchedHere(prompt: string): boolean {
 /** Projects whose context the hook is reading for the next prompt that goes there, each with its read. */
 const warming = new Map<string, Promise<void>>()
 
-/** What auto-enhance did last, for the Settings section: a prompt it let through unchanged says why. */
+/**
+ * What auto-enhance did last, for the Settings section and the status bar item: a prompt it let
+ * through unchanged says why.
+ */
 let lastHook: HookRecord | null = null
 function noteHook(orca: OrcaWorkerApi, record: Omit<HookRecord, 'at'>): void {
   lastHook = { at: Date.now(), ...record }
   if (record.outcome === 'skipped' && record.reason) orca.panels.post('hook.skipped', { agent: record.agent, reason: record.reason })
+  // The item says it with the panel closed; the prompt does not wait for it.
+  void refreshStatusBar(orca)
 }
 
 /** The agent.prompt.before hook, and keeping its project context warm. */
 function registerAutoEnhance(orca: OrcaWorkerApi): void {
+  // A worker that starts knows of no prompt yet.
+  lastHook = null
   orca.panels.handle('hook.last', async () => lastHook)
 
   orca.hooks.on('agent.prompt.before', async (event, next) => {
@@ -1354,6 +1382,7 @@ function registerAutoEnhance(orca: OrcaWorkerApi): void {
           await atMost(reading, HOOK_READ_WAIT_MS)
           if (!cachedStatic(root, settings.excludePatterns)) {
             orca.log('auto-enhance skipped: the project was not read in time to tell whether the prompt begins with one of its commands')
+            noteHook(orca, { outcome: 'skipped', agent: event.agent, reason: msg('hook.may_be_command') })
             return
           }
         }

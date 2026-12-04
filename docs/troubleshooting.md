@@ -76,7 +76,7 @@ Your agent's terminal doesn't support bracketed paste. Set **How to send multi-l
 
 - It only changes prompts Orca sends (launch, task, orchestration). Prompts you type are never hooked.
 - AI mode with no enabled API model changes nothing. The status bar item is then marked as a warning, and its tooltip says **Auto-enhance (AI) is on, but has no API model to use: add one in the Models tab, or use Rules.**
-- In AI mode, the hook model must answer within 2 seconds, and CLI models are skipped. The panel's **Settings** section says, under the mode, what happened to the last prompt and why; the same is in `orca plugin logs cattfan.enhance-prompt`.
+- In AI mode, the hook model must answer within 2 seconds, and CLI models are skipped. The status bar item's tooltip and the panel's **Settings** section (under the mode) say what happened to the last prompt and why, and the item is marked as a warning after a prompt left unchanged; the same is in `orca plugin logs cattfan.enhance-prompt`.
 - A prompt you started an agent with from the panel is left alone on purpose: it is enhanced already.
 
 ## "API keys cannot be saved on this machine"

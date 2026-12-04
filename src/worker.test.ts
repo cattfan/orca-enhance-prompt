@@ -465,6 +465,55 @@ test('"Auto-enhance with AI" with no model it can ask says so: the command\'s an
   await vietnamese.deactivate()
 })
 
+test('the status bar says what auto-enhance did with the last prompt: one it left unchanged turns the item to the warning tone and its tooltip says why, until the next prompt it enhances', async () => {
+  type Shown = { text: string; tone: string; tooltip: string }
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 30))
+  let failing = true
+  stubFetch(() => (failing ? httpError(503, 'The model is overloaded.') : openaiAnswer('Add a health check endpoint at /healthz that answers 200.')))
+  const host = mockHost({
+    settings: { uiLanguage: 'vi', autoEnhanceMode: 'ai' },
+    storage: { models: { profiles: [profile('fast', 'groq')] } },
+    secrets: { 'apiKey.fast': 'g' },
+    results: hostFor(null, { 'statusBar.update': { ok: true } })
+  })
+  const shown = () => host.callsOf('statusBar.update').at(-1) as Shown
+  const worker = await mountWorker(main, { host })
+  await settled()
+  // No prompt went through it yet: On and bright, and the tooltip names none.
+  assert.deepEqual([shown().text, shown().tone], ['Enhance: On', 'accent'])
+  assert.ok(!shown().tooltip.includes('Prompt gần nhất'), shown().tooltip)
+  // The model fails: the prompt goes out as typed, and the item says so with the panel closed.
+  const event = { agent: 'claude', terminalId: 't1', prompt: 'add a health check endpoint', inputKind: 'orchestration' as const }
+  assert.deepEqual(await worker.hooks.fire('agent.prompt.before', event), { kind: 'continue', event })
+  await settled()
+  assert.deepEqual([shown().text, shown().tone], ['Enhance: On', 'warning'])
+  // In the panel's language, with the words the Settings section uses, and why; the rest of the tooltip stays.
+  assert.match(shown().tooltip, /\nPrompt gần nhất \(\d\d:\d\d\): để nguyên cho claude\. \S[^\n]*\n/)
+  assert.match(shown().tooltip, /Tự cải thiện đang bật \(AI\)\. Đổi ở biểu tượng bánh răng của panel/)
+  // It stays a warning until the next prompt it enhances; then bright again, and the tooltip says so.
+  failing = false
+  const next = await worker.hooks.fire('agent.prompt.before', event)
+  assert.equal(next.kind === 'continue' && next.event.prompt, 'Add a health check endpoint at /healthz that answers 200.')
+  await settled()
+  assert.equal(shown().tone, 'accent')
+  assert.match(shown().tooltip, /\nPrompt gần nhất \(\d\d:\d\d\): đã viết lại cho claude bằng \S+\.\n/)
+  // Off: dimmed, and nothing about the last prompt (auto-enhance is not at work).
+  failing = true
+  await worker.hooks.fire('agent.prompt.before', event)
+  await settled()
+  assert.equal(shown().tone, 'warning')
+  await worker.command('auto-enhance.off')
+  assert.equal(shown().tone, 'neutral')
+  assert.ok(!shown().tooltip.includes('Prompt gần nhất'), shown().tooltip)
+  // Delete everything forgets it, on the item too.
+  await worker.command('auto-enhance.ai')
+  assert.ok(shown().tooltip.includes('Prompt gần nhất'), shown().tooltip)
+  await worker.request('data.clear', { what: 'all' })
+  await settled()
+  assert.ok(!shown().tooltip.includes('Prompt gần nhất'), shown().tooltip)
+  await worker.deactivate()
+})
+
 test("the worker's own words take the plugin's name from BRAND: it is typed by hand nowhere in the worker", async () => {
   const { readFileSync } = await import('node:fs')
   const { BRAND } = await import('./brand.ts')

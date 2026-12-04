@@ -66,7 +66,7 @@ Shortcuts in the panel: **Enter** enhances, **Shift+Enter** is a new line, **Ctr
 | --- | --- | --- |
 | Status bar item | Icon and text | Icon and text, icon only, or hidden |
 
-The item reads **Enhance: On** or **Enhance: Off**: whether [auto-enhance](auto-enhance.md) is at work (its tooltip says with rules or with AI). While the mode is AI and no enabled API model is there for it to ask, every prompt goes out unchanged: the item still reads **Enhance: On**, but is marked as a warning, and its tooltip says **Auto-enhance (AI) is on, but has no API model to use: add one in the Models tab, or use Rules.** Clicking it opens the right sidebar, where the panel lives. Orca's status bar right-click menu lists only Orca's own items, so use this setting, or the command **Enhance Prompt: Show / hide status bar item**, to hide it.
+The item reads **Enhance: On** or **Enhance: Off**: whether [auto-enhance](auto-enhance.md) is at work (its tooltip says with rules or with AI). While the mode is AI and no enabled API model is there for it to ask, every prompt goes out unchanged: the item still reads **Enhance: On**, but is marked as a warning, and its tooltip says **Auto-enhance (AI) is on, but has no API model to use: add one in the Models tab, or use Rules.** While auto-enhance is on, the tooltip also says what it did with the last prompt, and after a prompt it left unchanged the item is marked as a warning until the next one it enhances. Clicking it opens the right sidebar, where the panel lives. Orca's status bar right-click menu lists only Orca's own items, so use this setting, or the command **Enhance Prompt: Show / hide status bar item**, to hide it.
 
 ## Auto-enhance
 
