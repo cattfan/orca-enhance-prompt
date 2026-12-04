@@ -8,7 +8,7 @@ import { isMessage, messageIn, plainText, render, type Message } from '../messag
 import { type ContextItemView } from '../presets.ts'
 import { t } from '../i18n.ts'
 import { type Step } from '../progress.ts'
-import { type AttemptView, type HookRecord, type ModelsView, type ProfileInput } from '../protocol.ts'
+import { type AttemptView, type HookRecord, type ModelsView, type ProfileInput, type ProjectCapability } from '../protocol.ts'
 
 /** `title` and `state` are an agent's own (working, blocked, waiting, done): view.ts words the label from them. */
 export type Target = { terminalId: string; label: string; agent: string | null; title?: string; state?: string }
@@ -111,6 +111,8 @@ export const confirmWipe = atom(false)
 export const consents = atom<string[]>([])
 /** The composer's options (style, context, output, Enter) are shown. */
 export const optionsOpen = atom('optionsOpen', false, { persist: 'plugin' })
+/** The composer's skills & commands drawer is shown (closed by default). */
+export const capabilitiesOpen = atom('capabilitiesOpen', false)
 
 export const busy = atom<'enhance' | 'preview' | 'send' | 'test' | 'save' | null>(null)
 export const notice = atom<Notice>(null)
@@ -202,6 +204,12 @@ export function restoreSaved(): void {
 export const targets = atom<Target[]>([])
 /** Agents of Orca's chat view in the focused workspace: no terminal, so nothing can be typed into them. */
 export const chats = atom<{ agent: string | null; state: string }[]>([])
+/** Project-local (and opt-in personal) skills, slash commands and subagents. */
+export const capabilities = atom<ProjectCapability[]>([])
+/** SDD / agent toolkits detected in the focused workspace (spec-kit, openspec, bmad, ecc, claude, skills). */
+export const toolkits = atom<string[]>([])
+/** Whether opt-in personal skills (`~/.claude`, `~/.agents`, `~/.codex`, `~/.gemini`) are enabled in the worker. */
+export const personalSkillsEnabled = atom('personalSkillsEnabled', false)
 /** Only Orca's chat to send to, no terminal: Send copies the prompt for the person to paste there. */
 export const chatOnly = () => read(targets).length === 0 && read(chats).length > 0
 /** The draft the shown result was made from: while the composer still holds it, Ctrl+Enter sends the result. */

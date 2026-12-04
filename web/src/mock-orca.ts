@@ -135,6 +135,19 @@ const SAMPLE_CONTEXT = [
   contextItem('file:components/LoginForm.tsx', 'file', raw('components/LoginForm.tsx'), 2650, msg('why.keyword'))
 ]
 
+const SAMPLE_CONTEXT_SKILLS = [
+  contextItem('workspace', 'workspace', msg('label.workspace'), 30),
+  contextItem('agent', 'agent', msg('label.agent'), 16),
+  contextItem('rules:AGENTS.md', 'rules', raw('AGENTS.md'), 2140),
+  contextItem('rules:.claude/rules/common/style.md', 'rules', raw('.claude/rules/common/style.md'), 680),
+  contextItem('spec:.specify/memory/constitution.md', 'spec', raw('.specify/memory/constitution.md'), 1420),
+  contextItem('spec:specs/003-login-mobile/spec.md', 'spec', raw('specs/003-login-mobile/spec.md'), 1750, msg('why.branch_spec')),
+  contextItem('skills', 'skills', msg('label.skills', { count: 5 }), 480),
+  contextItem('stack', 'stack', msg('label.stack'), 660),
+  contextItem('file:components/LoginForm.tsx', 'file', raw('components/LoginForm.tsx'), 2650, msg('why.keyword')),
+  contextItem('rules:.claude/rules/ui-responsive.md', 'rules', raw('.claude/rules/ui-responsive.md'), 540, msg('why.scoped_rule'))
+]
+
 /** `?fallback=1`: the first model fails and the next one answers (a picture of the fallback at work). */
 let fallbackDemo = false
 /** `?blocked=1`: the first agent is waiting for an answer, so Send asks before it types. */
@@ -145,6 +158,10 @@ let chatDemo = false
 let hookDemo: string | null = null
 /** `?nokeys=1`: a machine without an OS key store. */
 let noKeyStore = false
+/** `?skills=1`: sample project skills, ECC commands and Spec Kit commands in the picker. */
+let skillsDemo = false
+/** `?personal=1`: opt-in personal skills enabled in sample data. */
+let personalDemo = false
 /** History entries removed a moment ago, for Undo. */
 const removed = new Map<string, unknown>()
 const setHistory = (list: unknown[]): void => {
@@ -210,6 +227,32 @@ const handlers: Record<string, (input: Record<string, unknown>, signal?: AbortSi
   'models.roles': (input) => (models = { ...models, ...input } as never),
   'models.test': () => ({ ok: true, ms: 840, message: 'OK' }),
   // An agent's terminal reads "<its title> · <its state>", any other terminal by its title.
+  'project.capabilities': () => {
+    const projectItems = skillsDemo
+      ? [
+          { id: 'command:speckit.specify', kind: 'command', name: 'speckit.specify', trigger: '/speckit.specify', description: 'Define feature behaviour and acceptance scenarios', path: '.claude/commands/speckit.specify.md', source: 'claude', scope: 'project' },
+          { id: 'command:speckit.plan', kind: 'command', name: 'speckit.plan', trigger: '/speckit.plan', description: 'Create a technical plan grounded in the constitution', path: '.claude/commands/speckit.plan.md', source: 'claude', scope: 'project' },
+          { id: 'command:tdd', kind: 'command', name: 'tdd', trigger: '/tdd', description: 'Test-driven development workflow', path: '.claude/commands/tdd.md', source: 'claude', scope: 'project' },
+          { id: 'skill:frontend-design', kind: 'skill', name: 'frontend-design', trigger: '/frontend-design', description: 'Distinctive UI layout and responsive polish', path: '.claude/skills/frontend-design/SKILL.md', source: 'claude', scope: 'project' },
+          { id: 'agent:security-reviewer', kind: 'agent', name: 'security-reviewer', trigger: '@security-reviewer', description: 'Audits auth, inputs and secrets', path: '.claude/agents/security-reviewer.md', source: 'claude', scope: 'project' }
+        ]
+      : []
+    const personalItems = personalDemo
+      ? [
+          { id: 'skill:rust-best-practices', kind: 'skill', name: 'rust-best-practices', trigger: '/rust-best-practices', description: 'Idiomatic Rust ownership, error handling and performance', path: '~/.agents/skills/rust-best-practices/SKILL.md', source: 'agents', scope: 'personal' },
+          { id: 'skill:postgres-best-practices', kind: 'skill', name: 'postgres-best-practices', trigger: '/postgres-best-practices', description: 'Postgres schema, RLS, indexing and query tuning', path: '~/.agents/skills/postgres-best-practices/SKILL.md', source: 'agents', scope: 'personal' }
+        ]
+      : []
+    return {
+      toolkits: skillsDemo ? ['claude', 'ecc', 'spec-kit', 'skills'] : [],
+      items: [...projectItems, ...personalItems],
+      personalEnabled: personalDemo
+    }
+  },
+  'personalSkills.set': (input) => {
+    personalDemo = input.enabled === true
+    return { enabled: personalDemo }
+  },
   'targets.list': () => ({
     targets: chatDemo
       ? []
@@ -238,7 +281,8 @@ const handlers: Record<string, (input: Record<string, unknown>, signal?: AbortSi
   // The same list a run sends, without a run.
   'context.preview': async () => {
     await wait(300)
-    return { context: SAMPLE_CONTEXT, notes: [], chars: SAMPLE_CONTEXT.reduce((sum, entry) => sum + entry.chars, 0) }
+    const list = skillsDemo ? SAMPLE_CONTEXT_SKILLS : SAMPLE_CONTEXT
+    return { context: list, notes: [], chars: list.reduce((sum, entry) => sum + entry.chars, 0) }
   },
   'prompt.send': (input) => {
     if (blockedDemo && input.terminalId === 't1' && input.force !== true) {
@@ -353,6 +397,8 @@ export async function installMockOrca(): Promise<void> {
   chatDemo = query.get('chat') === '1'
   hookDemo = query.get('hook')
   noKeyStore = query.get('nokeys') === '1'
+  skillsDemo = query.get('skills') === '1' || query.get('skills') === 'open'
+  personalDemo = query.get('personal') === '1'
   // ?nomodels=1: a first run, before any model is set (the Enhance tab then offers the CLI it found).
   if (query.get('nomodels') === '1') models = { ...models, profiles: [] }
   if (query.get('theme') === 'dark') root.classList.add('dark')

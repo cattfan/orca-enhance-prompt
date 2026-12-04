@@ -4,10 +4,10 @@
 import { read, set } from 'orca'
 import { assert, mockHost, test } from 'orca/testing'
 import { attachmentItemId } from './image-limits.ts'
-import { applyPreset, closeFeedback, enhanceNow, openForm, patchForm, removeFile, saveForm, send, sendFeedback, setFeedbackNotes, stopFeedback, toggleItem } from './panel/actions.ts'
-import { contextShown, draft, enabledProfiles, excluded, feedbackAsk, feedbackOff, feedbackShown, files, form, lastRun, notice, put, result } from './panel/state.ts'
+import { applyCapability, applyPreset, clearCapability, closeFeedback, enhanceNow, openForm, patchForm, pickQuickMode, removeFile, saveForm, send, sendFeedback, setFeedbackNotes, setPersonalSkills, stopFeedback, toggleItem, useCapability } from './panel/actions.ts'
+import { capabilities, capabilitiesOpen, contextShown, draft, enabledProfiles, excluded, feedbackAsk, feedbackOff, feedbackShown, files, form, lastRun, notice, personalSkillsEnabled, put, result, structureChoice, style, tab, toolkits } from './panel/state.ts'
 import { mountPanel } from './panel/testing.ts'
-import { FEEDBACK_EVERY_DAYS, FEEDBACK_FIRST_RUNS, feedbackDue, ISSUES_URL, modelWarning, optionsSummary } from './panel/view.ts'
+import { activeLead, activeLevelLabel, activeModeLabel, compactChars, FEEDBACK_EVERY_DAYS, FEEDBACK_FIRST_RUNS, feedbackDue, filterCapabilities, isQuickModeActive, ISSUES_URL, matchingCapabilities, modelWarning, openablePath, optionsSummary, QUICK_MODES, statusSummaryLabel, stripLeadTrigger, withTrigger } from './panel/view.ts'
 import { PRESETS, type ProfileView } from './presets.ts'
 import type { ModelsView, ProfileInput } from './protocol.ts'
 
@@ -285,4 +285,119 @@ test('an enabled model without a key warns about the key, not about a missing mo
   const view = await mountPanel(host)
   assert.equal(modelWarning(), 'no-key')
   await view.unmount()
+})
+
+test('panel loads project skills and commands, completes triggers, and opens rule/spec/skill context files', async () => {
+  const sampleCaps = [
+    { id: 'command:speckit.plan', kind: 'command' as const, name: 'speckit.plan', trigger: '/speckit.plan', description: 'Technical plan', path: '.claude/commands/speckit.plan.md', source: 'claude' },
+    { id: 'skill:tdd', kind: 'skill' as const, name: 'tdd', trigger: '/tdd', description: 'Test-driven workflow', path: '.claude/skills/tdd/SKILL.md', source: 'claude' },
+    { id: 'agent:security-reviewer', kind: 'agent' as const, name: 'security-reviewer', trigger: '@security-reviewer', description: 'Security audit', path: '.claude/agents/security-reviewer.md', source: 'claude' }
+  ]
+  const host = mockHost({
+    requests: {
+      'models.get': modelsView([gpt]),
+      'targets.list': { targets: [{ terminalId: 't1', label: 'Claude · waiting', agent: 'claude' }], workspace: 'main', project: 'demo', workspaceId: 'ws-1' },
+      'project.capabilities': { items: sampleCaps, toolkits: ['claude', 'spec-kit', 'skills'] }
+    }
+  })
+  const view = await mountPanel(host)
+  assert.deepEqual(read(capabilities).map((c) => c.trigger), ['/speckit.plan', '/tdd', '@security-reviewer'])
+  assert.deepEqual(read(toolkits), ['claude', 'spec-kit', 'skills'])
+
+  // Trigger insertion, replacement, clearing and active command bar detection keep user text intact.
+  set(capabilitiesOpen, true)
+  put(draft, 'add dark mode')
+  applyCapability('/speckit.plan')
+  assert.equal(read(draft), '/speckit.plan add dark mode')
+  assert.equal(read(capabilitiesOpen), false)
+  const lead = activeLead(read(draft), sampleCaps)
+  assert.equal(lead?.command, '/speckit.plan')
+  assert.equal(lead?.phase, 'plan')
+  assert.equal(lead?.capability?.path, '.claude/commands/speckit.plan.md')
+  applyCapability('/tdd')
+  assert.equal(read(draft), '/tdd add dark mode')
+  clearCapability()
+  assert.equal(read(draft), 'add dark mode')
+  assert.equal(stripLeadTrigger('/tdd fix login'), 'fix login')
+  assert.equal(withTrigger('', '/tdd'), '/tdd ')
+
+  // Rules tab "Use" switches back to Enhance and inserts the trigger.
+  set(tab, 'rules')
+  useCapability('/speckit.plan')
+  assert.equal(read(tab), 'enhance')
+  assert.equal(read(draft), '/speckit.plan add dark mode')
+
+  // Searchable drawer filtering by kind & query, plus compact char formatting.
+  assert.deepEqual(filterCapabilities(sampleCaps, 'security').map((c) => c.trigger), ['@security-reviewer'])
+  assert.deepEqual(filterCapabilities(sampleCaps, '', 'skill').map((c) => c.trigger), ['/tdd'])
+  assert.equal(compactChars(850), '850')
+  assert.equal(compactChars(6420), '6.4k')
+
+  // Inline suggestions filter by prefix and query.
+  assert.deepEqual(matchingCapabilities('/spec', sampleCaps).map((c) => c.trigger), ['/speckit.plan'])
+  assert.deepEqual(matchingCapabilities('$td', sampleCaps).map((c) => c.trigger), ['/tdd'])
+  assert.deepEqual(matchingCapabilities('@sec', sampleCaps).map((c) => c.trigger), ['@security-reviewer'])
+  assert.deepEqual(matchingCapabilities('/tdd fix login', sampleCaps), [])
+
+  // Context item openability covers workspace file, rules, spec and skill items, never personal (~/) skills, aggregate items or attachments.
+  assert.equal(openablePath('file:src/a.ts'), 'src/a.ts')
+  assert.equal(openablePath('rules:.claude/rules/common/style.md'), '.claude/rules/common/style.md')
+  assert.equal(openablePath('spec:specs/001/spec.md'), 'specs/001/spec.md')
+  assert.equal(openablePath('skill:.claude/skills/tdd/SKILL.md'), '.claude/skills/tdd/SKILL.md')
+  assert.equal(openablePath('skill:~/.agents/skills/rust/SKILL.md'), null)
+  assert.equal(openablePath('skills'), null)
+  assert.equal(openablePath('attach:123/notes.txt'), null)
+
+  // Quick-mode pills switch style or SDD structure in one click, and the top bar reflects them.
+  const bugfix = QUICK_MODES.find((m) => m.id === 'bugfix')!
+  const spec = QUICK_MODES.find((m) => m.id === 'spec')!
+  pickQuickMode(bugfix)
+  assert.equal(read(style), 'bugfix')
+  assert.equal(read(structureChoice), '')
+  assert.equal(isQuickModeActive(bugfix), true)
+  assert.equal(activeModeLabel(), 'Bug fix')
+  assert.equal(activeLevelLabel(), 'Standard')
+  // Quick mode already highlighted in QuickModeBar: status strip shows only Context level (no duplicate mode name).
+  assert.equal(statusSummaryLabel(), 'Context: Standard')
+  pickQuickMode(spec)
+  assert.equal(read(structureChoice), 'spec')
+  assert.equal(isQuickModeActive(spec), true)
+  assert.equal(isQuickModeActive(bugfix), false)
+  assert.equal(activeModeLabel(), 'Feature spec (SDD)')
+  assert.equal(statusSummaryLabel(), 'Context: Standard')
+  // Non-quick structure or style: status strip surfaces both mode and level.
+  set(structureChoice, 'plan')
+  assert.equal(statusSummaryLabel(), 'Technical plan (SDD) · Standard')
+  set(structureChoice, '')
+  set(style, 'refactor')
+  assert.equal(statusSummaryLabel(), 'Refactor · Standard')
+
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+
+  // Turning on personal skills calls personalSkills.set and refreshes capabilities.
+  let personalOn = false
+  const host2 = mockHost({
+    requests: {
+      'models.get': modelsView([gpt]),
+      'targets.list': { targets: [], workspace: 'main', project: 'demo', workspaceId: 'ws-1' },
+      'personalSkills.set': ({ enabled }) => {
+        personalOn = enabled
+        return { enabled }
+      },
+      'project.capabilities': () => ({
+        items: personalOn ? [{ id: 'skill:rust', kind: 'skill', name: 'rust', trigger: '/rust', description: 'Rust', path: '~/.agents/skills/rust/SKILL.md', source: 'agents', scope: 'personal' }] : [],
+        toolkits: [],
+        personalEnabled: personalOn
+      })
+    }
+  })
+  const view2 = await mountPanel(host2)
+  assert.equal(read(personalSkillsEnabled), false)
+  assert.deepEqual(read(capabilities), [])
+  await setPersonalSkills(true)
+  assert.equal(read(personalSkillsEnabled), true)
+  assert.deepEqual(read(capabilities).map((c) => c.trigger), ['/rust'])
+  assert.deepEqual(view2.errors, [])
+  await view2.unmount()
 })

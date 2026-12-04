@@ -11,6 +11,7 @@ import { isStyle, STYLE_LABELS } from '../../src/prompts.ts'
 import { allStructures, BUILT_IN_STRUCTURES, MAX_RULES, MAX_STRUCTURES } from '../../src/rules.ts'
 import {
   busy,
+  capabilities,
   catalogLoading,
   catalogs,
   consents,
@@ -34,6 +35,7 @@ import {
   HISTORY_PAGE,
   historyShown,
   models,
+  personalSkillsEnabled,
   privacy,
   projectName,
   ruleDraft,
@@ -43,6 +45,7 @@ import {
   structureDraft,
   tab,
   toModel,
+  toolkits,
   type Form
 } from '../../src/panel/state.ts'
 import {
@@ -60,6 +63,7 @@ import {
   formCatalogInput,
   loadCatalog,
   modelAction,
+  openFile,
   openForm,
   openIssues,
   patchForm,
@@ -69,14 +73,16 @@ import {
   saveForm,
   saveRules,
   setFeedbackNotes,
+  setPersonalSkills,
   setRoles,
   setSendAfterEnhance,
   setSetting,
   switchModel,
   testProfile,
-  toggleProfile
+  toggleProfile,
+  useCapability
 } from '../../src/panel/actions.ts'
-import { AUTO_MODE_HINTS, DISCLOSURES, FEEDBACK_EVERY_DAYS, hookChoice, hookModels, KEY_LABEL, maxTokenChoices, modelOptions, newRuleLabel, PRIVACY_GROUPS, PRIVACY_ROWS, rulesConfig, rulesHere, ruleScopeLabel, SEND_AFTER_ROW, switchRow } from '../../src/panel/view.ts'
+import { AUTO_MODE_HINTS, DISCLOSURES, FEEDBACK_EVERY_DAYS, hookChoice, hookModels, KEY_LABEL, maxTokenChoices, modelOptions, newRuleLabel, PERSONAL_SKILLS_ROW, PRIVACY_GROUPS, PRIVACY_ROWS, rulesConfig, rulesHere, ruleScopeLabel, SEND_AFTER_ROW, switchRow, TOOLKIT_LABELS } from '../../src/panel/view.ts'
 import { NEEDS_CONSENT, OTHER_AGENTS_LIMITS } from '../../src/privacy.ts'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Alert, AlertDescription, AlertTitle } from '@/components/reui/alert'
@@ -88,7 +94,7 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import { Field, Group, Hint, IconAction, Pick, Row, Section, Segmented } from './common'
-import { WorkspacePicker } from './enhance'
+import { CapabilityIcon, WorkspacePicker } from './enhance'
 
 const ago = (at: number) => {
   const minutes = Math.round((Date.now() - at) / 60_000)
@@ -656,7 +662,71 @@ export function RulesSection() {
           )
         })}
       </Group>
+      <ProjectInventory />
     </div>
+  )
+}
+
+/** Read-only inventory of skills, slash commands, subagents and SDD toolkits found in the focused repo. */
+function ProjectInventory() {
+  const caps = read(capabilities)
+  const kits = read(toolkits)
+  const [expanded, setExpanded] = useState(false)
+  if (caps.length === 0 && kits.length === 0) return null
+  const visible = expanded ? caps : caps.slice(0, 6)
+  return (
+    <Group
+      title={t('Found in this project')}
+      hint={t('Skills, slash commands and toolkits read from project files (.claude/, .agents/, .specify/, openspec/). Controlled by "Read project files" in Settings.')}
+    >
+      {kits.length > 0 ? (
+        <Row>
+          <div className="flex flex-wrap gap-1.5">
+            {kits.map((kit) => (
+              <Badge key={kit} variant="outline">
+                {TOOLKIT_LABELS[kit] ?? kit}
+              </Badge>
+            ))}
+          </div>
+        </Row>
+      ) : null}
+      {visible.map((item) => (
+        <Row
+          key={item.id}
+          title={
+            <span className="flex min-w-0 items-center gap-1.5">
+              <CapabilityIcon kind={item.kind} className="text-muted-foreground size-3.5 shrink-0" />
+              <span className="truncate font-mono text-xs">{item.trigger}</span>
+              {item.scope === 'personal' ? (
+                <Badge variant="outline" className="h-4 shrink-0 px-1 text-[10px] font-normal">
+                  {t('personal')}
+                </Badge>
+              ) : null}
+            </span>
+          }
+          description={item.description || item.path}
+          control={
+            <div className="flex items-center gap-0.5">
+              <Button size="xs" variant="outline" onClick={() => useCapability(item.trigger)}>
+                {t('Use')}
+              </Button>
+              {item.path && item.scope !== 'personal' && allowed('allowOpenFiles') ? (
+                <IconAction label={t('Open in Orca')} onClick={() => void openFile(item.path)}>
+                  <ExternalLinkIcon />
+                </IconAction>
+              ) : null}
+            </div>
+          }
+        />
+      ))}
+      {caps.length > 6 ? (
+        <Row className="py-1.5">
+          <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setExpanded((open) => !open)}>
+            {expanded ? t('Show less') : t('Show all ({count})', { count: caps.length })}
+          </Button>
+        </Row>
+      ) : null}
+    </Group>
   )
 }
 
@@ -692,6 +762,34 @@ function OtherAgentsAmounts({ active }: { active: boolean }) {
       </span>
       {active ? null : <span className="text-muted-foreground">{t('Used only while this switch is on and confirmed.')}</span>}
     </span>
+  )
+}
+
+/**
+ * "Read personal skills": opt-in switch under "What it may read" (stored in plugin storage, no
+ * manifest change). Turns on only after the person confirms the disclosure dialog.
+ */
+function PersonalSkillsRow({ onRead, onAsk }: { onRead: () => void; onAsk: () => void }) {
+  const row = PERSONAL_SKILLS_ROW
+  const on = read(personalSkillsEnabled)
+  return (
+    <Row
+      title={
+        <span className="flex flex-wrap items-center gap-1.5">
+          {t(row.label)}
+          <Badge variant="outline">{t('asks to confirm')}</Badge>
+        </span>
+      }
+      description={
+        <>
+          {t(row.hint)}{' '}
+          <button type="button" className="hover:text-foreground underline underline-offset-2" onClick={onRead}>
+            {t('Risk and when to use it')}
+          </button>
+        </>
+      }
+      control={<Switch checked={on} aria-label={t(row.label)} onCheckedChange={(value) => (value ? onAsk() : void setPersonalSkills(false))} />}
+    />
   )
 }
 
@@ -770,8 +868,9 @@ function SwitchDialog({ keyName, confirm, onClose }: { keyName: string | null; c
               <Button
                 size="sm"
                 onClick={() => {
-                  // The panel's own switch is turned on here; a Privacy switch is confirmed with the worker.
+                  // Panel/storage-backed opt-in switches are turned on here; Orca settings switches are confirmed with consent.set.
                   if (row?.key === SEND_AFTER_ROW.key) setSendAfterEnhance(true)
+                  else if (row?.key === PERSONAL_SKILLS_ROW.key) void setPersonalSkills(true)
                   else if (row) void confirmSwitch(row.key)
                   onClose()
                 }}
@@ -902,7 +1001,8 @@ export function SettingsSection() {
                 />
               }
             />
-            {/* Right under the switch it depends on. */}
+            {/* Right under the switch it belongs next to. */}
+            {row.key === 'allowProjectFiles' ? <PersonalSkillsRow onRead={() => setReading(PERSONAL_SKILLS_ROW.key)} onAsk={() => setAsking(PERSONAL_SKILLS_ROW.key)} /> : null}
             {row.key === 'allowTerminalSend' ? <SendAfterRow onRead={() => setReading(SEND_AFTER_ROW.key)} onAsk={() => setAsking(SEND_AFTER_ROW.key)} /> : null}
             </Fragment>
           )

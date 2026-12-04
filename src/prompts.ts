@@ -157,6 +157,79 @@ export function agentHint(agent: string | null | undefined): string | null {
 
 export type ContextBlock = { kind: string; label: string; content: string; note?: string }
 
+/** Common agent slash commands (Claude Code, ECC, Spec Kit, OpenSpec, BMAD, Impeccable, Graphify, Archify) recognised even without a repo scan. */
+const KNOWN_SLASH_COMMAND = /^(?:(?:speckit|openspec|bmad|ecc|impeccable)(?:[._:-][a-z0-9._:-]+)?|plan|tdd|verify|review|code-review|security-review|build-fix|refactor|refactor-clean|e2e|commit|pr|research|specify|clarify|tasks|implement|converge|analyze|constitution|checklist|proposal|apply|archive|brainstorm|debug|ck|handoff|learn|evolve|test-coverage|update-docs|update-codemaps|orchestrate|graphify|archify|audit|polish|harden|critique|clarify|distill|typeset|bolder|quieter)$/i
+/** File extensions so `/foo.ts` is not mistaken for a namespaced `/ns.cmd` slash command. */
+const FILE_EXT = /\.(?:ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|kt|rb|php|cs|vue|svelte|css|scss|html|md|mdx|json|ya?ml|toml|sql|sh|ps1|txt|env|lock)$/i
+
+const normalizeCmd = (value: string) => value.replace(/^[/\$@]/, '').toLowerCase().replace(/[-_:]/g, '.')
+
+/**
+ * Splits a leading slash command, `$skill` or known `@agent` trigger from the prompt body so the
+ * trigger survives rewriting intact. Ordinary route paths (`/login is broken`, `/api/v1/users`)
+ * are left alone unless they match a discovered project capability or a known agent command.
+ */
+export function splitLeadCommand(
+  prompt: string,
+  knownTriggers?: readonly string[]
+): { command: string; rest: string } | null {
+  const trimmed = prompt.trim()
+  const match = /^([/$@][A-Za-z][A-Za-z0-9._:-]{0,63})(?:(?:\s+)([\s\S]*))?$/.exec(trimmed)
+  if (!match) return null
+  const token = match[1]
+  const rest = (match[2] ?? '').trim()
+  const prefix = token[0]
+  const body = token.slice(1)
+
+  const known = knownTriggers ?? []
+  const tokenNorm = normalizeCmd(token)
+  const matchesKnown = known.some((trigger) => {
+    if (trigger.toLowerCase() === token.toLowerCase()) return true
+    if (prefix === '@' && !trigger.startsWith('@')) return false
+    if (prefix !== '@' && trigger.startsWith('@')) return false
+    return normalizeCmd(trigger) === tokenNorm
+  })
+
+  if (matchesKnown) return { command: token, rest }
+  if (prefix === '$') return { command: token, rest }
+  if (prefix === '@') return null
+  // Slash commands: either a known agent command or a namespaced `/ns:cmd` / `/ns.cmd` (not a filename).
+  const namespaced = (body.includes(':') || body.includes('.')) && !FILE_EXT.test(token)
+  if (KNOWN_SLASH_COMMAND.test(body) || namespaced) return { command: token, rest }
+  return null
+}
+
+/** Ensures a rewritten prompt begins with `command` exactly once. */
+export function restoreLeadCommand(command: string, enhanced: string): string {
+  const trimmed = enhanced.trim()
+  if (!trimmed) return command
+  const escaped = command.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const duplicate = new RegExp(`^${escaped}(?:\\s+|$)`, 'i')
+  const stripped = duplicate.test(trimmed) ? trimmed.replace(duplicate, '').trim() : trimmed
+  return stripped ? `${command} ${stripped}` : command
+}
+
+/** Phase-specific guidance for Spec-Driven Development commands and built-in SDD structures. */
+export function sddPhaseHint(command?: string | null, structureId?: string | null): string | null {
+  const cmd = command ? normalizeCmd(command) : ''
+  if (structureId === 'spec' || /^(?:speckit\.)?specify$/.test(cmd) || /^openspec\.(?:proposal|new)$/.test(cmd)) {
+    return 'This prompt is for a specification phase (what and why): focus on user goals, user scenarios, functional behaviour, edge cases and measurable success criteria. Leave out internal implementation details—source file paths, symbol names, file edits, code structure and frameworks—even if they appear in the project context, unless the user explicitly named or constrained them.'
+  }
+  if (/^(?:speckit\.)?clarify$/.test(cmd)) {
+    return 'This prompt is for a clarification phase: focus on surfacing ambiguities, missing decisions and edge cases in the active specification before planning or coding.'
+  }
+  if (structureId === 'plan' || /^(?:speckit\.)?plan$/.test(cmd)) {
+    return 'This prompt is for a technical planning phase: ground the design in the project constitution, active specification, stack and architecture; cover affected areas, data or interface contracts, risks and verification.'
+  }
+  if (/^(?:speckit\.)?(?:tasks|implement|converge)$/.test(cmd) || /^openspec\.apply$/.test(cmd)) {
+    return 'This prompt drives task breakdown or implementation from an existing specification and plan: anchor it to the active spec, plan or tasks files in the project context, keep scope tied to the requested work, and state the exact verification command.'
+  }
+  if (/^(?:speckit\.)?constitution$/.test(cmd)) {
+    return 'This prompt defines or updates project-wide engineering principles: write concrete, verifiable constraints tailored to the project stack and conventions rather than vague slogans.'
+  }
+  return null
+}
+
 export function buildSystemPrompt(options: {
   style: Style
   language: string
@@ -165,9 +238,13 @@ export function buildSystemPrompt(options: {
   /** The person's own rules (Rules tab), always followed. */
   rules?: string[]
   /** A prompt structure: these sections replace the style's shape. */
-  structure?: { name: string; sections: string[] } | null
+  structure?: { id?: string; name: string; sections: string[] } | null
   /** The request itself, to name its language when `language` is not one (Auto). */
   request?: string
+  /** Leading `/command`, `$skill` or `@agent` trigger preserved mechanically around the rewrite. */
+  activeCommand?: string | null
+  /** Whether the project context includes an installed skills/commands catalog. */
+  hasSkillsCatalog?: boolean
 }): string {
   const sections = options.structure?.sections.filter((section) => section.trim()) ?? []
   const shape = sections.length > 0 ? structureShape(sections) : STYLE_RULES[options.style]
@@ -176,8 +253,24 @@ export function buildSystemPrompt(options: {
   if (hint) {
     parts.push(hint)
   }
+  const activeCommand = options.activeCommand?.trim() || null
+  if (activeCommand) {
+    parts.push(
+      `The prompt invokes the agent command or skill \`${activeCommand}\`. Write only the argument text that follows it (do not repeat \`${activeCommand}\` itself, as it is prepended automatically), starting with a concise first line that reads naturally right after \`${activeCommand}\`. Follow any conventions shown for it in the project context.`
+    )
+  } else if (options.hasSkillsCatalog) {
+    parts.push(
+      'The project context lists installed skills and slash commands available to the agent. Treat them as capabilities the agent already has: do not spell out procedures a listed skill already covers, and name a command or skill only when the request directly asks for that workflow.'
+    )
+  }
+  const sddHint = sddPhaseHint(activeCommand, options.structure?.id)
+  if (sddHint) {
+    parts.push(sddHint)
+  }
   // Auto: the request's own language when its letters show it, else the model judges.
-  const lang = LANGUAGE_NAMES[options.language] ?? LANGUAGE_NAMES[detectLanguage(options.request ?? '') ?? '']
+  // Strip a leading `/command` before language detection so English command names do not dilute non-English prose.
+  const requestForLang = activeCommand && options.request ? options.request.trim().slice(activeCommand.length).trim() : (options.request ?? '')
+  const lang = LANGUAGE_NAMES[options.language] ?? LANGUAGE_NAMES[detectLanguage(requestForLang) ?? '']
   // The shapes name their sections in English; left alone, a model copies them into a prompt in
   // another language (a third of the headings of a real Vietnamese history).
   const headings = (language: string) =>

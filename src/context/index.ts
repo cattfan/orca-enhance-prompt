@@ -10,9 +10,22 @@ import { LlmError, messageOf } from '../llm.ts'
 import { english, msg, raw, type Message } from '../messages.ts'
 import type { ContextItemView, ContextLevel } from '../presets.ts'
 import type { StepReporter } from '../progress.ts'
-import { compilePatterns, isBinaryPath, isExcluded, isSensitive, readText, snippet, treeSummary, walkFiles } from './files.ts'
+import type { ProjectCapability } from '../protocol.ts'
+import {
+  detectToolkits,
+  discoverCapabilities,
+  discoverPersonalCapabilities,
+  findBranchSpecs,
+  findInvokedCapability,
+  formatCapabilitiesCatalog,
+  matchScopedRules,
+  mergeCapabilities,
+  readCapabilityBody,
+  type ScopedRule
+} from './ecosystem.ts'
+import { compilePatterns, isBinaryPath, isExcluded, isSensitive, readText, snippet, treeSummary, walkAgentDirs, walkFiles } from './files.ts'
 import { changedPaths, gitDiff, gitFiles, gitGrep, gitGrepCount, gitLog, gitStatus, isGitRepo, statusLinePaths } from './git.ts'
-import { readRuleFiles } from './instructions.ts'
+import { readProjectRules } from './instructions.ts'
 import { contentScores, scoreFiles, weightedKeywords } from './relevance.ts'
 import { detectStack } from './stack.ts'
 import { agentsSummary, MAX_SESSIONS, otherAgents, readSession, SESSION_LINES } from './agents.ts'
@@ -64,6 +77,10 @@ export type GatherOptions = {
   allowAgentActivity?: boolean
   /** Deep and Max: the files saved lately in Orca's editor (ranked first in the code search). Off unless true. */
   allowEditorSaves?: boolean
+  /** Opt-in: personal skills/commands from ~/.claude, ~/.agents, ~/.codex, ~/.gemini. Off unless true. */
+  allowPersonalSkills?: boolean
+  /** Optional home directory override for tests. */
+  personalHomeDir?: string
   /** Progress: called when a step starts, finishes or is skipped. */
   onStep?: StepReporter
   /** Cancel: running git commands are stopped and the gather ends with a cancelled error. */
@@ -77,7 +94,13 @@ function stopIfCancelled(signal?: AbortSignal): void {
   if (signal?.aborted) throw new LlmError(msg('error.cancelled'), 'cancelled')
 }
 
-export type GatherResult = { items: ContextItem[]; notes: Message[]; root: string | null }
+export type GatherResult = {
+  items: ContextItem[]
+  notes: Message[]
+  root: string | null
+  capabilities: ProjectCapability[]
+  invokedCapability: ProjectCapability | null
+}
 
 /** A context item made outside the gather (the text of an attached file); `why` says why it is as it is (trimmed). */
 export function contextItem(id: string, kind: string, label: Message, content: string, why?: Message): ContextItem {
@@ -237,7 +260,15 @@ export async function focusedProject(orca: OrcaWorkerApi, hint?: string | readon
 
 // ---- prompt-independent parts, cached per workspace root (also what the hook uses) ----
 
-type StaticParts = { at: number; files: string[]; isGit: boolean; items: ContextItem[] }
+export type StaticParts = {
+  at: number
+  files: string[]
+  isGit: boolean
+  items: ContextItem[]
+  capabilities: ProjectCapability[]
+  toolkits: string[]
+  scopedRules: ScopedRule[]
+}
 const staticCache = new Map<string, StaticParts>()
 const STATIC_TTL_MS = 90_000
 
@@ -260,21 +291,44 @@ export async function staticParts(
   if (hit && !fresh && Date.now() - hit.at < STATIC_TTL_MS) return hit
   const isGit = allowGit && (await isGitRepo(root, signal))
   onProgress(0.15)
-  const listed = (isGit ? await gitFiles(root, signal) : null) ?? (await walkFiles(root, undefined, undefined, signal))
+  let listed: string[]
+  if (isGit) {
+    // Also scan agent dotdirs & local rule files: local `.claude/` or `CLAUDE.local.md` are often gitignored.
+    const [gitListed, agentListed] = await Promise.all([gitFiles(root, signal), walkAgentDirs(root, signal)])
+    listed = gitListed !== null ? [...new Set([...gitListed, ...agentListed])] : await walkFiles(root, undefined, undefined, signal)
+  } else {
+    listed = await walkFiles(root, undefined, undefined, signal)
+  }
   // A cancelled read is incomplete: never cache it.
   stopIfCancelled(signal)
   onProgress(0.5)
   const files = listed.filter((file) => !isSensitive(file))
+  const [rulesResult, capabilities, stack] = await Promise.all([
+    readProjectRules(root, files, extraFiles, 9000),
+    discoverCapabilities(root, files),
+    detectStack(root, files)
+  ])
   const items: ContextItem[] = []
-  for (const rule of await readRuleFiles(root, files, extraFiles, 9000)) {
-    items.push(item(`rules:${rule.name}`, 'rules', raw(rule.name), rule.content))
+  for (const rule of rulesResult.items) {
+    items.push(item(`${rule.kind}:${rule.name}`, rule.kind, raw(rule.name), rule.content))
   }
   onProgress(0.8)
-  const stack = await detectStack(root, files)
+  if (capabilities.length > 0) {
+    const catalog = formatCapabilitiesCatalog(capabilities)
+    if (catalog) items.push(item('skills', 'skills', msg('label.skills', { count: capabilities.length }), catalog))
+  }
   if (stack) items.push(item('stack', 'stack', msg('label.stack'), stack))
   if (files.length > 0) items.push(item('tree', 'tree', msg('label.tree', { count: files.length }), treeSummary(files)))
   stopIfCancelled(signal)
-  const parts = { at: Date.now(), files, isGit, items }
+  const parts: StaticParts = {
+    at: Date.now(),
+    files,
+    isGit,
+    items,
+    capabilities,
+    toolkits: detectToolkits(files),
+    scopedRules: rulesResult.scoped
+  }
   staticCache.set(cacheKey, parts)
   return parts
 }
@@ -286,7 +340,7 @@ export async function gatherContext(orca: OrcaWorkerApi, options: GatherOptions)
   const step: StepReporter = options.onStep ?? (() => undefined)
   const items: ContextItem[] = []
   const notes: Message[] = []
-  if (level === 'off') return { items, notes, root: null }
+  if (level === 'off') return { items, notes, root: null, capabilities: [], invokedCapability: null }
 
   const { signal } = options
   stopIfCancelled(signal)
@@ -308,6 +362,8 @@ export async function gatherContext(orca: OrcaWorkerApi, options: GatherOptions)
   step('workspace', 'done', title)
 
   let root: string | null = null
+  let projectCapabilities: ProjectCapability[] = []
+  let invokedCapability: ProjectCapability | null = null
   if (atLeast(level, 'standard')) step('project', 'running')
   if (focused && atLeast(level, 'standard')) {
     if (!workspace) {
@@ -326,13 +382,16 @@ export async function gatherContext(orca: OrcaWorkerApi, options: GatherOptions)
           .filter((path): path is string => path !== null && !isSensitive(path))
       : []
 
+  const personalCapabilities = options.allowPersonalSkills === true ? await discoverPersonalCapabilities(options.personalHomeDir, signal) : []
+
   if (root) {
     stopIfCancelled(signal)
     const parts = await staticParts(root, options.extraFiles, false, options.allowGit !== false, signal, (fraction) => step('project', 'running', undefined, fraction))
     items.push(...parts.items)
+    projectCapabilities = parts.capabilities
     step('project', 'done', String(parts.files.length))
     if (atLeast(level, 'deep')) {
-      items.push(...(await dynamicParts(root, parts, options, notes, saved)))
+      items.push(...(await dynamicParts(root, parts, options, notes, saved, focused?.branch ?? workspace?.branch)))
       if (saved.length > 0 && !options.exclude.has('saved')) items.push(item('saved', 'saved', msg('label.saved'), saved.map((path) => `- ${path}`).join('\n')))
       const activity = workspace && options.allowAgentActivity === true && !options.exclude.has('activity') ? agentActivity(workspace) : ''
       if (activity) items.push(item('activity', 'activity', msg('label.activity'), activity))
@@ -344,6 +403,14 @@ export async function gatherContext(orca: OrcaWorkerApi, options: GatherOptions)
       step('search', 'skipped')
     }
     if (level === 'max') step('pick', 'skipped')
+  }
+
+  // Progressive disclosure: only load the full body of a project or personal skill/command when the prompt invokes it.
+  const capabilities = mergeCapabilities(projectCapabilities, personalCapabilities)
+  invokedCapability = findInvokedCapability(options.prompt, capabilities)
+  if (invokedCapability && !options.exclude.has(`skill:${invokedCapability.path}`)) {
+    const body = await readCapabilityBody(root, invokedCapability, 2500, options.personalHomeDir)
+    if (body) items.push(item(`skill:${invokedCapability.path}`, 'skill', raw(invokedCapability.path), body, msg('why.invoked')))
   }
 
   if (level === 'max' && options.allowTerminal === false) notes.push(msg('note.terminal_off'))
@@ -372,7 +439,13 @@ export async function gatherContext(orca: OrcaWorkerApi, options: GatherOptions)
   }
 
   stopIfCancelled(signal)
-  return { items: fitBudget(items.filter((entry) => !options.exclude.has(entry.id)), BUDGET[level]), notes, root }
+  return {
+    items: fitBudget(items.filter((entry) => !options.exclude.has(entry.id)), BUDGET[level]),
+    notes,
+    root,
+    capabilities,
+    invokedCapability
+  }
 }
 
 /** A path inside `root`, relative to it with forward slashes; null for a path outside it. */
@@ -385,22 +458,43 @@ export function relativeTo(root: string, path: string): string | null {
   return same ? full.slice(base.length + 1) : null
 }
 
+const SPEC_OR_DOC = /^(?:docs|specs|openspec|\.openspec|\.specify\/memory|_bmad-output)\//i
+
 async function dynamicParts(
   root: string,
   parts: StaticParts,
   options: GatherOptions,
   notes: Message[],
   /** Files the person saved lately: ranked like changed files. */
-  saved: string[] = []
+  saved: string[] = [],
+  branch?: string | null
 ): Promise<ContextItem[]> {
   const out: ContextItem[] = []
   const patterns = compilePatterns(options.excludePatterns)
-  const alreadyIncluded = new Set(parts.items.filter((entry) => entry.kind === 'rules').map((entry) => entry.label))
-  // Prose files compete with code only when they live under docs/; rule files are already in.
+  const alreadyIncluded = new Set(parts.items.filter((entry) => entry.kind === 'rules' || entry.kind === 'spec' || entry.kind === 'skill').map((entry) => entry.label))
+
+  // Branch-matched Spec Kit (`specs/<branch>/*`) or OpenSpec (`openspec/changes/<branch>/*`) files.
+  const branchSpecs = findBranchSpecs(parts.files, branch)
+  if (branchSpecs.length > 0) {
+    const specReads = await Promise.all(
+      branchSpecs
+        .filter((path) => !options.exclude.has(`spec:${path}`) && !alreadyIncluded.has(path))
+        .map(async (path) => ({ path, text: await readText(root, path) }))
+    )
+    for (const { path, text } of specReads) {
+      if (!text?.trim()) continue
+      const masked = redactCode(text.trim())
+      const content = masked.length > 1800 ? `${masked.slice(0, 1800)}\n…(truncated)` : masked
+      out.push(item(`spec:${path}`, 'spec', raw(path), content, msg('why.branch_spec')))
+      alreadyIncluded.add(path)
+    }
+  }
+
+  // Prose files compete with code when they live under docs/ or SDD spec folders; rule/spec files already read are skipped.
   const isProse = (file: string) => /\.(md|mdx|rst|txt)$/i.test(file)
   const files = parts.files.filter((file) => {
     if (isExcluded(file, patterns) || isBinaryPath(file) || alreadyIncluded.has(file)) return false
-    return !isProse(file) || file.startsWith('docs/')
+    return !isProse(file) || SPEC_OR_DOC.test(file)
   })
   let changed = new Set<string>()
   const step: StepReporter = options.onStep ?? (() => undefined)
@@ -511,6 +605,12 @@ async function dynamicParts(
     // recognised (a masked value keeps its line breaks, so the line numbers still hold).
     out.push(item(`file:${entry.path}`, 'file', raw(entry.path), snippet(redactCode(text), entry.hits, perFile), entry.why))
   }
+  // Path-scoped modular rules (`.claude/rules/`, `.cursor/rules/`, `.github/instructions/`) matching active files.
+  const activeFiles = [...new Set([...picked.map((entry) => entry.path), ...changed])]
+  for (const rule of matchScopedRules(parts.scopedRules, activeFiles)) {
+    if (options.exclude.has(`rules:${rule.path}`)) continue
+    out.push(item(`rules:${rule.path}`, 'rules', raw(rule.path), rule.content, msg('why.scoped_rule')))
+  }
   if (keywords.length > 0 && picked.length === 0) {
     notes.push(msg('note.no_files'))
   }
@@ -553,7 +653,23 @@ async function otherAgentItems(orca: OrcaWorkerApi, options: GatherOptions, step
 /** Keeps items in priority order until the budget; trims the one that crosses it. */
 export function fitBudget(items: ContextItem[], budget: number): ContextItem[] {
   // Other agents come after everything else, so they never push out what a run used before them.
-  const priority: Record<string, number> = { workspace: 0, agent: 0, rules: 1, stack: 2, file: 3, git: 4, terminal: 5, tree: 6, activity: 7, saved: 7, agents: 8, session: 9 }
+  const priority: Record<string, number> = {
+    workspace: 0,
+    agent: 0,
+    skill: 1,
+    rules: 1,
+    spec: 2,
+    stack: 2,
+    skills: 3,
+    file: 3,
+    git: 4,
+    terminal: 5,
+    tree: 6,
+    activity: 7,
+    saved: 7,
+    agents: 8,
+    session: 9
+  }
   const sorted = [...items].sort((a, b) => (priority[a.kind] ?? 9) - (priority[b.kind] ?? 9))
   const out: ContextItem[] = []
   let used = 0

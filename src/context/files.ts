@@ -7,6 +7,12 @@ const WALK_SKIP = new Set([
   '__pycache__', '.cache', 'coverage', 'vendor', '.idea', '.vscode', '.turbo', '.svelte-kit', 'Pods'
 ])
 
+/** Hidden directories that hold agent rules, skills, commands, specs and CI workflows. */
+export const AGENT_DOTDIRS = new Set(['.claude', '.agents', '.codex', '.gemini', '.cursor', '.specify', '.openspec', '.github'])
+
+/** Root-level local rule/config files that are often gitignored and therefore missed by `git ls-files`. */
+export const LOCAL_AGENT_FILES = ['CLAUDE.local.md', '.mcp.json']
+
 /** Paths that may hold secrets: never read, never listed for the model. */
 export function isSensitive(path: string): boolean {
   const name = path.split('/').pop() ?? path
@@ -35,9 +41,11 @@ export function compilePatterns(lines: string): RegExp[] {
       const body = pattern.replace(/\/$/, '')
       const escaped = body
         .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+        .replace(/\*\*\//g, '\u0001')
         .replace(/\*\*/g, '\u0000')
         .replace(/\*/g, '[^/]*')
         .replace(/\?/g, '[^/]')
+        .replace(/\u0001/g, '(?:.*/)?')
         .replace(/\u0000/g, '.*')
       if (body.includes('/')) {
         return new RegExp(`^${escaped}${dirOnly ? '/' : '(/|$)'}`, 'i')
@@ -67,7 +75,7 @@ export async function walkFiles(root: string, maxFiles = 8000, maxDepth = 6, sig
         return
       }
       if (entry.isDirectory()) {
-        if (!WALK_SKIP.has(entry.name) && !entry.name.startsWith('.')) {
+        if (!WALK_SKIP.has(entry.name) && (!entry.name.startsWith('.') || (depth === 0 && AGENT_DOTDIRS.has(entry.name)))) {
           await visit(join(dir, entry.name), depth + 1)
         }
       } else if (entry.isFile()) {
@@ -77,6 +85,57 @@ export async function walkFiles(root: string, maxFiles = 8000, maxDepth = 6, sig
   }
   await visit(root, 0)
   return out
+}
+
+const SKIP_IN_SKILLS = new Set(['references', 'scripts', 'assets', 'templates', 'examples', 'fixtures', 'data'])
+
+/**
+ * Bounded parallel scan of `AGENT_DOTDIRS` and `LOCAL_AGENT_FILES`, so gitignored agent setups
+ * (local `.claude/rules`, `.claude/skills`, `.agents/skills`, `.specify`, `CLAUDE.local.md`, `.mcp.json`)
+ * are still discovered alongside `git ls-files`. Each dotdir gets its own bounded quota so a large
+ * skills folder cannot starve `.specify/` or `.claude/rules/`. Sensitive files are excluded.
+ */
+export async function walkAgentDirs(root: string, signal?: AbortSignal, perDirMax = 150, maxDepth = 4): Promise<string[]> {
+  async function scanDir(startDir: string): Promise<string[]> {
+    const out: string[] = []
+    async function visit(dir: string, depth: number, inSkills: boolean): Promise<void> {
+      if (out.length >= perDirMax || depth > maxDepth || signal?.aborted) return
+      let entries
+      try {
+        entries = await readdir(dir, { withFileTypes: true })
+      } catch {
+        return
+      }
+      for (const entry of entries) {
+        if (out.length >= perDirMax || signal?.aborted) return
+        if (entry.isDirectory()) {
+          if (WALK_SKIP.has(entry.name) || entry.name.startsWith('.')) continue
+          if (inSkills && SKIP_IN_SKILLS.has(entry.name.toLowerCase())) continue
+          await visit(join(dir, entry.name), depth + 1, inSkills || entry.name === 'skills')
+        } else if (entry.isFile()) {
+          const rel = relative(root, join(dir, entry.name)).split(sep).join('/')
+          if (!isSensitive(rel)) out.push(rel)
+        }
+      }
+    }
+    await visit(startDir, 1, false)
+    return out
+  }
+
+  const [dirLists, localFiles] = await Promise.all([
+    Promise.all([...AGENT_DOTDIRS].map((name) => scanDir(join(root, name)))),
+    Promise.all(
+      LOCAL_AGENT_FILES.map(async (name): Promise<string | null> => {
+        if (signal?.aborted || isSensitive(name)) return null
+        try {
+          return (await stat(join(root, name))).isFile() ? name : null
+        } catch {
+          return null
+        }
+      })
+    )
+  ])
+  return [...dirLists.flat(), ...localFiles.filter((name): name is string => name !== null)]
 }
 
 /** Directories (depth <= 2) with file counts, plus top-level files: a compact map of the repo. */

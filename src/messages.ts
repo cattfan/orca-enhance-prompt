@@ -30,9 +30,13 @@ export const MESSAGES = {
   'label.session': 'Other agent session: {name}',
   'label.activity': 'Recent agent activity',
   'label.saved': 'Files you saved lately',
+  'label.skills': 'Project skills & commands ({count})',
   'why.keyword': 'keyword match',
   'why.ai': 'picked by AI',
   'why.trimmed': 'trimmed',
+  'why.invoked': 'active command/skill',
+  'why.branch_spec': 'branch spec',
+  'why.scoped_rule': 'matching rule',
 
   // Errors and results.
   'error.no_prompt': 'Write a prompt first.',

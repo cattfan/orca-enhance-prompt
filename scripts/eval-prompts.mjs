@@ -25,7 +25,7 @@ const flag = (name, fallback) => {
 // with `git archive`), so two wordings are measured by the same checks.
 const source = resolve(flag('--root', root))
 const load = (file) => import(pathToFileURL(join(source, file)).href)
-const { buildSystemPrompt, buildUserMessage, cleanOutput } = await load('src/prompts.ts')
+const { buildSystemPrompt, buildUserMessage, cleanOutput, splitLeadCommand, restoreLeadCommand } = await load('src/prompts.ts')
 const { runCli } = await load('src/cli.ts')
 
 const model = flag('--model', 'haiku')
@@ -68,7 +68,11 @@ const CASES = [
   { name: 'follow-up, Vietnamese', style: 'balanced', prompt: 'tiếp tục', language: 'vi', keep: [], maxChars: 300, followUp: true },
   { name: 'follow-up answer, detailed style', style: 'detailed', prompt: 'ok, dùng cách 2 đi', language: 'vi', keep: ['2'], maxChars: 300, followUp: true },
   // The shapes name their sections in English; a Vietnamese prompt has Vietnamese headings.
-  { name: 'detailed spec, Vietnamese', style: 'detailed', prompt: 'thêm nút xuất lịch sử ra file Markdown', language: 'vi', keep: ['Markdown'] }
+  { name: 'detailed spec, Vietnamese', style: 'detailed', prompt: 'thêm nút xuất lịch sử ra file Markdown', language: 'vi', keep: ['Markdown'] },
+  // Leading slash command (/tdd): preserved verbatim at start, Vietnamese detected past the English trigger.
+  { name: 'slash command /tdd, Vietnamese', style: 'balanced', prompt: '/tdd sửa lỗi session hết hạn sớm khi người dùng đổi tab', language: 'vi', keep: ['session'], leadCommand: '/tdd' },
+  // Spec Kit specification phase: preserves /speckit.specify, stays focused on What & Why (no internal src/ file paths).
+  { name: 'Spec Kit /speckit.specify stays What & Why', style: 'balanced', prompt: '/speckit.specify cho phép xuất lịch sử prompt ra file JSON để sao lưu', language: 'vi', keep: ['JSON'], leadCommand: '/speckit.specify', noImplPaths: true }
 ]
 
 /** Section names of the shapes in `src/prompts.ts`: as a heading, they say a prompt kept them in English. */
@@ -95,13 +99,23 @@ const VIETNAMESE = /[ăâđêôơưạảấầẩẫậắằẳẵặẹẻẽ
 /** One case through the model once: what is wrong with the prompt it wrote (nothing, when it is right). */
 async function runCase(item) {
   // `request` lets the rewriter's instructions name the request's language (a tree that does not
-  // know it ignores it).
-  const system = buildSystemPrompt({ style: item.style, language: 'auto', agent: 'claude', structure: item.structure ?? null, request: item.prompt })
-  const user = buildUserMessage(item.prompt, item.bare ? [] : context)
+  // know it ignores it). Mirror worker.ts: split leading /command before rewriting, restore after.
+  const lead = typeof splitLeadCommand === 'function' ? splitLeadCommand(item.prompt) : null
+  const body = lead?.rest || item.prompt
+  const system = buildSystemPrompt({
+    style: item.style,
+    language: 'auto',
+    agent: 'claude',
+    structure: item.structure ?? null,
+    request: item.prompt,
+    activeCommand: lead?.command ?? null
+  })
+  const user = buildUserMessage(body, item.bare ? [] : context)
   const started = Date.now()
   let text
   try {
-    text = cleanOutput(await runCli({ kind: 'claude-code', command: '', model, customArgs: '' }, system, user, AbortSignal.timeout(120_000)))
+    const cleaned = cleanOutput(await runCli({ kind: 'claude-code', command: '', model, customArgs: '' }, system, user, AbortSignal.timeout(120_000)))
+    text = lead && typeof restoreLeadCommand === 'function' ? restoreLeadCommand(lead.command, cleaned) : cleaned
   } catch (error) {
     return { problems: [`model call failed: ${error.message}`], text: '', ms: Date.now() - started }
   }
@@ -160,6 +174,15 @@ async function runCase(item) {
   if (item.structure) {
     const missing = item.structure.sections.filter((section) => !text.includes(section))
     if (missing.length) problems.push(`missing headings: ${missing.join(', ')}`)
+  }
+  if (item.leadCommand) {
+    if (!text.startsWith(`${item.leadCommand} `)) problems.push(`lost leading command ${item.leadCommand}`)
+    const rest = text.slice(item.leadCommand.length).trimStart()
+    if (rest.startsWith(item.leadCommand)) problems.push(`duplicated leading command ${item.leadCommand}`)
+  }
+  if (item.noImplPaths) {
+    const leaked = text.match(/\bsrc\/[\w./-]+\.\w+/g) ?? []
+    if (leaked.length) problems.push(`leaks implementation paths into What & Why spec (${[...new Set(leaked)].join(', ')})`)
   }
   return { problems, text, ms: Date.now() - started }
 }

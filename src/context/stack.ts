@@ -1,4 +1,5 @@
 // Detects the stack and the real build/test commands from manifest files.
+import { discoverMcpServers } from './ecosystem.ts'
 import { readText } from './files.ts'
 
 const truncate = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text)
@@ -108,6 +109,9 @@ export async function detectStack(root: string, fileList: string[]): Promise<str
 
   const ci = fileList.filter((f) => f.startsWith('.github/workflows/')).slice(0, 5)
   if (ci.length > 0) out.push(`CI workflows: ${ci.join(', ')}`)
+
+  const mcpServers = await discoverMcpServers(root, fileList)
+  if (mcpServers.length > 0) out.push(`MCP servers configured: ${mcpServers.join(', ')}`)
 
   return out.length > 0 ? out.join('\n') : null
 }

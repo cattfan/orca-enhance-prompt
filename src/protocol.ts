@@ -7,6 +7,22 @@ import type { ContextItemView, ProfileView, Preset, Provider } from './presets.t
 export const PANEL_REQUEST_LIMIT_MS = 120_000
 
 export type AttemptView = { profileId: string; name: string; model: string; ok: boolean; error?: string; errorText?: Message; ms: number }
+export type CapabilityKind = 'skill' | 'command' | 'agent'
+/** A project-local skill, slash command or subagent discovered from `.claude/`, `.agents/`, `.codex/` or `.gemini/`. */
+export type ProjectCapability = {
+  id: string
+  kind: CapabilityKind
+  name: string
+  /** What the person types to invoke it (e.g. `/speckit.plan`, `/tdd`, `@security-reviewer`). */
+  trigger: string
+  description: string
+  /** Workspace-relative path (for project scope) or `~/`-relative path (for personal scope). */
+  path: string
+  /** Ecosystem folder it came from (`claude`, `agents`, `codex`, `gemini`). */
+  source: string
+  /** Whether this came from the current repo (`project`) or the user's home folder (`personal`). */
+  scope?: 'project' | 'personal'
+}
 export type ProfileInput = {
   id?: string
   name: string
@@ -182,6 +198,16 @@ declare module 'orca' {
     'data.clear': { input: { what: 'history' | 'catalogs' | 'all' }; output: { ok: true } }
     /** Agent CLIs found on this machine (usable with the person's subscription). */
     'models.detect': { output: { found: { preset: string; label: string; path: string; added: boolean }[] } }
+    /** Project-local (and opt-in personal) skills, slash commands, subagents and SDD toolkits. */
+    'project.capabilities': {
+      input: { workspaceId?: string }
+      output: { items: ProjectCapability[]; toolkits: string[]; personalEnabled?: boolean }
+    }
+    /** Turns opt-in personal skills (`~/.claude`, `~/.agents`, `~/.codex`, `~/.gemini`) on or off. */
+    'personalSkills.set': {
+      input: { enabled: boolean }
+      output: { enabled: boolean }
+    }
   }
   // oxlint-disable-next-line typescript/consistent-type-definitions -- declaration merging needs an interface
   interface PluginPanelEvents {

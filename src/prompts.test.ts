@@ -201,3 +201,46 @@ test('the rewriter follows the Fable 5.2 guidance: finish the task, named approv
   assert.match(buildSystemPrompt({ style: 'refactor', language: 'auto' }), /inside the target code the agent may merge repeated code/)
   assert.ok(!/may merge repeated code and reshape/.test(buildSystemPrompt({ style: 'bugfix', language: 'auto' })))
 })
+
+test('splitLeadCommand and restoreLeadCommand preserve slash commands and $skills without breaking route paths', async () => {
+  const { splitLeadCommand, restoreLeadCommand, sddPhaseHint, buildSystemPrompt } = await import('./prompts.ts')
+  assert.deepEqual(splitLeadCommand('/speckit.specify add dark mode'), { command: '/speckit.specify', rest: 'add dark mode' })
+  assert.deepEqual(splitLeadCommand('/speckit:plan refactor auth'), { command: '/speckit:plan', rest: 'refactor auth' })
+  assert.deepEqual(splitLeadCommand('/tdd fix login timeout'), { command: '/tdd', rest: 'fix login timeout' })
+  assert.deepEqual(splitLeadCommand('$brainstorming redesign onboarding'), { command: '$brainstorming', rest: 'redesign onboarding' })
+  assert.deepEqual(splitLeadCommand('/custom-cmd do work', ['/custom-cmd']), { command: '/custom-cmd', rest: 'do work' })
+  assert.deepEqual(splitLeadCommand('@security-reviewer audit payments', ['@security-reviewer']), { command: '@security-reviewer', rest: 'audit payments' })
+  // Ordinary URL paths, file paths and unknown @mentions are never misread as commands.
+  assert.equal(splitLeadCommand('/login is broken on mobile'), null)
+  assert.equal(splitLeadCommand('/api/v1/users returns 500'), null)
+  assert.equal(splitLeadCommand('/app.ts throws an error'), null)
+  assert.equal(splitLeadCommand('@alice please check this'), null)
+
+  assert.equal(restoreLeadCommand('/tdd', 'Fix login timeout.'), '/tdd Fix login timeout.')
+  assert.equal(restoreLeadCommand('/tdd', '/tdd Fix login timeout.'), '/tdd Fix login timeout.')
+  assert.equal(restoreLeadCommand('/speckit.plan', ''), '/speckit.plan')
+
+  // SDD phase hints fire from both slash commands and built-in SDD structures.
+  assert.match(sddPhaseHint('/speckit.specify', null) ?? '', /specification phase/)
+  assert.match(sddPhaseHint(null, 'spec') ?? '', /specification phase/)
+  assert.match(sddPhaseHint('/speckit.plan', null) ?? '', /technical planning phase/)
+  assert.match(sddPhaseHint(null, 'plan') ?? '', /technical planning phase/)
+  assert.match(sddPhaseHint('/speckit.implement', null) ?? '', /task breakdown or implementation/)
+  assert.match(sddPhaseHint('/speckit.constitution', null) ?? '', /project-wide engineering principles/)
+
+  // Vietnamese detection ignores an English leading command, and system prompt stays calm (no capitals for emphasis).
+  const system = buildSystemPrompt({
+    style: 'balanced',
+    language: 'auto',
+    request: '/speckit.plan thêm chế độ tối',
+    activeCommand: '/speckit.plan'
+  })
+  assert.match(system, /Write the final prompt in Vietnamese/)
+  assert.match(system, /invokes the agent command or skill `\/speckit\.plan`/)
+  assert.match(system, /technical planning phase/)
+  assert.ok(!/\b(ONLY|THIS)\b/.test(system))
+
+  const withCatalog = buildSystemPrompt({ style: 'balanced', language: 'en', hasSkillsCatalog: true })
+  assert.match(withCatalog, /installed skills and slash commands available to the agent/)
+  assert.ok(!/\b(ONLY|THIS)\b/.test(withCatalog))
+})

@@ -2,13 +2,14 @@
 // about what to offer). The web panel (web/src) draws it; the tests check it.
 import { read, set } from 'orca'
 import { CONTEXT_LEVEL_LABELS, CONTEXT_LEVELS, isContextLevel, type ContextItemView, type ProfileView } from '../presets.ts'
-import { isStyle, STYLE_LABELS, STYLES } from '../prompts.ts'
+import { isStyle, splitLeadCommand, STYLE_LABELS, STYLES, type Style } from '../prompts.ts'
 import { t } from '../i18n.ts'
 import { BRAND } from '../brand.ts'
 import type { HistoryEntry } from '../history.ts'
 import { allStructures, ruleApplies, scopeName, structureById, type Rule, type RulesConfig } from '../rules.ts'
 import { ESTIMATED_STEPS, stepPercent, type Step } from '../progress.ts'
 import type { PrivacyKey } from '../privacy.ts'
+import type { CapabilityKind, ProjectCapability } from '../protocol.ts'
 import { type Catalog, type FeedbackAsk, type Run, type Target, catalogs, defaults, enabledProfiles, effectiveLevel, effectiveStyle, modelChoice, models, outputChoice, profileChoice, projectName, rulesState, structureChoice, say, workspaceName } from './state.ts'
 
 /**
@@ -121,6 +122,9 @@ export function contextKind(kind: string): string {
     workspace: () => t('workspace'),
     agent: () => t('agent'),
     rules: () => t('rules'),
+    spec: () => t('spec'),
+    skills: () => t('skills'),
+    skill: () => t('skill'),
     stack: () => t('stack'),
     tree: () => t('tree'),
     git: () => t('git'),
@@ -132,6 +136,203 @@ export function contextKind(kind: string): string {
     saved: () => t('saved files')
   }
   return kinds[kind]?.() ?? kind
+}
+
+/** Group headings in the composer's skills & commands picker. */
+export const CAPABILITY_KIND_LABELS: Record<CapabilityKind, string> = {
+  command: 'Slash commands',
+  skill: 'Skills',
+  agent: 'Subagents'
+}
+
+/** Display names for detected project toolkits (proper brand names, kept as-is). */
+export const TOOLKIT_LABELS: Record<string, string> = {
+  'spec-kit': 'Spec Kit',
+  openspec: 'OpenSpec',
+  bmad: 'BMAD',
+  ecc: 'Claude ECC',
+  claude: 'Claude Code',
+  skills: 'Agent Skills'
+}
+
+export type SddPhase = 'specify' | 'clarify' | 'plan' | 'implement' | 'constitution'
+
+/** Short badge labels for Spec-Driven Development phases shown in the active command bar. */
+export const SDD_PHASE_LABELS: Record<SddPhase, string> = {
+  specify: 'Spec · What & Why',
+  clarify: 'Clarify spec',
+  plan: 'Technical plan',
+  implement: 'Tasks & implement',
+  constitution: 'Project principles'
+}
+
+const normalizeTrigger = (value: string) => value.replace(/^[/\$@]/, '').toLowerCase().replace(/[-_:]/g, '.')
+
+/** Identifies which SDD phase a command belongs to, if any. */
+export function sddPhaseOf(command: string): SddPhase | null {
+  const norm = normalizeTrigger(command)
+  if (/^(?:speckit\.)?specify$/.test(norm) || /^openspec\.(?:proposal|new)$/.test(norm)) return 'specify'
+  if (/^(?:speckit\.)?clarify$/.test(norm)) return 'clarify'
+  if (/^(?:speckit\.)?plan$/.test(norm)) return 'plan'
+  if (/^(?:speckit\.)?(?:tasks|implement|converge)$/.test(norm) || /^openspec\.apply$/.test(norm)) return 'implement'
+  if (/^(?:speckit\.)?constitution$/.test(norm)) return 'constitution'
+  return null
+}
+
+/**
+ * Recognised leading `/command`, `$skill` or `@agent` currently in the composer (once the user has
+ * picked it or typed a space after it, or typed a complete trigger), for the active command bar.
+ */
+export function activeLead(
+  text: string,
+  items: readonly ProjectCapability[]
+): { command: string; capability: ProjectCapability | null; phase: SddPhase | null } | null {
+  const split = splitLeadCommand(text, items.map((item) => item.trigger))
+  if (!split) return null
+  const lower = split.command.toLowerCase()
+  const norm = normalizeTrigger(split.command)
+  const capability =
+    items.find((item) => item.trigger.toLowerCase() === lower) ??
+    items.find((item) => {
+      if (split.command.startsWith('@') && item.kind !== 'agent') return false
+      if (!split.command.startsWith('@') && item.kind === 'agent') return false
+      return normalizeTrigger(item.name) === norm || normalizeTrigger(item.trigger) === norm
+    }) ??
+    null
+  return { command: split.command, capability, phase: sddPhaseOf(split.command) }
+}
+
+/** Removes a leading `/command`, `$skill` or `@agent` trigger while keeping the prompt text intact. */
+export function stripLeadTrigger(text: string): string {
+  const trimmed = text.trimStart()
+  const match = /^[/$@][A-Za-z][A-Za-z0-9._:-]{0,63}(?:\s+([\s\S]*))?$/.exec(trimmed)
+  return match ? (match[1] ?? '') : text
+}
+
+/** Filters project capabilities for the searchable drawer by kind and free-text query. */
+export function filterCapabilities(
+  items: readonly ProjectCapability[],
+  query: string,
+  kind: 'all' | CapabilityKind = 'all'
+): ProjectCapability[] {
+  const q = query.trim().toLowerCase()
+  return items.filter((item) => {
+    if (kind !== 'all' && item.kind !== kind) return false
+    if (!q) return true
+    return (
+      item.trigger.toLowerCase().includes(q) ||
+      item.name.toLowerCase().includes(q) ||
+      item.description.toLowerCase().includes(q) ||
+      item.path.toLowerCase().includes(q)
+    )
+  })
+}
+
+/**
+ * Inserts a `/command`, `$skill` or `@agent` trigger at the start of the composer, replacing any
+ * partial or existing leading trigger while keeping the rest of the text intact.
+ */
+export function withTrigger(text: string, trigger: string): string {
+  const trimmed = text.trimStart()
+  const existing = /^[/$@][A-Za-z0-9._:-]*(?:\s+([\s\S]*))?$/.exec(trimmed)
+  if (existing) {
+    const rest = existing[1] ?? ''
+    return rest ? `${trigger} ${rest}` : `${trigger} `
+  }
+  return trimmed ? `${trigger} ${trimmed}` : `${trigger} `
+}
+
+/**
+ * While typing a leading `/...`, `$...` or `@...` token (before any whitespace), returns matching
+ * project capabilities for quick one-click completion.
+ */
+export function matchingCapabilities(text: string, items: readonly ProjectCapability[], max = 6): ProjectCapability[] {
+  if (items.length === 0) return []
+  const trimmed = text.trimStart()
+  if (!/^[/$@][A-Za-z0-9._:-]*$/.test(trimmed)) return []
+  const prefix = trimmed[0]
+  const query = trimmed.slice(1).toLowerCase()
+  const fits = items.filter((item) => {
+    if (prefix === '@' && item.kind !== 'agent') return false
+    if (prefix === '$' && item.kind === 'agent') return false
+    if (prefix === '/' && item.kind === 'agent') return false
+    if (!query) return true
+    return item.name.toLowerCase().includes(query) || item.trigger.toLowerCase().includes(query) || item.description.toLowerCase().includes(query)
+  })
+  // Exact full trigger already typed with nothing else: still offer if others share the prefix, hide if it's the sole exact match.
+  if (fits.length === 1 && fits[0].trigger.toLowerCase() === trimmed.toLowerCase()) return []
+  return fits.slice(0, max)
+}
+
+/** One-click mode pills shown under the composer: common styles plus Spec-Driven Development. */
+export type QuickMode = { id: string; label: string; style?: Style; structureId?: string }
+export const QUICK_MODES: QuickMode[] = [
+  { id: 'balanced', label: 'Balanced', style: 'balanced', structureId: '' },
+  { id: 'concise', label: 'Concise', style: 'concise', structureId: '' },
+  { id: 'bugfix', label: 'Bug fix', style: 'bugfix', structureId: '' },
+  { id: 'feature', label: 'New feature', style: 'feature', structureId: '' },
+  { id: 'plan', label: 'Plan first', style: 'plan', structureId: '' },
+  { id: 'spec', label: 'Feature spec (SDD)', structureId: 'spec' }
+]
+
+export function isQuickModeActive(mode: QuickMode): boolean {
+  const chosenStructure = read(structureChoice)
+  if (mode.structureId) return chosenStructure === mode.structureId
+  return !chosenStructure && read(effectiveStyle) === mode.style
+}
+
+/** Active style or structure name for the composer's top status bar. */
+export function activeModeLabel(): string {
+  const chosenStructure = read(structureChoice)
+  if (chosenStructure) {
+    const found = structureOptions().find((option) => option.value === chosenStructure)
+    if (found) return found.label
+  }
+  const styleValue = read(effectiveStyle)
+  return t(STYLE_LABELS[isStyle(styleValue) ? styleValue : 'balanced'])
+}
+
+/** Active context level short label for the composer's top status bar. */
+export function activeLevelLabel(): string {
+  const levelValue = read(effectiveLevel)
+  return shortLabel(t(CONTEXT_LEVEL_LABELS[isContextLevel(levelValue) ? levelValue : 'standard']))
+}
+
+/**
+ * Right-side summary in the top status strip: avoids repeating a mode already highlighted in
+ * QuickModeBar, showing only Context level unless a non-quick style/structure is active.
+ */
+export function statusSummaryLabel(): string {
+  const levelText = `${t('Context')}: ${activeLevelLabel()}`
+  const shownInQuickBar = QUICK_MODES.some((mode) => isQuickModeActive(mode))
+  return shownInQuickBar ? levelText : `${activeModeLabel()} · ${activeLevelLabel()}`
+}
+
+/** Built-in Spec Kit & Claude ECC workflow starters shown in the `/` drawer when a repo has no custom commands yet. */
+export const STARTER_CAPABILITIES: ProjectCapability[] = [
+  { id: 'starter:speckit.specify', kind: 'command', name: 'speckit.specify', trigger: '/speckit.specify', description: 'Define what to build and why (user scenarios & acceptance criteria)', path: '', source: 'spec-kit' },
+  { id: 'starter:speckit.plan', kind: 'command', name: 'speckit.plan', trigger: '/speckit.plan', description: 'Design technical architecture grounded in project rules & stack', path: '', source: 'spec-kit' },
+  { id: 'starter:speckit.tasks', kind: 'command', name: 'speckit.tasks', trigger: '/speckit.tasks', description: 'Break the active plan into ordered, verifiable tasks', path: '', source: 'spec-kit' },
+  { id: 'starter:speckit.implement', kind: 'command', name: 'speckit.implement', trigger: '/speckit.implement', description: 'Execute tasks from the active spec and verify the result', path: '', source: 'spec-kit' },
+  { id: 'starter:tdd', kind: 'command', name: 'tdd', trigger: '/tdd', description: 'Write a failing test first, implement minimally, then verify', path: '', source: 'ecc' },
+  { id: 'starter:code-review', kind: 'command', name: 'code-review', trigger: '/code-review', description: 'Review diff or files for bugs, edge cases and security issues', path: '', source: 'ecc' }
+]
+
+/** Workspace-relative path for context items that point to a real file in the project, else null. */
+export function openablePath(itemId: string): string | null {
+  for (const prefix of ['file:', 'rules:', 'spec:', 'skill:']) {
+    if (itemId.startsWith(prefix)) {
+      const rest = itemId.slice(prefix.length)
+      // Personal skills (`~/...`) live outside the workspace; Orca's editor.open takes workspace-relative paths only.
+      return rest && !rest.startsWith('~/') ? rest : null
+    }
+  }
+  return null
+}
+
+/** Compact character count for the context summary bar (`850`, `6.4k`). */
+export function compactChars(chars: number): string {
+  return chars >= 1000 ? `${(chars / 1000).toFixed(1)}k` : String(chars)
 }
 
 /** Why an item is in the context (keyword match, picked by AI, trimmed), after a separator. */
@@ -444,14 +645,34 @@ export const SEND_AFTER_ROW: SwitchRow<'sendAfterEnhance'> = {
   when: 'On for small, low-risk requests, with an agent that asks before it does anything hard to undo. Leave it off when the agent runs with wide permissions, or when a wrong instruction would be costly.'
 }
 
+/**
+ * "Read personal skills": drawn like the Privacy switches under "What it may read", and always asks
+ * to confirm. Stored in plugin storage (worker-enforced), not in the manifest, so updating asks no
+ * one to approve the plugin again.
+ */
+export const PERSONAL_SKILLS_ROW: SwitchRow<'personalSkills'> = {
+  key: 'personalSkills',
+  group: 'reads',
+  label: 'Read personal skills',
+  hint: 'Lists skills, slash commands and subagents from your home folder (~/.claude, ~/.agents, ~/.codex, ~/.gemini) in the composer picker. A skill body is read only when your prompt invokes it. Off until you turn it on.',
+  risk: 'Skill names and one-line descriptions from your home agent folders are shown in the panel; when you invoke a personal skill in a prompt, its text (masked for obvious keys) is sent to the model you run.',
+  when: 'On when your skills or Claude ECC setup live in your home folder rather than inside each repository. Leave it off if you want Enhance Prompt to read only the open workspace.'
+}
+
 /** Every switch the Settings section draws, by its key. */
-export const switchRow = (key: string | null): SwitchRow | null => [...PRIVACY_ROWS, SEND_AFTER_ROW].find((row) => row.key === key) ?? null
+export const switchRow = (key: string | null): SwitchRow | null => [...PRIVACY_ROWS, SEND_AFTER_ROW, PERSONAL_SKILLS_ROW].find((row) => row.key === key) ?? null
 
 /**
  * What the person reads before turning on a switch that needs confirmation: what it reads or does,
  * where that goes, what stays, and how to stop it. Nothing is left out.
  */
-export const DISCLOSURES: Partial<Record<PrivacyKey | 'sendAfterEnhance', string[]>> = {
+export const DISCLOSURES: Partial<Record<PrivacyKey | 'sendAfterEnhance' | 'personalSkills', string[]>> = {
+  personalSkills: [
+    'Scans only the standard skill, command and agent folders inside your home directory (~/.claude, ~/.agents, ~/.codex, ~/.gemini) to list their names and one-line descriptions in the Skills & commands picker.',
+    'Nothing from your home folder is added to prompts automatically: a personal skill or command file is read and sent to your model only when your prompt explicitly starts with its /command, $skill or @agent trigger.',
+    'Values that look like keys, tokens or passwords are masked first, and links pointing outside those folders are never followed.',
+    'You can untick an invoked skill in the context list for one run, or turn this switch off at any time in Settings.'
+  ],
   sendAfterEnhance: [
     'Adds a second button next to Enhance, and changes what Ctrl+Enter does in the composer: the prompt is enhanced and the result is typed into the terminal you picked, with or without Enter as your Enter switch says. Enter alone still only enhances.',
     'It sends by itself only when the terminal is still open and still the one picked, Orca can tell which project this is and it is the one you started in, the agent there is idle (not working, not waiting for an answer from you), and you did not change the text meanwhile.',

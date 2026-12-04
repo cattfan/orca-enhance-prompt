@@ -1,28 +1,44 @@
 // The Enhance section of the web panel: the composer (paste, drop or attach files; Enter enhances),
 // the run's progress, the context sent, and the enhanced prompt with Send.
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react'
-import { read, set, settings, update } from 'orca'
+import { read, set, settings } from 'orca'
 import {
+  ArrowUpToLineIcon,
+  BookMarkedIcon,
+  BotIcon,
+  CheckIcon,
   CopyIcon,
   CornerDownLeftIcon,
   DownloadIcon,
-  FileTextIcon,
-  PaperclipIcon,
-  ArrowUpToLineIcon,
-  BotIcon,
   ExternalLinkIcon,
+  FileCode2Icon,
+  FileTextIcon,
+  FolderIcon,
+  FolderTreeIcon,
+  GitBranchIcon,
+  LayersIcon,
   LightbulbIcon,
+  PaperclipIcon,
+  RefreshCwIcon,
   RotateCcwIcon,
+  ScrollTextIcon,
+  SearchIcon,
   SendIcon,
   SlidersHorizontalIcon,
   SquareIcon,
+  SquareSlashIcon,
+  TerminalIcon,
   Trash2Icon,
+  Wand2Icon,
   XIcon
 } from 'lucide-react'
 import { t } from '../../src/i18n.ts'
 import { totalPercent, stepPercent } from '../../src/progress.ts'
+import type { CapabilityKind, ProjectCapability } from '../../src/protocol.ts'
 import {
   busy,
+  capabilities,
+  capabilitiesOpen,
   chatOnly,
   contextNotes,
   contextShown,
@@ -37,7 +53,9 @@ import {
   level,
   optionsOpen,
   outputChoice,
+  personalSkillsEnabled,
   pressEnter,
+  projectName,
   put,
   result,
   run,
@@ -48,6 +66,7 @@ import {
   target,
   targets,
   tick,
+  toolkits,
   workspaceChoices,
   workspaceKey,
   workspaceName,
@@ -56,6 +75,8 @@ import {
 import {
   addDetected,
   allowed,
+  applyCapability,
+  clearCapability,
   launchAgent,
   openFile,
   cancel,
@@ -64,6 +85,7 @@ import {
   enhanceAndSend,
   enhanceNow,
   enhanceOrSend,
+  pickQuickMode,
   pickWorkspace,
   previewContext,
   refreshTargets,
@@ -72,18 +94,33 @@ import {
   send,
   sendFeedback,
   sendsAfterEnhance,
+  setPersonalSkills,
   setSetting,
   stopFeedback,
   toggleItem
 } from '../../src/panel/actions.ts'
 import {
+  activeLead,
+  CAPABILITY_KIND_LABELS,
+  compactChars,
   contextKind,
   currentModelValue,
+  DISCLOSURES,
+  filterCapabilities,
+  isQuickModeActive,
   itemWhy,
   levelOptions,
+  matchingCapabilities,
   modelMenu,
   modelWarning,
+  openablePath,
+  PERSONAL_SKILLS_ROW,
+  QUICK_MODES,
+  SDD_PHASE_LABELS,
+  STARTER_CAPABILITIES,
+  statusSummaryLabel,
   targetLabel,
+  TOOLKIT_LABELS,
   optionsSummary,
   outputOptions,
   pickModel,
@@ -102,6 +139,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/reui/alert'
 import { Badge } from '@/components/reui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { Input } from '@/components/ui/input'
 import { Progress } from '@/components/ui/progress'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
@@ -129,7 +167,7 @@ function Attachments() {
           )}
           <span className="min-w-0 leading-tight">
             <span className="block truncate text-xs font-medium">{file.name}</span>
-            <span className="text-muted-foreground block text-[10px]">{megabytes(file.bytes)}</span>
+            <span className="text-muted-foreground block text-[11px]">{megabytes(file.bytes)}</span>
           </span>
           <button
             type="button"
@@ -166,15 +204,404 @@ function ModelPicker() {
   )
 }
 
-/** The composer: text, attachments, then model · options · preview on the left and attach + Enter on the right. */
+/** Subtle kind icon for a project command, skill or subagent. */
+export function CapabilityIcon({ kind, className = 'size-3.5 shrink-0' }: { kind: CapabilityKind; className?: string }) {
+  if (kind === 'command') return <TerminalIcon className={className} />
+  if (kind === 'agent') return <BotIcon className={className} />
+  return <Wand2Icon className={className} />
+}
+
+/** Subtle kind icon for each item in the Context list. */
+function ContextIcon({ kind }: { kind: string }) {
+  const cls = 'text-muted-foreground mt-0.5 size-3.5 shrink-0'
+  if (kind === 'rules') return <ScrollTextIcon className={cls} />
+  if (kind === 'spec') return <BookMarkedIcon className={cls} />
+  if (kind === 'skill' || kind === 'skills') return <Wand2Icon className={cls} />
+  if (kind === 'stack') return <LayersIcon className={cls} />
+  if (kind === 'tree') return <FolderTreeIcon className={cls} />
+  if (kind === 'git') return <GitBranchIcon className={cls} />
+  if (kind === 'file') return <FileCode2Icon className={cls} />
+  if (kind === 'terminal') return <TerminalIcon className={cls} />
+  if (kind === 'agent' || kind === 'agents' || kind === 'session') return <BotIcon className={cls} />
+  return <FileTextIcon className={cls} />
+}
+
+/**
+ * Compact status bar at the top of the composer when a leading `/command`, `$skill` or `@agent`
+ * trigger is recognised: confirms it will be preserved on enhance, shows SDD phase or description,
+ * and lets the person inspect the defining file or clear the trigger without losing their prompt.
+ */
+function ActiveCommandBar({ text, items, onClear }: { text: string; items: readonly ProjectCapability[]; onClear: () => void }) {
+  const lead = activeLead(text, items)
+  if (!lead) return null
+  const kind: CapabilityKind = lead.capability?.kind ?? (lead.command.startsWith('@') ? 'agent' : lead.command.startsWith('$') ? 'skill' : 'command')
+  const detail = lead.phase ? t(SDD_PHASE_LABELS[lead.phase]) : (lead.capability?.description ?? t('Preserved on enhance'))
+  const tooltip = lead.capability ? `${lead.capability.path}${lead.capability.description ? ` — ${lead.capability.description}` : ''}` : t('Preserved on enhance')
+  return (
+    <div className="bg-muted/60 flex items-center justify-between gap-1.5 rounded-lg border px-2 py-1" title={tooltip}>
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+        <CapabilityIcon kind={kind} className="text-muted-foreground size-3.5 shrink-0" />
+        <span className="max-w-full truncate font-mono text-xs font-semibold">{lead.command}</span>
+        {lead.phase ? (
+          <Badge variant="outline" className="h-4.5 max-w-full shrink-0 truncate px-1.5 text-[11px] font-medium">
+            {detail}
+          </Badge>
+        ) : (
+          <span className="text-muted-foreground min-w-0 truncate text-xs">{detail}</span>
+        )}
+      </div>
+      <div className="flex shrink-0 items-center gap-0.5">
+        {lead.capability && lead.capability.scope !== 'personal' && lead.capability.path && allowed('allowOpenFiles') ? (
+          <IconAction label={t('Open in Orca')} className="size-5" onClick={() => void openFile(lead.capability!.path)}>
+            <ExternalLinkIcon className="size-3" />
+          </IconAction>
+        ) : null}
+        <IconAction label={t('Remove command')} className="size-5" onClick={onClear}>
+          <XIcon className="size-3" />
+        </IconAction>
+      </div>
+    </div>
+  )
+}
+
+/** Inline confirmation card inside the drawer (avoids pulling Radix Dialog into the eager main bundle). */
+function PersonalSkillsConfirm({ onClose }: { onClose: () => void }) {
+  const row = PERSONAL_SKILLS_ROW
+  const points = DISCLOSURES.personalSkills ?? [row.hint]
+  return (
+    <div className="bg-background flex flex-col gap-2 rounded-md border p-2.5 text-xs leading-relaxed">
+      <div className="flex flex-col gap-0.5">
+        <span className="text-foreground text-sm font-semibold">{t('Turn on "{name}"?', { name: t(row.label) })}</span>
+        <span className="text-muted-foreground">{t('Read what this allows. Nothing is hidden: this is everything it does.')}</span>
+      </div>
+      <div className="flex max-h-48 flex-col gap-2 overflow-y-auto">
+        <div className="flex flex-col gap-1">
+          <h4 className="text-muted-foreground text-[11px] font-semibold tracking-wide uppercase">{t('What it does')}</h4>
+          <ul className="list-disc space-y-1 pl-4">
+            {points.map((point) => (
+              <li key={point}>{t(point)}</li>
+            ))}
+          </ul>
+        </div>
+        <div className="flex flex-col gap-0.5">
+          <h4 className="text-muted-foreground text-[11px] font-semibold tracking-wide uppercase">{t('What can go wrong')}</h4>
+          <p>{t(row.risk)}</p>
+        </div>
+        <div className="flex flex-col gap-0.5">
+          <h4 className="text-muted-foreground text-[11px] font-semibold tracking-wide uppercase">{t('When to turn it on')}</h4>
+          <p>{t(row.when)}</p>
+        </div>
+      </div>
+      <div className="flex justify-end gap-1.5">
+        <Button size="xs" variant="ghost" onClick={onClose}>
+          {t('Cancel')}
+        </Button>
+        <Button
+          size="xs"
+          onClick={() => {
+            void setPersonalSkills(true)
+            onClose()
+          }}
+        >
+          {t('I understand, turn it on')}
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+/** Max DOM rows rendered at once in the drawer so 120+ personal skills open instantaneously. */
+const DRAWER_PAGE = 40
+
+/**
+ * Searchable drawer inside the composer for project-local & opt-in personal slash commands, skills
+ * and subagents (falls back to built-in Spec Kit / ECC workflow starters when a repo has none yet).
+ * Lives inline (like Options) so it never clips in a narrow 220–360 px Orca sidebar.
+ */
+function CapabilitiesDrawer({ activeTrigger, onPick }: { activeTrigger: string | null; onPick: (trigger: string) => void }) {
+  const discovered = read(capabilities)
+  const personalOn = read(personalSkillsEnabled)
+  const kits = read(toolkits)
+  const open = read(capabilitiesOpen)
+  const [query, setQuery] = useState('')
+  const [kind, setKind] = useState<'all' | CapabilityKind>('all')
+  const [activeIndex, setActiveIndex] = useState(0)
+  const [askPersonal, setAskPersonal] = useState(false)
+  const [showAll, setShowAll] = useState(false)
+  const searchRef = useRef<HTMLInputElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    setQuery('')
+    setKind('all')
+    setActiveIndex(0)
+    setAskPersonal(false)
+    setShowAll(false)
+    // Auto-focus search when opened so keyboard users can filter immediately.
+    const frame = requestAnimationFrame(() => searchRef.current?.focus())
+    return () => cancelAnimationFrame(frame)
+  }, [open])
+
+  useEffect(() => {
+    if (!open) return
+    const active = listRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')
+    active?.scrollIntoView({ block: 'nearest' })
+  }, [open, activeIndex, query, kind])
+
+  if (!open) return null
+
+  if (askPersonal) {
+    return (
+      <div className="flex flex-col gap-2 border-t pt-2">
+        <PersonalSkillsConfirm onClose={() => setAskPersonal(false)} />
+      </div>
+    )
+  }
+
+  const showingStarters = discovered.length === 0
+  const list = showingStarters ? STARTER_CAPABILITIES : discovered
+  const presentKinds = (['command', 'skill', 'agent'] as const).filter((entry) => list.some((item) => item.kind === entry))
+  const filtered = filterCapabilities(list, query, kind)
+  const visible = showAll ? filtered : filtered.slice(0, DRAWER_PAGE)
+  const safeIndex = visible.length > 0 ? Math.min(activeIndex, visible.length - 1) : 0
+
+  const onSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      set(capabilitiesOpen, false)
+    } else if (event.key === 'ArrowDown' && visible.length > 0) {
+      event.preventDefault()
+      setActiveIndex((index) => (index + 1) % visible.length)
+    } else if (event.key === 'ArrowUp' && visible.length > 0) {
+      event.preventDefault()
+      setActiveIndex((index) => (index - 1 + visible.length) % visible.length)
+    } else if (event.key === 'Enter' && visible.length > 0 && !event.nativeEvent.isComposing) {
+      event.preventDefault()
+      onPick(visible[safeIndex].trigger)
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-2 border-t pt-2">
+      <div className="relative">
+        <SearchIcon className="text-muted-foreground pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2" />
+        <Input
+          ref={searchRef}
+          type="search"
+          aria-label={t('Filter skills & commands…')}
+          placeholder={t('Filter skills & commands…')}
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value)
+            setActiveIndex(0)
+            setShowAll(false)
+          }}
+          onKeyDown={onSearchKeyDown}
+          className="bg-background h-7 pl-7 text-xs"
+        />
+      </div>
+      {showingStarters ? (
+        <span className="text-muted-foreground px-0.5 text-[11px] font-medium">{t('Quick workflows (Spec Kit & Claude ECC)')}</span>
+      ) : presentKinds.length > 1 ? (
+        <div className="flex flex-wrap gap-1">
+          <button
+            type="button"
+            aria-pressed={kind === 'all'}
+            onClick={() => {
+              setKind('all')
+              setActiveIndex(0)
+              setShowAll(false)
+            }}
+            className={cn(
+              'rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors',
+              kind === 'all' ? 'bg-background text-foreground border shadow-2xs' : 'text-muted-foreground hover:text-foreground'
+            )}
+          >
+            {`${t('All')} (${list.length})`}
+          </button>
+          {presentKinds.map((entry) => {
+            const count = list.filter((item) => item.kind === entry).length
+            return (
+              <button
+                key={entry}
+                type="button"
+                aria-pressed={kind === entry}
+                onClick={() => {
+                  setKind(entry)
+                  setActiveIndex(0)
+                  setShowAll(false)
+                }}
+                className={cn(
+                  'rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors',
+                  kind === entry ? 'bg-background text-foreground border shadow-2xs' : 'text-muted-foreground hover:text-foreground'
+                )}
+              >
+                {`${t(CAPABILITY_KIND_LABELS[entry])} (${count})`}
+              </button>
+            )
+          })}
+        </div>
+      ) : null}
+      {visible.length === 0 ? (
+        <p className="text-muted-foreground py-3 text-center text-xs">{t('Nothing here matches.')}</p>
+      ) : (
+        <div ref={listRef} role="listbox" aria-label={t('Skills & commands')} className="bg-background flex max-h-72 flex-col divide-y overflow-y-auto rounded-md border">
+          {visible.map((item, index) => {
+            const selected = activeTrigger?.toLowerCase() === item.trigger.toLowerCase()
+            const highlighted = index === safeIndex
+            const desc = showingStarters ? t(item.description) : item.description
+            return (
+              <div
+                key={item.id}
+                role="option"
+                aria-selected={highlighted}
+                onMouseEnter={() => setActiveIndex(index)}
+                className={cn('flex items-center gap-1 pr-1 transition-colors', highlighted && 'bg-accent')}
+              >
+                <button
+                  type="button"
+                  onClick={() => onPick(item.trigger)}
+                  className="flex min-w-0 flex-1 items-start gap-2 px-2 py-1.5 text-left"
+                >
+                  <CapabilityIcon kind={item.kind} className="text-muted-foreground mt-0.5 size-3.5 shrink-0" />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-1.5">
+                      <span className="truncate font-mono text-xs font-medium">{item.trigger}</span>
+                      {item.scope === 'personal' ? (
+                        <Badge variant="outline" className="h-4.5 shrink-0 px-1 text-[11px] font-normal">
+                          {t('personal')}
+                        </Badge>
+                      ) : null}
+                      {selected ? <CheckIcon className="text-foreground size-3 shrink-0" /> : null}
+                    </span>
+                    {desc ? <span className="text-muted-foreground block truncate text-xs">{desc}</span> : null}
+                  </span>
+                </button>
+                {item.path && item.scope !== 'personal' && allowed('allowOpenFiles') ? (
+                  <IconAction label={t('Open in Orca')} className="size-6 shrink-0" onClick={() => void openFile(item.path)}>
+                    <ExternalLinkIcon className="size-3" />
+                  </IconAction>
+                ) : null}
+              </div>
+            )
+          })}
+          {filtered.length > visible.length ? (
+            <div className="flex items-center justify-between gap-2 px-2 py-1.5">
+              <span className="text-muted-foreground text-[11px] tabular-nums">
+                {t('{shown} of {total}', { shown: visible.length, total: filtered.length })}
+              </span>
+              <Button size="xs" variant="ghost" className="h-6 text-[11px]" onClick={() => setShowAll(true)}>
+                {t('Show all ({count})', { count: filtered.length })}
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      )}
+      {!personalOn ? (
+        <div className="flex items-center justify-between gap-2 border-t pt-2">
+          <div className="min-w-0">
+            <span className="block truncate text-xs font-medium">{t('Personal skills')}</span>
+            <span className="text-muted-foreground block truncate text-xs">~/.claude · ~/.agents · ~/.codex · ~/.gemini</span>
+          </div>
+          <Button size="xs" variant="outline" onClick={() => setAskPersonal(true)}>
+            {t('Turn on…')}
+          </Button>
+        </div>
+      ) : null}
+      <div className="flex flex-wrap items-center justify-between gap-1.5 px-0.5">
+        <span className="text-muted-foreground text-xs">{t('Type / in the prompt box for quick commands.')}</span>
+        {kits.length > 0 ? (
+          <div className="flex flex-wrap gap-1">
+            {kits.slice(0, 4).map((kit) => (
+              <Badge key={kit} variant="outline" className="h-4.5 px-1.5 text-[11px]">
+                {TOOLKIT_LABELS[kit] ?? kit}
+              </Badge>
+            ))}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
+/** The composer: active command bar, attachments, text + inline autocomplete, toolbar, and drawers. */
 function Composer({ refresh }: { refresh: () => void }) {
   const [dragging, setDragging] = useState(false)
+  const [activeIndex, setActiveIndex] = useState(0)
+  const [dismissedFor, setDismissedFor] = useState<string | null>(null)
   const picker = useRef<HTMLInputElement>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
   const working = read(busy)
   const text = read(draft)
+  const caps = read(capabilities)
+  const searchable = caps.length > 0 ? caps : STARTER_CAPABILITIES
+  const rawSuggestions = matchingCapabilities(text, searchable)
+  const suggestions = dismissedFor === text ? [] : rawSuggestions
+  const safeIndex = suggestions.length > 0 ? Math.min(activeIndex, suggestions.length - 1) : 0
+  const lead = suggestions.length === 0 ? activeLead(text, caps) : null
   const attachedCount = read(files).length + uploadingNames().length
 
+  useEffect(() => {
+    setActiveIndex(0)
+    if (dismissedFor !== null && dismissedFor !== text) setDismissedFor(null)
+  }, [text])
+
+  const pickTrigger = (trigger: string) => {
+    applyCapability(trigger)
+    setDismissedFor(null)
+    setActiveIndex(0)
+    inputRef.current?.focus()
+  }
+
+  const toggleCapabilities = () => {
+    const next = !read(capabilitiesOpen)
+    set(capabilitiesOpen, next)
+    if (next) set(optionsOpen, false)
+  }
+
+  const toggleOptions = () => {
+    const next = !read(optionsOpen)
+    set(optionsOpen, next)
+    if (next) set(capabilitiesOpen, false)
+  }
+
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    // Ctrl+/ (or ⌘/ on macOS) opens the searchable Skills & Commands drawer directly.
+    if (event.key === '/' && (event.ctrlKey || event.metaKey) && !event.shiftKey) {
+      event.preventDefault()
+      toggleCapabilities()
+      return
+    }
+    if (event.key === 'Escape' && suggestions.length === 0) {
+      if (read(capabilitiesOpen)) {
+        event.preventDefault()
+        set(capabilitiesOpen, false)
+        return
+      }
+    }
+    if (suggestions.length > 0 && !event.nativeEvent.isComposing) {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault()
+        setActiveIndex((index) => (index + 1) % suggestions.length)
+        return
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault()
+        setActiveIndex((index) => (index - 1 + suggestions.length) % suggestions.length)
+        return
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setDismissedFor(text)
+        return
+      }
+      if ((event.key === 'Tab' || event.key === 'Enter') && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
+        event.preventDefault()
+        pickTrigger(suggestions[safeIndex].trigger)
+        return
+      }
+    }
     // Enter enhances (the button shows the Enter key); Shift+Enter is a new line. Ctrl+Enter (⌘ on
     // a Mac) sends the result once it is there and still the one for this text, so a prompt goes
     // from idea to terminal without the mouse, and never unread, unless the person turned on
@@ -210,9 +637,22 @@ function Composer({ refresh }: { refresh: () => void }) {
       }}
       onDrop={onDrop}
     >
+      {suggestions.length === 0 ? (
+        <ActiveCommandBar
+          text={text}
+          items={caps}
+          onClear={() => {
+            clearCapability()
+            inputRef.current?.focus()
+          }}
+        />
+      ) : null}
       <Attachments />
       <Textarea
+        ref={inputRef}
         aria-label={t('Your prompt')}
+        aria-expanded={suggestions.length > 0 ? true : undefined}
+        aria-autocomplete="list"
         placeholder={t('Describe what you want the agent to do…')}
         value={text}
         rows={3}
@@ -221,6 +661,33 @@ function Composer({ refresh }: { refresh: () => void }) {
         onPaste={onPaste}
         className="max-h-80 min-h-16 resize-none border-0 bg-transparent p-1 shadow-none focus-visible:ring-0 dark:bg-transparent"
       />
+      {suggestions.length > 0 ? (
+        <div role="listbox" aria-label={t('Skills & commands')} className="bg-muted/40 flex flex-col divide-y overflow-hidden rounded-lg border">
+          {suggestions.map((item, index) => {
+            const highlighted = index === safeIndex
+            const desc = item.id.startsWith('starter:') ? t(item.description) : item.description
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="option"
+                aria-selected={highlighted}
+                onMouseEnter={() => setActiveIndex(index)}
+                onMouseDown={(event) => {
+                  event.preventDefault()
+                  pickTrigger(item.trigger)
+                }}
+                className={cn('flex w-full items-center gap-2 px-2 py-1.5 text-left transition-colors', highlighted ? 'bg-accent text-accent-foreground' : 'hover:bg-accent/60')}
+              >
+                <CapabilityIcon kind={item.kind} className="text-muted-foreground size-3.5 shrink-0" />
+                <span className="shrink-0 font-mono text-xs font-medium">{item.trigger}</span>
+                {desc ? <span className="text-muted-foreground min-w-0 flex-1 truncate text-[11px]">{desc}</span> : <span className="flex-1" />}
+                {highlighted ? <kbd className="bg-background text-muted-foreground shrink-0 rounded border px-1 py-0.5 text-[10px] leading-none">Tab</kbd> : null}
+              </button>
+            )
+          })}
+        </div>
+      ) : null}
       {dragging ? (
         <div className="border-primary text-primary pointer-events-none absolute inset-1 grid place-items-center rounded-lg border-2 border-dashed text-sm font-medium">
           {t('Drop files to attach')}
@@ -229,7 +696,24 @@ function Composer({ refresh }: { refresh: () => void }) {
       <div className="flex items-center justify-between gap-1">
         <div className="flex min-w-0 flex-1 items-center gap-0.5">
           <ModelPicker />
-          <IconAction label={`${t('Options')}: ${optionsSummary()}`} variant={read(optionsOpen) ? 'secondary' : 'ghost'} onClick={() => update(optionsOpen, (open) => !open)}>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                size="sm"
+                variant={read(capabilitiesOpen) ? 'secondary' : 'ghost'}
+                aria-label={t('Skills & commands')}
+                aria-expanded={read(capabilitiesOpen)}
+                onClick={toggleCapabilities}
+                className="h-7 shrink-0 gap-1 px-1.5 text-xs"
+              >
+                <SquareSlashIcon className="size-3.5" />
+                {caps.length > 0 ? <span className="text-muted-foreground text-[11px] tabular-nums">{caps.length}</span> : null}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{`${t('Skills & commands')} (Ctrl+/)`}</TooltipContent>
+          </Tooltip>
+          <IconAction label={`${t('Options')}: ${optionsSummary()}`} variant={read(optionsOpen) ? 'secondary' : 'ghost'} onClick={toggleOptions}>
             <SlidersHorizontalIcon />
           </IconAction>
         </div>
@@ -266,6 +750,7 @@ function Composer({ refresh }: { refresh: () => void }) {
           )}
         </div>
       </div>
+      <CapabilitiesDrawer activeTrigger={lead?.command ?? null} onPick={pickTrigger} />
       <PromptOptions />
     </div>
   )
@@ -299,7 +784,7 @@ function CustomInstructions() {
 function PromptOptions() {
   if (!read(optionsOpen)) return null
   return (
-    <div className="bg-muted/50 flex flex-col gap-2 rounded-lg border p-2">
+    <div className="flex flex-col gap-2 border-t pt-2">
       <div className="grid grid-cols-2 gap-2">
         <Field label={t('Style')}>
           <Pick label={t('Style')} value={read(effectiveStyle)} options={styleOptions()} onChange={(value) => set(style, value)} />
@@ -414,33 +899,52 @@ function ContextList() {
       </div>
     ) : null
   }
+  const activeItems = shown.filter((item) => !ex.has(item.id))
+  const activeChars = activeItems.reduce((sum, item) => sum + item.chars, 0)
   return (
-    <div className="bg-background flex flex-col gap-1.5 rounded-lg border px-2.5 py-2">
-      {shown.map((item) => (
-        <div key={item.id} className="flex items-start gap-1">
-          <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-2">
-            <Checkbox checked={!ex.has(item.id)} onCheckedChange={(checked) => toggleItem(item.id, checked === true)} className="mt-0.5" />
-            <span className="min-w-0">
-              <span className="block truncate text-sm">{item.title ? say(item.title) : item.label}</span>
-              <span className="text-muted-foreground block text-xs">
-                {t('{kind} · {chars} chars', { kind: contextKind(item.kind), chars: item.chars.toLocaleString() })}
-                {itemWhy(item)}
-              </span>
-            </span>
-          </label>
-          {/* Outside the label: a press here must not tick or untick the item. */}
-          {item.id.startsWith('file:') && allowed('allowOpenFiles') ? (
-            <IconAction label={t('Open in Orca')} className="size-6 shrink-0" onClick={() => void openFile(item.id.slice('file:'.length))}>
-              <ExternalLinkIcon />
-            </IconAction>
-          ) : null}
+    <div className="flex flex-col border-t pt-2">
+      {shown.length > 0 ? (
+        <div className="flex items-center justify-between gap-2 pb-1.5">
+          <span className="text-muted-foreground truncate text-xs tabular-nums">
+            {t('{active} of {total} · {chars} chars', { active: activeItems.length, total: shown.length, chars: compactChars(activeChars) })}
+          </span>
+          <IconAction label={t('Refresh context')} className="size-5 shrink-0" disabled={working !== null} onClick={() => void previewContext()}>
+            {working === 'preview' ? <Spinner className="size-3" /> : <RefreshCwIcon className="size-3" />}
+          </IconAction>
         </div>
-      ))}
-      {notes.map((note) => (
-        <p key={JSON.stringify(note)} className="text-muted-foreground text-xs">
-          {say(note)}
-        </p>
-      ))}
+      ) : null}
+      <div className="flex max-h-72 flex-col gap-1.5 overflow-y-auto pr-0.5">
+        {shown.map((item) => {
+          const checked = !ex.has(item.id)
+          const path = openablePath(item.id)
+          return (
+            <div key={item.id} className={cn('flex items-start gap-1', !checked && 'opacity-55')}>
+              <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-2">
+                <Checkbox checked={checked} onCheckedChange={(value) => toggleItem(item.id, value === true)} className="mt-0.5" />
+                <ContextIcon kind={item.kind} />
+                <span className="min-w-0">
+                  <span className="block truncate text-sm">{item.title ? say(item.title) : item.label}</span>
+                  <span className="text-muted-foreground block text-xs">
+                    {t('{kind} · {chars} chars', { kind: contextKind(item.kind), chars: item.chars.toLocaleString() })}
+                    {itemWhy(item)}
+                  </span>
+                </span>
+              </label>
+              {/* Outside the label: a press here must not tick or untick the item. */}
+              {path && allowed('allowOpenFiles') ? (
+                <IconAction label={t('Open in Orca')} className="size-6 shrink-0" onClick={() => void openFile(path)}>
+                  <ExternalLinkIcon />
+                </IconAction>
+              ) : null}
+            </div>
+          )
+        })}
+        {notes.map((note) => (
+          <p key={JSON.stringify(note)} className="text-muted-foreground text-xs">
+            {say(note)}
+          </p>
+        ))}
+      </div>
     </div>
   )
 }
@@ -469,9 +973,12 @@ function ResultCard({ output }: { output: string }) {
   return (
     <div className="bg-card flex flex-col gap-2 rounded-xl border p-2.5">
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <span className="text-sm font-semibold">{t('Enhanced prompt')}</span>
           {info ? <Badge variant="success-light">{`${t('Done')} · ${seconds(info.ms)}`}</Badge> : null}
+          <span className="text-muted-foreground text-[11px] tabular-nums">
+            {t('{chars} chars · {lines} lines', { chars: compactChars(output.length), lines: output.split('\n').length })}
+          </span>
         </div>
         <div className="flex">
           <IconAction label={t('Copy')} onClick={() => void copy(output)}>
@@ -627,6 +1134,72 @@ export function WorkspacePicker() {
   )
 }
 
+/**
+ * Compact status strip above the composer: shows the active project, detected toolkit badge (if any),
+ * and one-click status pills for the current style/structure and context level.
+ */
+function StatusStrip() {
+  const project = read(projectName) ?? read(workspaceName)
+  const kits = read(toolkits)
+  const openOptions = () => {
+    const next = !read(optionsOpen)
+    set(optionsOpen, next)
+    if (next) set(capabilitiesOpen, false)
+  }
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-0.5 text-xs">
+      <div className="text-muted-foreground flex min-w-0 items-center gap-1.5">
+        {project ? (
+          <>
+            <FolderIcon className="size-3.5 shrink-0" />
+            <span className="truncate font-medium">{project}</span>
+          </>
+        ) : null}
+        {kits.slice(0, 2).map((kit) => (
+          <Badge key={kit} variant="outline" className="h-4.5 shrink-0 px-1.5 text-[11px] font-normal">
+            {TOOLKIT_LABELS[kit] ?? kit}
+          </Badge>
+        ))}
+      </div>
+      <button
+        type="button"
+        onClick={openOptions}
+        className="text-muted-foreground hover:text-foreground hover:bg-accent ml-auto inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] transition-colors"
+        title={t('Change style, context level or structure')}
+      >
+        <span className="font-medium">{statusSummaryLabel()}</span>
+      </button>
+    </div>
+  )
+}
+
+/** Compact one-click mode pills under the composer (wraps cleanly so no pill clips without a scrollbar). */
+function QuickModeBar() {
+  return (
+    <div className="flex flex-wrap items-center gap-1" role="group" aria-label={t('Quick modes')}>
+      {QUICK_MODES.map((mode) => {
+        const active = isQuickModeActive(mode)
+        return (
+          <button
+            key={mode.id}
+            type="button"
+            aria-pressed={active}
+            onClick={() => pickQuickMode(mode)}
+            className={cn(
+              'rounded-full border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap transition-colors',
+              active
+                ? 'bg-primary text-primary-foreground border-primary'
+                : 'bg-card text-muted-foreground hover:bg-accent hover:text-foreground border-border'
+            )}
+          >
+            {t(mode.label)}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
 export function EnhanceSection({ refresh }: { refresh: () => void }) {
   const output = read(result)
   const warning = modelWarning()
@@ -634,9 +1207,11 @@ export function EnhanceSection({ refresh }: { refresh: () => void }) {
   // subscription the person already has, with no key to paste.
   const found = warning === 'no-model' ? read(detected).filter((entry) => !entry.added) : []
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-2.5">
       <WorkspacePicker />
+      <StatusStrip />
       <Composer refresh={refresh} />
+      <QuickModeBar />
       <RunCard />
       {output ? <ResultCard output={output} /> : null}
       {output ? <FeedbackNote /> : null}

@@ -62,6 +62,95 @@ test('project files off: Standard falls back to workspace and agent only', async
   await worker.deactivate()
 })
 
+test('project files off: skills, ECC rules, Spec Kit specs, MCP names and project.capabilities read nothing', async () => {
+  const { mkdirSync } = await import('node:fs')
+  stubFetch()
+  const root = tempDir('privacy-ecosystem-')
+  mkdirSync(join(root, '.claude', 'skills', 'tdd'), { recursive: true })
+  mkdirSync(join(root, '.claude', 'rules', 'common'), { recursive: true })
+  mkdirSync(join(root, '.specify', 'memory'), { recursive: true })
+  writeFileSync(join(root, '.claude', 'skills', 'tdd', 'SKILL.md'), '---\nname: tdd\ndescription: secret skill\n---\nbody')
+  writeFileSync(join(root, '.claude', 'rules', 'common', 'style.md'), 'secret ecc rule')
+  writeFileSync(join(root, '.specify', 'memory', 'constitution.md'), 'secret constitution')
+  writeFileSync(join(root, '.mcp.json'), JSON.stringify({ mcpServers: { internal_db: {} } }))
+
+  const worker = await mountWorker(main, { host: hostWith({ allowProjectFiles: false, allowGit: false }, root) })
+  const caps = await worker.request('project.capabilities', {})
+  assert.deepEqual(caps, { items: [], toolkits: [], personalEnabled: false })
+  const preview = await worker.request('context.preview', { prompt: '/tdd fix auth', level: 'deep' })
+  assert.deepEqual(preview.context.map((item) => item.id), ['workspace'])
+  const enhanced = await worker.request('prompt.enhance', { prompt: '/tdd fix auth', level: 'deep' })
+  assert.deepEqual(enhanced.context.map((item) => item.id), ['workspace'])
+  // Leading slash command is still preserved even when project files are off!
+  assert.equal(enhanced.enhanced, '/tdd ok')
+  await worker.deactivate()
+})
+
+test('personal skills stay off by default, load on demand only when turned on, and clear on Delete everything', async () => {
+  const { mkdirSync } = await import('node:fs')
+  const { clearPersonalCache } = await import('./context/ecosystem.ts')
+  const fakeHome = tempDir('privacy-home-')
+  const root = tempDir('privacy-repo-')
+  mkdirSync(join(fakeHome, '.agents', 'skills', 'rust-opt'), { recursive: true })
+  writeFileSync(join(fakeHome, '.agents', 'skills', 'rust-opt', 'SKILL.md'), '---\nname: rust-opt\ndescription: Tune Rust allocations\n---\nSECRET_HOME_BODY')
+  writeFileSync(join(root, 'README.md'), '# Demo')
+
+  const prevHome = main.PERSONAL_HOME.dir
+  main.PERSONAL_HOME.dir = fakeHome
+  clearPersonalCache()
+  const bodies: string[] = []
+  globalThis.fetch = (async (_url: unknown, init?: { body?: unknown }) => {
+    bodies.push(String(init?.body ?? ''))
+    return new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }), { status: 200 })
+  }) as typeof fetch
+
+  try {
+    const worker = await mountWorker(main, { host: hostWith({ allowGit: false }, root) })
+    // Off by default: home skills are never read in project.capabilities, preview or enhance.
+    const offCaps = await worker.request('project.capabilities', {})
+    assert.equal(offCaps.personalEnabled, false)
+    assert.deepEqual(offCaps.items, [])
+    await worker.request('prompt.enhance', { prompt: '/rust-opt speed up parser', level: 'standard' })
+    assert.ok(!bodies.at(-1)?.includes('SECRET_HOME_BODY'))
+
+    // Turn on via explicit user confirmation: now listed in picker, never dumped unless invoked!
+    const enabled = await worker.request('personalSkills.set', { enabled: true })
+    assert.equal(enabled.enabled, true)
+    const onCaps = await worker.request('project.capabilities', {})
+    assert.equal(onCaps.personalEnabled, true)
+    assert.deepEqual(onCaps.items.map((c) => `${c.trigger}:${c.scope}`), ['/rust-opt:personal'])
+
+    // Ordinary prompt does NOT load personal skill body or bloat context with 100+ personal skills.
+    await worker.request('prompt.enhance', { prompt: 'add a readme section', level: 'standard' })
+    assert.ok(!bodies.at(-1)?.includes('SECRET_HOME_BODY'))
+    assert.ok(!bodies.at(-1)?.includes('rust-opt'))
+
+    // Invoking `/rust-opt` loads ONLY that skill's body on demand, and preserves `/rust-opt`.
+    const invoked = await worker.request('prompt.enhance', { prompt: '/rust-opt speed up parser', level: 'standard' })
+    assert.equal(invoked.enhanced, '/rust-opt ok')
+    assert.match(bodies.at(-1) ?? '', /SECRET_HOME_BODY/)
+    assert.ok(invoked.context.some((item) => item.id === 'skill:~/.agents/skills/rust-opt/SKILL.md'))
+
+    // Unticking the invoked personal skill skips reading it.
+    const unticked = await worker.request('context.preview', {
+      prompt: '/rust-opt speed up parser',
+      level: 'standard',
+      exclude: ['skill:~/.agents/skills/rust-opt/SKILL.md']
+    })
+    assert.ok(!unticked.context.some((item) => item.id === 'skill:~/.agents/skills/rust-opt/SKILL.md'))
+
+    // Delete everything turns personal skills back off.
+    await worker.request('data.clear', { what: 'all' })
+    const afterClear = await worker.request('project.capabilities', {})
+    assert.equal(afterClear.personalEnabled, false)
+    assert.deepEqual(afterClear.items, [])
+    await worker.deactivate()
+  } finally {
+    main.PERSONAL_HOME.dir = prevHome
+    clearPersonalCache()
+  }
+})
+
 test('sending off: the worker refuses to type into terminals', async () => {
   const host = hostWith({ allowTerminalSend: false })
   const worker = await mountWorker(main, { host })

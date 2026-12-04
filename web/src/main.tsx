@@ -9,7 +9,7 @@ import { t, UI_LANGUAGES, uiLanguageSetting } from '../../src/i18n.ts'
 import { SECTION_LABELS, UI_LANGUAGE_LABELS } from '../../src/panel/view.ts'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { BRAND } from '../../src/brand.ts'
-import { busy, draft, files, history, historyOpen, notice, optionsOpen, put, say, sendAfterEnhance, tab } from '../../src/panel/state.ts'
+import { busy, capabilitiesOpen, draft, files, history, historyOpen, notice, optionsOpen, put, say, sendAfterEnhance, tab } from '../../src/panel/state.ts'
 import { msg } from '../../src/messages.ts'
 import { previews } from './attach'
 import { changeUiLanguage, enhanceAndSend, enhanceNow, refreshDataSummary, refreshHookLast, refreshTargets } from '../../src/panel/actions.ts'
@@ -136,6 +136,7 @@ async function start(): Promise<void> {
     const query = new URLSearchParams(location.search)
     const demo = query.get('demo')
     if (query.get('options') === '1') set(optionsOpen, true)
+    if (query.get('skills') === 'open') set(capabilitiesOpen, true)
     // ?entry=h1: a history entry read in place; ?toast=undo: a notice with its button (pictures).
     const entry = query.get('entry')
     if (entry) set(historyOpen, entry)

@@ -7,6 +7,7 @@ import { apiCatalog, claudeCatalog, claudeProgramSignature, codexCatalog, gemini
 import { CLI_BINARIES, detectClis } from './cli.ts'
 import { copyToClipboard } from './clipboard.ts'
 import { forgetActivity, recordSave, recordStatus, recordTool } from './context/activity.ts'
+import { clearPersonalCache, discoverPersonalCapabilities, mergeCapabilities } from './context/ecosystem.ts'
 import { isSensitive } from './context/files.ts'
 import { resolveLanguage, translate, type UiLanguage } from './i18n-dict.ts'
 import { atLeast, cachedStatic, contextItem, findFocusedWorkspace, focusedCandidates, focusedProject, gatherContext, isLocalWorkspace, projectNameOf, staticParts, workspaceOfTerminal, type ContextItem, type Workspace } from './context/index.ts'
@@ -29,7 +30,7 @@ import {
   type ChainOptions
 } from './models.ts'
 import { isContextLevel, newProfileId, normalizeProfile, presetById, PRESETS, type ContextLevel, type ModelProfile, type ModelsConfig } from './presets.ts'
-import { buildSystemPrompt, buildUserMessage, cleanOutput, isStyle, PASTE_END, PASTE_START, terminalChunks, terminalSafe, type Style } from './prompts.ts'
+import { buildSystemPrompt, buildUserMessage, cleanOutput, isStyle, PASTE_END, PASTE_START, restoreLeadCommand, splitLeadCommand, terminalChunks, terminalSafe, type Style } from './prompts.ts'
 import { PANEL_REQUEST_LIMIT_MS, type HookRecord, type ModelsView } from './protocol.ts'
 import { CONSENTS_KEY, NEEDS_CONSENT, parseConsents, parseOtherAgentsLimits, parsePrivacy, type OtherAgentsLimits, type Privacy, type PrivacyKey } from './privacy.ts'
 import { createProgress, planSteps, type StepReporter } from './progress.ts'
@@ -57,6 +58,14 @@ const HOOK_BUDGET_MS = 1700
  * Mutable for tests only.
  */
 export const RUN_LIMITS = { budgetMs: PANEL_REQUEST_LIMIT_MS - 5_000, pickerMs: 25_000, sliceMs: 90_000, totalMs: 300_000, orphanMs: 10_000 }
+/** Opt-in flag kept in plugin storage (no manifest change): read personal skills from ~/.claude, ~/.agents, ~/.codex, ~/.gemini. */
+export const PERSONAL_SKILLS_KEY = 'personalSkills'
+/** Mutable for tests only: redirects personal skills lookup away from the real home directory. */
+export const PERSONAL_HOME: { dir: string | undefined } = { dir: undefined }
+
+async function personalSkillsEnabled(orca: OrcaWorkerApi): Promise<boolean> {
+  return (await orca.storage.get(PERSONAL_SKILLS_KEY).catch(() => null)) === true
+}
 
 /** Model lists are fetched again after a day, or on Refresh. */
 const CATALOG_TTL_MS = 24 * 3600_000
@@ -299,6 +308,7 @@ export async function enhance(
   // project while the context is gathered, and the rules and the history entry are this one's.
   const own = await ownRules(orca, typeof input.workspaceId === 'string' ? input.workspaceId : null)
 
+  const allowPersonalSkills = await personalSkillsEnabled(orca)
   const gathered = await gatherContext(orca, {
     level,
     prompt,
@@ -310,6 +320,8 @@ export async function enhance(
     // The picker gets its own share, so the rewrite itself always has time left.
     pickFiles: (tree, task) => pickFilesWithModel(orca, config, settings, tree, task, signal, Math.min(RUN_LIMITS.pickerMs, (left() ?? Infinity) / 2)),
     ...privacy,
+    allowPersonalSkills,
+    personalHomeDir: PERSONAL_HOME.dir,
     onStep: step,
     signal,
     workspaceId: typeof input.workspaceId === 'string' ? input.workspaceId : null
@@ -317,6 +329,9 @@ export async function enhance(
   if (level !== requested) gathered.notes.push(PROJECT_FILES_OFF)
   const agentItem = gathered.items.find((entry) => entry.kind === 'agent')
   const language = input.language && /^[a-z]{2,4}$/.test(input.language) ? input.language : settings.outputLanguage
+  // Preserve a leading `/command`, `$skill` or known `@agent` trigger mechanically around the rewrite.
+  const lead = splitLeadCommand(prompt, gathered.capabilities.map((cap) => cap.trigger))
+  const promptForModel = lead?.rest || prompt
   const system = buildSystemPrompt({
     style,
     language,
@@ -324,7 +339,9 @@ export async function enhance(
     agent: settings.adaptToAgent ? (agentItem?.content.split(' ')[0] ?? null) : null,
     rules: own.rules,
     structure: structureById(own.config, input.structureId),
-    request: prompt
+    request: prompt,
+    activeCommand: lead?.command ?? null,
+    hasSkillsCatalog: gathered.items.some((entry) => entry.kind === 'skills')
   })
   // Attached files, read before any model is called: images are shown to models that read images,
   // text goes in the context, and the user message lists every file by its path.
@@ -341,7 +358,7 @@ export async function enhance(
     .filter((entry) => !excluded.has(entry.id))
   if (attachedTexts.length > 0) gathered.items = [...attachedTexts, ...gathered.items]
   const otherFiles = files.paths.filter((path) => !images.some((image) => image.path === path))
-  const user = [buildUserMessage(prompt, gathered.items), imagesBlock(images), otherFiles.length > 0 ? `<attached_files>\n${otherFiles.map((path, index) => `${index + 1}. ${path}`).join('\n')}\n</attached_files>` : '']
+  const user = [buildUserMessage(promptForModel, gathered.items), imagesBlock(images), otherFiles.length > 0 ? `<attached_files>\n${otherFiles.map((path, index) => `${index + 1}. ${path}`).join('\n')}\n</attached_files>` : '']
     .filter(Boolean)
     .join('\n\n')
   const chosenModel = input.model?.trim().slice(0, 200)
@@ -369,8 +386,10 @@ export async function enhance(
     step('model', 'done', `${result.profile.name} · ${result.attempts.find((attempt) => attempt.ok)?.model ?? ''}`)
     // A model that cannot see images still got their paths; say so, and keep every path in the prompt.
     if (images.length > 0 && imageSupport(result.profile) === 'none') gathered.notes.push(msg('note.images_paths_only'))
+    const cleaned = cleanOutput(result.text)
+    const restored = lead ? restoreLeadCommand(lead.command, cleaned) : cleaned
     return {
-      enhanced: withAttachedPaths(withImagePaths(cleanOutput(result.text), images), otherFiles),
+      enhanced: withAttachedPaths(withImagePaths(restored, images), otherFiles),
       profile: result.profile,
       attempts: result.attempts,
       items: gathered.items,
@@ -753,6 +772,7 @@ function registerRunHandlers(orca: OrcaWorkerApi): void {
     const requested: ContextLevel = isContextLevel(level) ? level : settings.contextLevel
     // Preview reads exactly what a run would: the same Privacy switches apply.
     const allowed = allowedLevel(requested, settings)
+    const allowPersonalSkills = await personalSkillsEnabled(orca)
     const gathered = await gatherContext(orca, {
       level: allowed,
       prompt,
@@ -762,6 +782,8 @@ function registerRunHandlers(orca: OrcaWorkerApi): void {
       extraFiles: settings.extraContextFiles,
       excludePatterns: settings.excludePatterns,
       ...gatherPrivacy(settings),
+      allowPersonalSkills,
+      personalHomeDir: PERSONAL_HOME.dir,
       signal,
       workspaceId: workspaceId ?? null
     })
@@ -808,6 +830,31 @@ function registerRunHandlers(orca: OrcaWorkerApi): void {
       if (error instanceof LlmError) throw hostError(error.text, error.code)
       throw error
     }
+  })
+
+  orca.panels.handle('project.capabilities', async (input, { signal }) => {
+    const [settings, personalEnabled] = await Promise.all([readSettings(orca), personalSkillsEnabled(orca)])
+    let projectItems: Awaited<ReturnType<typeof staticParts>>['capabilities'] = []
+    let toolkits: string[] = []
+    if (settings.privacy.allowProjectFiles) {
+      const focused = await orca.host.call('workspace.readContext', {}).catch(() => null)
+      const hint = input && typeof input.workspaceId === 'string' ? input.workspaceId : null
+      const workspace = focused ? await findFocusedWorkspace(orca, focused, hint) : null
+      if (workspace && isLocalWorkspace(workspace)) {
+        const parts = await staticParts(workspace.path, settings.extraContextFiles, false, settings.privacy.allowGit, signal)
+        projectItems = parts.capabilities
+        toolkits = parts.toolkits
+      }
+    }
+    const personalItems = personalEnabled ? await discoverPersonalCapabilities(PERSONAL_HOME.dir, signal) : []
+    return { items: mergeCapabilities(projectItems, personalItems), toolkits, personalEnabled }
+  })
+
+  orca.panels.handle('personalSkills.set', async ({ enabled }) => {
+    const on = enabled === true
+    await orca.storage.set(PERSONAL_SKILLS_KEY, on)
+    if (!on) clearPersonalCache()
+    return { enabled: on }
   })
 
   orca.panels.handle('targets.list', async (input) => {
@@ -1083,6 +1130,8 @@ function registerDataHandlers(orca: OrcaWorkerApi): void {
       // Confirmations go too: a switch that needs one asks again; what Orca reported is forgotten.
       await orca.storage.delete(CONSENTS_KEY)
       await orca.storage.delete(LOCALE_KEY)
+      await orca.storage.delete(PERSONAL_SKILLS_KEY)
+      clearPersonalCache()
       forgetActivity()
       launchedPrompts.clear()
       lastHook = null
@@ -1150,14 +1199,18 @@ function registerAutoEnhance(orca: OrcaWorkerApi): void {
             .finally(() => warming.delete(root))
         }
       }
-      const rules =rulesFor(parseRulesConfig(await orca.storage.get(RULES_KEY).catch(() => null)), place?.where ?? { workspace: null, project: null })
+      const rules = rulesFor(parseRulesConfig(await orca.storage.get(RULES_KEY).catch(() => null)), place?.where ?? { workspace: null, project: null })
+      const cached = settings.autoEnhanceContext && settings.privacy.allowProjectFiles && place?.workspace && isLocalWorkspace(place.workspace) ? cachedStatic(place.workspace.path) : null
+      const lead = splitLeadCommand(prompt, cached?.capabilities.map((cap) => cap.trigger))
       const system = buildSystemPrompt({
         style: settings.defaultStyle,
         language: settings.outputLanguage,
         customInstructions: settings.customInstructions,
         agent: settings.adaptToAgent ? event.agent : null,
         rules,
-        request: prompt
+        request: prompt,
+        activeCommand: lead?.command ?? null,
+        hasSkillsCatalog: items.some((entry) => entry.kind === 'skills')
       })
       // CLI models take seconds to start; the hook has under 2 s, so it uses API models only.
       const list = candidates(config.profiles, config.hookProfileId, settings.fallbackEnabled).filter(
@@ -1173,12 +1226,14 @@ function registerAutoEnhance(orca: OrcaWorkerApi): void {
         orca,
         list,
         system,
-        buildUserMessage(prompt, items),
+        buildUserMessage(lead?.rest || prompt, items),
         chainOptions(settings, undefined, { totalMs: HOOK_BUDGET_MS - (Date.now() - started) })
       )
       // Orca types the rewrite into the agent's terminal: no control characters from a model, and
       // never nothing in place of the prompt that was going out.
-      const enhanced = terminalSafe(cleanOutput(result.text)).trim()
+      const cleaned = cleanOutput(result.text)
+      const restored = lead && cleaned ? restoreLeadCommand(lead.command, cleaned) : cleaned
+      const enhanced = terminalSafe(restored).trim()
       if (!enhanced) {
         orca.log('auto-enhance skipped: the model returned no prompt')
         noteHook(orca, { outcome: 'skipped', agent: event.agent, reason: msg('hook.empty') })

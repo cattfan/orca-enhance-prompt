@@ -2,7 +2,7 @@
 // to the state (state.ts) that follow. No UI here; the web panel (web/src) and the tests call these.
 import { files as orcaFiles, plugin, read, set, settings, shell, update, type JsonValue } from 'orca'
 import { MAX_RULE_CHARS, MAX_RULES, MAX_SECTIONS, MAX_STRUCTURES, newId, projectScope, type RulesConfig } from '../rules.ts'
-import { exportName, feedbackDue, historyMarkdown, ISSUES_URL, targetLabel } from './view.ts'
+import { exportName, feedbackDue, historyMarkdown, ISSUES_URL, stripLeadTrigger, targetLabel, withTrigger, type QuickMode } from './view.ts'
 import { type HistoryEntry } from '../history.ts'
 import { attachmentItemId } from '../image-limits.ts'
 import { type Message } from '../messages.ts'
@@ -13,7 +13,7 @@ import { NEEDS_CONSENT, parseOtherAgentsLimits, parsePrivacy } from '../privacy.
 import { stepPercent, totalPercent, type Step } from '../progress.ts'
 import { PANEL_REQUEST_LIMIT_MS, type ProfileInput } from '../protocol.ts'
 import { pathInWorkspaceId, pathKey } from '../workspaces.ts'
-import { consents, feedbackAsk, feedbackOff, feedbackShown, files, ruleDraft, ruleScope, structureDraft, type Form, terminalWorkspaces, workspaceChoices, tick, workspaceKey, projectName, parked, MAX_PARKED, type Slot, rulesState, structureChoice, workspaceName, tab, draft, result, style, profileChoice, modelChoice, outputChoice, excluded, target, historyRaw, confirmClearHistory, form, detected, catalogs, catalogLoading, customModel, type Run, run, dataSummary, privacy, confirmWipe, busy, notice, lastRun, contextShown, contextNotes, KEPT, mayKeep, put, forgetSaved, targets, chats, chatOnly, models, defaults, effectiveStyle, effectiveLevel, effectiveEnter, say, message, errorMessage, historyOpen, hookLast, resultFor, sendAfterEnhance, filteredHistory, type NoticeAction } from './state.ts'
+import { capabilities, capabilitiesOpen, consents, feedbackAsk, feedbackOff, feedbackShown, files, ruleDraft, ruleScope, structureDraft, type Form, terminalWorkspaces, workspaceChoices, tick, workspaceKey, projectName, parked, MAX_PARKED, type Slot, rulesState, structureChoice, workspaceName, tab, draft, result, style, profileChoice, modelChoice, outputChoice, excluded, target, historyRaw, confirmClearHistory, form, detected, catalogs, catalogLoading, customModel, type Run, run, dataSummary, privacy, confirmWipe, busy, notice, lastRun, contextShown, contextNotes, KEPT, mayKeep, put, forgetSaved, targets, chats, chatOnly, models, defaults, effectiveStyle, effectiveLevel, effectiveEnter, say, message, errorMessage, historyOpen, hookLast, resultFor, sendAfterEnhance, filteredHistory, personalSkillsEnabled, toolkits, type NoticeAction } from './state.ts'
 
 let inFlight: AbortController | null = null
 /** The enhance-and-send in flight (enhanceAndSend), so that Cancel and a closing panel stop its send too. */
@@ -103,6 +103,8 @@ function switchWorkspace(key: string, name: string | null, sameTerminals = false
   beforeReuse = null
   put(workspaceKey, key)
   set(workspaceName, name)
+  set(capabilities, [])
+  set(toolkits, [])
   set(notice, null)
 }
 
@@ -166,10 +168,13 @@ export async function refreshDefaults(): Promise<void> {
     notifyWhenDone: all.notifyWhenDone === true,
     otherAgents: parseOtherAgentsLimits(all)
   })
+  const prevFiles = read(privacy).allowProjectFiles
   set(uiLanguageSetting, typeof all.uiLanguage === 'string' ? all.uiLanguage : 'auto')
-  set(privacy, parsePrivacy(all))
+  const nextPrivacy = parsePrivacy(all)
+  set(privacy, nextPrivacy)
   // Saving history is off: nothing typed or produced stays on disk after the panel closes.
   if (!mayKeep()) forgetSaved()
+  if (prevFiles !== undefined && prevFiles !== nextPrivacy.allowProjectFiles) void refreshCapabilities()
 }
 
 export async function changeUiLanguage(value: string): Promise<void> {
@@ -239,10 +244,59 @@ export async function refreshTargets(): Promise<void> {
     if (!current || !list.some((item) => item.terminalId === current)) {
       set(target, list.find((item) => item.agent)?.terminalId ?? list[0]?.terminalId ?? null)
     }
+    void refreshCapabilities()
   } catch {
     set(targets, [])
     set(chats, [])
   }
+}
+
+/** Loads project-local (and opt-in personal) skills, slash commands and subagents. */
+export async function refreshCapabilities(): Promise<void> {
+  const key = read(workspaceKey)
+  const answer = await plugin.request('project.capabilities', knownWorkspaceId()).catch(() => null)
+  if (read(workspaceKey) !== key) return
+  set(capabilities, answer?.items ?? [])
+  set(toolkits, answer?.toolkits ?? [])
+  if (typeof answer?.personalEnabled === 'boolean') set(personalSkillsEnabled, answer.personalEnabled)
+}
+
+/** Turns opt-in personal skills (`~/.claude`, `~/.agents`, `~/.codex`, `~/.gemini`) on or off. */
+export async function setPersonalSkills(enabled: boolean): Promise<void> {
+  try {
+    const answer = await plugin.request('personalSkills.set', { enabled })
+    set(personalSkillsEnabled, answer.enabled)
+    await refreshCapabilities()
+  } catch (error) {
+    set(notice, { tone: 'danger', text: message(error) })
+  }
+}
+
+/** Applies a one-click quick mode chip (style or SDD structure). */
+export function pickQuickMode(mode: QuickMode): void {
+  if (mode.structureId) {
+    set(structureChoice, mode.structureId)
+  } else {
+    set(structureChoice, '')
+    if (mode.style) set(style, mode.style)
+  }
+}
+
+/** Inserts or replaces a leading `/command`, `$skill` or `@agent` trigger in the composer. */
+export function applyCapability(trigger: string): void {
+  put(draft, withTrigger(read(draft), trigger))
+  set(capabilitiesOpen, false)
+}
+
+/** Removes the active leading command/skill trigger while keeping the prompt text intact. */
+export function clearCapability(): void {
+  put(draft, stripLeadTrigger(read(draft)))
+}
+
+/** Switches to the Enhance tab and applies a capability trigger (called from the Rules tab inventory). */
+export function useCapability(trigger: string): void {
+  set(tab, 'enhance')
+  applyCapability(trigger)
 }
 
 export function showContext(items: ContextItemView[], notes: (Message | string)[]): void {
@@ -913,6 +967,9 @@ export async function clearData(what: 'history' | 'catalogs' | 'all'): Promise<v
       set(resultFor, null)
       // A confirmation like the others: gone with everything else, and asked for again.
       set(sendAfterEnhance, false)
+      set(personalSkillsEnabled, false)
+      set(capabilities, [])
+      set(toolkits, [])
       beforeReuse = null
       forgetSaved()
     }

@@ -39,7 +39,17 @@ export const BUILT_IN_STRUCTURES: Structure[] = [
     name: 'Task brief',
     sections: ['Goal', 'Background', 'Requirements', 'Constraints / out of scope', 'Edge cases', 'Acceptance criteria', 'Assumptions / questions']
   },
-  { id: 'steps', name: 'Steps', sections: ['Goal', 'Steps', 'Verify'] }
+  { id: 'steps', name: 'Steps', sections: ['Goal', 'Steps', 'Verify'] },
+  {
+    id: 'spec',
+    name: 'Feature spec (SDD)',
+    sections: ['Goal & user value', 'User scenarios', 'Functional requirements', 'Out of scope', 'Edge cases', 'Success criteria', 'Open questions']
+  },
+  {
+    id: 'plan',
+    name: 'Technical plan (SDD)',
+    sections: ['Context & spec reference', 'Architecture & affected areas', 'Data & API contracts', 'Risks & mitigations', 'Verification plan']
+  }
 ]
 
 const str = (value: unknown, max: number) => (typeof value === 'string' ? value.trim().slice(0, max) : '')
