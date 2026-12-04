@@ -619,7 +619,11 @@ async function dynamicParts(
   // that item unticked no model gets them: the files are those the ranking found, and the step
   // is marked as skipped.
   const pickFiles = options.exclude.has('tree') ? undefined : options.pickFiles
-  if (options.level === 'max' && !pickFiles) step('pick', 'skipped')
+  if (options.level === 'max' && !pickFiles) {
+    // The person's own untick skipped a picker this run had: say so, it is no failure.
+    if (options.pickFiles) notes.push(msg('note.picker_tree_unticked'))
+    step('pick', 'skipped')
+  }
   if (options.level === 'max' && pickFiles) {
     step('pick', 'running')
     try {

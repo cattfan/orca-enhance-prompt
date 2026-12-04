@@ -23,6 +23,7 @@ export function translate(lang: UiLanguage, text: string, params?: Record<string
 
 export const VI: Record<string, string> = {
   'AI file picker skipped: {reason}': 'Bỏ qua AI chọn file: {reason}',
+  'AI file picker skipped: the repository tree is unticked.': 'Bỏ qua AI chọn file: cây thư mục đã bỏ tick.',
   'This prompt is only a command, with no request after it: it is left as it is, and no model was asked.': 'Prompt này chỉ là một lệnh, không có yêu cầu nào theo sau: được giữ nguyên, không gọi model nào.',
   'Preview skips the AI file picker.': 'Xem trước bỏ qua bước AI chọn file.',
   'Project files are off in Settings: workspace and agent only.': 'Đọc file dự án đang tắt trong Cài đặt: chỉ dùng workspace và agent.',
@@ -568,6 +569,7 @@ export const VI: Record<string, string> = {
 
 export const ZH: Record<string, string> = {
   'AI file picker skipped: {reason}': '已跳过 AI 选择文件：{reason}',
+  'AI file picker skipped: the repository tree is unticked.': '已跳过 AI 选择文件：目录树已取消勾选。',
   'This prompt is only a command, with no request after it: it is left as it is, and no model was asked.': '此提示词只是一条命令，后面没有请求：保持原样，未调用任何模型。',
   'Preview skips the AI file picker.': '预览会跳过 AI 选择文件。',
   'Project files are off in Settings: workspace and agent only.': '“设置”中已关闭读取项目文件：仅使用工作区和 agent。',
@@ -1105,6 +1107,7 @@ export const ZH: Record<string, string> = {
 
 export const ES: Record<string, string> = {
   'AI file picker skipped: {reason}': 'Búsqueda de archivos por IA omitida: {reason}',
+  'AI file picker skipped: the repository tree is unticked.': 'Búsqueda de archivos por IA omitida: el árbol del repositorio está desmarcado.',
   'This prompt is only a command, with no request after it: it is left as it is, and no model was asked.': 'Este prompt es solo un comando, sin ninguna petición detrás: se deja como está y no se ha consultado ningún modelo.',
   'Preview skips the AI file picker.': 'La vista previa omite la búsqueda de archivos por IA.',
   'Project files are off in Settings: workspace and agent only.': 'Los archivos del proyecto están desactivados en Ajustes: solo espacio de trabajo y agente.',

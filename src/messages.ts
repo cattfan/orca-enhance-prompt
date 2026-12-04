@@ -16,6 +16,7 @@ export const MESSAGES = {
   'note.project_files_off': 'Project files are off in Settings: workspace and agent only.',
   'note.preview_no_picker': 'Preview skips the AI file picker.',
   'note.picker_skipped': 'AI file picker skipped: {reason}',
+  'note.picker_tree_unticked': 'AI file picker skipped: the repository tree is unticked.',
   'note.command_only': 'This prompt is only a command, with no request after it: it is left as it is, and no model was asked.',
 
   // Context item titles and why an item is there.

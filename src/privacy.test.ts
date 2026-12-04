@@ -911,7 +911,7 @@ test('with the repository tree unticked, the model that picks files at Max is no
       .map((post) => (post.payload as { steps: { key: string; status: string }[] }).steps.find((step) => step.key === 'pick')?.status)
       .at(-1)
     await worker.deactivate()
-    return { ids: answer.context.map((item) => item.id), pick, toPicker: bodies.filter((body) => body.includes('You pick source files')), all: bodies.join('\n') }
+    return { ids: answer.context.map((item) => item.id), pick, notes: answer.notes.map((note) => note.code), toPicker: bodies.filter((body) => body.includes('You pick source files')), all: bodies.join('\n') }
   }
   // Ticked: the picker reads the names of the project's files and adds one the ranking did not find.
   const ticked = await run([])
@@ -919,12 +919,15 @@ test('with the repository tree unticked, the model that picks files at Max is no
   assert.ok(ticked.toPicker[0].includes('src/payroll/salaries-2026.ts'), 'the picker did not get the file list')
   assert.ok(ticked.ids.includes('tree') && ticked.ids.includes('file:src/session.ts') && ticked.ids.includes('file:src/payroll/salaries-2026.ts'), ticked.ids.join(','))
   assert.equal(ticked.pick, 'done')
+  assert.ok(!ticked.notes.includes('note.picker_tree_unticked'), ticked.notes.join(','))
   // Unticked: no model is asked for files, and no file name the person did not choose leaves.
   const unticked = await run(['tree'])
   assert.deepEqual(unticked.toPicker, [])
   assert.ok(!unticked.all.includes('salaries-2026'), 'a file name of the unticked tree reached a model')
   assert.ok(unticked.ids.includes('file:src/session.ts') && !unticked.ids.includes('tree') && !unticked.ids.includes('file:src/payroll/salaries-2026.ts'), unticked.ids.join(','))
   assert.equal(unticked.pick, 'skipped')
+  // The skipped step says why: it is the person's own untick, not a failure.
+  assert.ok(unticked.notes.includes('note.picker_tree_unticked'), unticked.notes.join(','))
 })
 
 test('with "Run git" off, or in a folder that is no repository, the files the project\'s .gitignore files name are not listed, searched or quoted; an agent folder they name still gives its skills, and a secret file they bring back stays refused', async () => {
