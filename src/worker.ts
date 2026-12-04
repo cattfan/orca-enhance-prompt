@@ -707,16 +707,19 @@ async function refreshStatusBar(orca: OrcaWorkerApi): Promise<void> {
   const words = WORKER_WORDS[lang] ?? WORKER_WORDS.en
   const state = await modeState(orca, settings)
   // While auto-enhance is at work, the item says what it did with the last prompt (read after the
-  // waits above, so the newest one): a prompt it let through unchanged marks the item as a
-  // warning until the next prompt it enhances. Only what `statusBar.update` may change is touched.
+  // waits above, so the newest one): a prompt AI mode let through unchanged marks the item as a
+  // warning until the next prompt it enhances, unless it was left as typed because it may begin
+  // with a command (no failure). Rules mode skips nothing, so an AI warning does not follow it
+  // there. Only what `statusBar.update` may change is touched.
   const last = autoEnhanceMode === 'off' ? null : lastHook
+  const missed = autoEnhanceMode === 'ai' && last?.outcome === 'skipped' && last.reason?.code !== 'hook.may_be_command'
   await orca.host
     .call('statusBar.update', {
       id: 'auto-enhance',
       visible: display !== 'hidden',
       text: display === 'icon' ? '' : statusBarText(autoEnhanceMode),
       icon: 'lightbulb',
-      tone: autoEnhanceMode === 'off' ? 'neutral' : state.stuck || last?.outcome === 'skipped' ? 'warning' : 'accent',
+      tone: autoEnhanceMode === 'off' ? 'neutral' : state.stuck || missed ? 'warning' : 'accent',
       tooltip: words.tooltip(state.sentence, last ? `\n${lastHookLine(lang, last)}` : '')
     })
     .catch(() => undefined)

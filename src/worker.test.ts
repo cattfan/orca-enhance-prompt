@@ -505,6 +505,21 @@ test('the status bar says what auto-enhance did with the last prompt: one it lef
   await worker.command('auto-enhance.off')
   assert.equal(shown().tone, 'neutral')
   assert.ok(!shown().tooltip.includes('Prompt gần nhất'), shown().tooltip)
+  // A prompt left as typed because it may begin with a command is no failure: the tooltip says so,
+  // and the item stays bright.
+  await worker.command('auto-enhance.ai')
+  const command = { ...event, prompt: '/review the login page' }
+  assert.deepEqual(await worker.hooks.fire('agent.prompt.before', command), { kind: 'continue', event: command })
+  await settled()
+  assert.match(shown().tooltip, /\nPrompt gần nhất \(\d\d:\d\d\): để nguyên cho claude\. Prompt bắt đầu bằng một từ có thể là lệnh/)
+  assert.equal(shown().tone, 'accent')
+  // A warning left by AI mode is not carried into Rules mode, which skips nothing.
+  await worker.hooks.fire('agent.prompt.before', event)
+  await settled()
+  assert.equal(shown().tone, 'warning')
+  await worker.command('auto-enhance.rules')
+  await settled()
+  assert.equal(shown().tone, 'accent')
   // Delete everything forgets it, on the item too.
   await worker.command('auto-enhance.ai')
   assert.ok(shown().tooltip.includes('Prompt gần nhất'), shown().tooltip)

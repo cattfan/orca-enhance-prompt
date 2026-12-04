@@ -43,9 +43,11 @@ left unchanged also shows as a note.
 
 With the panel closed, the status bar item says it: while auto-enhance is on, its tooltip carries
 the same line, with the time (**Last prompt (14:32): left unchanged for claude. llama-3.3-70b-versatile
-did not answer within 2 s.**), and after a prompt left unchanged the item is marked as a warning
-until the next prompt auto-enhance enhances. A prompt it lets through on purpose (one too short,
-one that is only a command, one you started an agent with from the panel) changes neither.
+did not answer within 2 s.**), and after a prompt AI mode left unchanged the item is marked as a
+warning until the next prompt auto-enhance enhances, or until you switch to Rules. A prompt it lets
+through on purpose (one too short, one that is only a command, one you started an agent with from
+the panel) changes neither; one sent as you typed it because it may begin with a command is named
+in the tooltip and is no warning.
 
 ## The 2-second limit
 
