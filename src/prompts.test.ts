@@ -25,17 +25,18 @@ test('a request in a language the plugin cannot name is told to translate every 
   const { plainlyNotEnglish } = await import('./prompts.ts')
   const told = /The section names in the shape are given in English only to say what each part holds: translate each of them into the language of the request, so that a prompt in another language than English has no English heading left\. Keep code/
   const kept = /write the headings in that language too\. Keep code/
-  // Spanish, French and Portuguese: no letters of their own that name them, so the model is not told the language.
-  for (const request of ['añade un botón para exportar el historial a un archivo CSV', "Corrige le bogue: la fenêtre ne s'ouvre pas après la mise à jour", 'Você pode corrigir o botão de português que não aparece?']) {
+  // Italian and Dutch, and a Spanish phrase too short to show two of its own words: the model is not told the language.
+  for (const request of ['aggiungi un pulsante che esporta la cronologia, così non si perde più', 'voeg een knop toe om de geschiedenis te exporteren naar één bestand', 'exporta la configuración a CSV']) {
     assert.equal(plainlyNotEnglish(request), true, request)
     assert.match(buildSystemPrompt({ style: 'balanced', language: 'auto', request }), told, request)
   }
   // English, also terse or with a label of another language, and a request with no accented letter: as before.
-  for (const request of ['add a dark mode toggle to the settings', 'fix login bug', 'rename the tab Lịch sử to Nhật ký', 'rename the Save button to "Lưu lại" in the vi translation', 'agrega un boton para exportar el historial', '']) {
+  for (const request of ['add a dark mode toggle to the settings', 'fix login bug', 'rename the tab Lịch sử to Nhật ký', 'rename the Save button to "Lưu lại" in the vi translation', 'aggiungi un pulsante per esportare la cronologia', '']) {
     assert.equal(plainlyNotEnglish(request), false, request)
     assert.match(buildSystemPrompt({ style: 'balanced', language: 'auto', request }), kept, request)
   }
-  // A language the letters do show is named, with the sentence it always had.
+  // A language the letters or the small words do show is named, with the sentence it always had.
+  assert.match(buildSystemPrompt({ style: 'balanced', language: 'auto', request: 'agrega un boton para exportar el historial' }), /Write the final prompt in Spanish\. The section names in the shape only say what each part holds: write the headings in Spanish too\. Keep code/)
   assert.match(buildSystemPrompt({ style: 'balanced', language: 'auto', request: 'thêm nút xuất lịch sử ra file CSV' }), /Write the final prompt in Vietnamese\. The section names in the shape only say what each part holds: write the headings in Vietnamese too\. Keep code/)
   assert.match(buildSystemPrompt({ style: 'balanced', language: 'auto', request: '在历史记录页面加一个把历史导出为 CSV 文件的按钮' }), /Write the final prompt in Chinese/)
 })
@@ -50,10 +51,21 @@ test('Auto names the request\'s language when its letters show it', async () => 
   assert.equal(detectLanguage('履歴タブの名前を変えて'), 'ja')
   assert.equal(detectLanguage('설정에 다크 모드 추가'), 'ko')
   assert.equal(detectLanguage('добавь тёмную тему в настройки'), 'ru')
-  // English, and the Latin-script languages whose accents Vietnamese shares, are left to the model.
+  // Spanish, Portuguese, French and German are named when two of their own small words or spellings show.
+  assert.equal(detectLanguage('añade un botón para exportar el historial a un archivo CSV'), 'es')
+  assert.equal(detectLanguage('cuando cambio de pestaña la sesión se cierra, arregla eso'), 'es')
+  assert.equal(detectLanguage('Você pode corrigir o botão de português que não aparece?'), 'pt')
+  assert.equal(detectLanguage("Corrige le bogue: la fenêtre ne s'ouvre pas après la mise à jour"), 'fr')
+  assert.equal(detectLanguage('Bitte füge einen dunklen Modus in den Einstellungen hinzu'), 'de')
+  // English, a language with no list of its own, one cue alone, place names, and Vietnamese typed
+  // without its marks are left to the model: a wrong name would be worse than none.
   assert.equal(detectLanguage('add a dark mode toggle'), null)
-  assert.equal(detectLanguage("Corrige le bogue: la fenêtre ne s'ouvre pas après la mise à jour"), null)
-  assert.equal(detectLanguage('Você pode corrigir o botão de português que não aparece?'), null)
+  assert.equal(detectLanguage('aggiungi un pulsante che esporta la cronologia, così non si perde più'), null)
+  assert.equal(detectLanguage('voeg een knop toe om de geschiedenis te exporteren naar één bestand'), null)
+  assert.equal(detectLanguage('exporta la configuración a CSV'), null)
+  assert.equal(detectLanguage('Los Angeles Las Vegas latency high'), null)
+  assert.equal(detectLanguage('em sua lai cai ao, com chua xong'), null)
+  assert.equal(detectLanguage('đã sua xong, não bo chay cham'), null)
   // A label of another language, quoted or not, code and a pasted error do not make a request Vietnamese.
   assert.equal(detectLanguage('rename the Save button to "Lưu lại" in the vi translation'), null)
   assert.equal(detectLanguage('rename the Save button to Lưu lại in the vi translation'), null)

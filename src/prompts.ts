@@ -78,8 +78,52 @@ export function plainlyNotEnglish(text: string): boolean {
 }
 
 /**
+ * Small words and letters that one of four Latin-script languages writes and the other three,
+ * English and Italian do not: no "de", "que", "para", "la", "un", "con" (shared), no "das", "um",
+ * "du" or "mais" (a word of two of them), and none that is also a Vietnamese syllable typed without
+ * its marks ("em", "com", "ao", "hay", "y", "au", "von"). Italian, Catalan, Dutch and the rest are
+ * named by none of these lists and stay with the model, as before.
+ */
+const LATIN_WORDS: Record<string, RegExp> = {
+  es: /^(?:el|los|las|pero|más|también|muy|cuando|qué|cómo|según|aquí|así|ahora|esto|eso|usted|nosotros|quiero|puede|debe|hacer|añade|añadir|agrega)$/,
+  pt: /^(?:não|você|uma|os|isso|são|também|aqui|minha|seu|foi|pelo|pela|nós|já|até)$/,
+  fr: /^(?:les|des|et|est|une|dans|pour|avec|pas|sur|aux|je|vous|nous|sont|être|très|aussi|où|après|lorsque|quand|cette|ajoute|ajouter)$/,
+  de: /^(?:und|ist|nicht|eine|einen|einem|keine|für|auf|wenn|aber|auch|wird|werden|bitte|oder|kann|soll|sollte|beim|füge|hinzu)$/
+}
+/** Spellings only one of them has: ñ and -ión, ã, õ and -ção, œ, ß. */
+const LATIN_LETTERS: Record<string, RegExp> = {
+  es: /ñ|(?:ió|ó)n$/,
+  pt: /[ãõ]|ç(?:ão|ões)$/,
+  fr: /œ/,
+  de: /ß/
+}
+
+/**
+ * Spanish, Portuguese, French or German, when the request's own words say so: at least two
+ * different cues of one language, in at least one word in twelve, and at least twice as many as
+ * of any other. A small word counts in lower case only (or as the first word), so "Los Angeles"
+ * and "El Paso" name nothing. A wrong name would be worse than none, so a doubt answers null.
+ */
+function latinLanguage(words: string[]): string | null {
+  const score = Object.keys(LATIN_WORDS).map((lang) => {
+    const kinds = new Set<string>()
+    let hits = 0
+    words.forEach((word, at) => {
+      const small = LATIN_WORDS[lang].test(at === 0 ? word.toLowerCase() : word)
+      if (!small && !LATIN_LETTERS[lang].test(word.toLowerCase())) return
+      hits++
+      kinds.add(small ? word.toLowerCase() : 'letters')
+    })
+    return { lang, kinds: kinds.size, share: hits / words.length }
+  })
+  score.sort((a, b) => b.kinds - a.kinds)
+  const [best, next] = score
+  return best.kinds >= 2 && best.share >= 1 / 12 && best.kinds >= 2 * next.kinds ? best.lang : null
+}
+
+/**
  * The language a request is plainly written in, as a key of `LANGUAGE_NAMES`, or null when its
- * letters do not say (English and the other Latin-script languages look alike). A model told to
+ * words do not say (English and most Latin-script languages look alike). A model told to
  * answer "in the language of the request" sometimes answers in the language of the project context
  * around it instead; naming the language leaves it no doubt. Code, quoted text and a word or two of
  * another language (a button's label) do not count, and a request whose sentence is English is left
@@ -94,8 +138,8 @@ export function detectLanguage(text: string): string | null {
   if (share(/\p{Script=Han}/u) >= 0.3) return 'zh'
   if (share(/\p{Script=Hangul}/u) >= 0.3) return 'ko'
   if (share(/\p{Script=Cyrillic}/u) >= 0.3) return 'ru'
-  if (share(VIETNAMESE_ONLY) > 0 && share(new RegExp(`${VIETNAMESE_ONLY.source}|${ACCENTED.source}`, 'i')) >= 0.3) return 'vi'
-  return null
+  if (share(VIETNAMESE_ONLY) > 0) return share(new RegExp(`${VIETNAMESE_ONLY.source}|${ACCENTED.source}`, 'i')) >= 0.3 ? 'vi' : null
+  return latinLanguage(words)
 }
 
 const BASE = `You are a prompt engineer for AI coding agents (Claude Code, Codex, Gemini CLI, OpenCode and similar).
@@ -311,9 +355,9 @@ export function buildSystemPrompt(options: {
   // another language (a third of the headings of a real Vietnamese history).
   const headings = (language: string) =>
     `The section names in the shape only say what each part holds: write the headings in ${language} too.`
-  // A language its letters do not show (Spanish, French, Portuguese) cannot be named, and "that
-  // language" alone left an English heading in 6 of 20 Spanish prompts. A request that is plainly
-  // not English is told outright; every other request keeps the sentence it had.
+  // A language the request's words do not name (Italian, Dutch, a short Spanish phrase) gets "that
+  // language", which alone left an English heading in 6 of 20 Spanish prompts. A request that is
+  // plainly not English is told outright; every other request keeps the sentence it had.
   const unnamed = plainlyNotEnglish(requestForLang)
     ? 'The section names in the shape are given in English only to say what each part holds: translate each of them into the language of the request, so that a prompt in another language than English has no English heading left.'
     : headings('that language')
