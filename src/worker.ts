@@ -812,7 +812,12 @@ async function waitForRun(orca: OrcaWorkerApi, run: LiveRun, signal: AbortSignal
       throw hostError(msg('error.cancelled'), 'cancelled')
     }
     endRun(run)
-    if (!first.ok) throw first.error
+    if (!first.ok) {
+      // A long run that failed is announced as one that ends well is. Not one that was stopped (the
+      // panel started another under its id): that is no failure, and the person is at the panel.
+      if ((first.error as { code?: unknown } | null)?.code !== 'cancelled') void notifyFailed(orca, Date.now() - run.started)
+      throw first.error
+    }
     const { result } = first
     const model = result.attempts.find((attempt) => attempt.ok)?.model ?? result.profile?.model ?? ''
     // No model was asked (a prompt that is only a command): nothing to announce or to keep.
@@ -1591,6 +1596,21 @@ async function notifyDone(orca: OrcaWorkerApi, settings: Settings, model: string
   if (!settings.notifyWhenDone || ms < NOTIFY_AFTER_MS || !orca.host.has('notifications.show')) return
   const lang = await workerLanguage(orca, settings.uiLanguage)
   const body = translate(lang, 'Enhanced prompt ready ({model}, {seconds} s)', { model, seconds: (ms / 1000).toFixed(0) })
+  await orca.host.call('notifications.show', { title: BRAND, body }).catch(() => undefined)
+}
+
+/**
+ * A long panel run that ended in an error is announced too, under the same switch: the person
+ * who looked away would wait for a note that never comes. It names the time and where the reason
+ * is, never the prompt, and not the error either: a provider's message can quote the request.
+ */
+async function notifyFailed(orca: OrcaWorkerApi, ms: number): Promise<void> {
+  if (ms < NOTIFY_AFTER_MS || !orca.host.has('notifications.show')) return
+  // The run's own settings went with its error: they are read again.
+  const settings = await readSettings(orca).catch(() => null)
+  if (!settings?.notifyWhenDone) return
+  const lang = await workerLanguage(orca, settings.uiLanguage)
+  const body = translate(lang, 'Enhance failed after {seconds} s. Open the panel to see why.', { seconds: (ms / 1000).toFixed(0) })
   await orca.host.call('notifications.show', { title: BRAND, body }).catch(() => undefined)
 }
 /** Shorter runs end while the person is still looking at the panel. */

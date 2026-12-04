@@ -220,6 +220,71 @@ test('a quick run sends no notification, even with notifications on', async () =
   await worker.deactivate()
 })
 
+test('a long run that ends in an error is announced too, in its own words; a quick failure, a stopped run and the switch off are not', async () => {
+  const realNow = Date.now
+  let clock = 0
+  Date.now = () => realNow() + clock
+  const shownBy = (testHost: ReturnType<typeof host>) => testHost.callsOf('notifications.show') as { title: string; body: string }[]
+  /** A model that takes nine seconds, then refuses the key. */
+  const refusesLate = (async () => {
+    clock += 9000
+    return new Response(JSON.stringify({ error: { message: 'invalid api key (zebra-word)' } }), { status: 401 })
+  }) as typeof fetch
+  try {
+    const on = host({ notifyWhenDone: true, uiLanguage: 'vi' })
+    const worker = await mountWorker(main, { host: on })
+    // A long run that ends well: the sentence it always had.
+    globalThis.fetch = (async () => {
+      clock += 9000
+      return new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }), { status: 200 })
+    }) as typeof fetch
+    await worker.request('prompt.enhance', { prompt: 'zebra-word: fix the login page', level: 'off' })
+    await settle()
+    assert.deepEqual(shownBy(on), [{ title: 'Enhance Prompt', body: 'Prompt đã cải thiện xong (gpt-4.1-mini, 9 giây)' }])
+    // One that fails: the time, and where the reason is. Never the prompt, nor the provider's own words.
+    globalThis.fetch = refusesLate
+    await assert.rejects(worker.request('prompt.enhance', { prompt: 'zebra-word: fix the login page', level: 'off' }))
+    await settle()
+    assert.equal(shownBy(on).length, 2, 'a run of nine seconds failed and no notification was shown')
+    assert.deepEqual(shownBy(on)[1], { title: 'Enhance Prompt', body: 'Cải thiện thất bại sau 9 giây. Mở panel để xem lý do.' })
+    assert.ok(!JSON.stringify(shownBy(on)).includes('zebra-word'))
+    // A failure that comes at once is seen in the panel: nothing to announce.
+    globalThis.fetch = (async () => new Response(JSON.stringify({ error: { message: 'invalid api key' } }), { status: 401 })) as typeof fetch
+    await assert.rejects(worker.request('prompt.enhance', { prompt: 'fix the login page', level: 'off' }))
+    await settle()
+    assert.equal(shownBy(on).length, 2)
+    // A run that was stopped did not fail: the panel started another one under its id.
+    let calls = 0
+    globalThis.fetch = ((_url: unknown, init?: { signal?: AbortSignal }) => {
+      calls += 1
+      if (calls > 1) return Promise.resolve(new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }), { status: 200 }))
+      clock += 9000
+      return new Promise((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))))
+    }) as typeof fetch
+    const stopped = worker.request('prompt.enhance', { prompt: 'fix the login page', level: 'off', runId: 'r1' }).then(
+      () => 'answered',
+      (error: Error) => error.message
+    )
+    for (let i = 0; i < 200 && calls === 0; i++) await new Promise((resolve) => setTimeout(resolve, 5))
+    await worker.request('prompt.enhance', { prompt: 'fix the login page', level: 'off', runId: 'r1' })
+    assert.match(await stopped, /Cancelled/)
+    await settle()
+    assert.equal(shownBy(on).length, 2, 'a stopped run was announced as a failed one')
+    await worker.deactivate()
+
+    // The switch off: silence, as for a run that ends well.
+    globalThis.fetch = refusesLate
+    const off = host({ notifyWhenDone: false })
+    const quiet = await mountWorker(main, { host: off })
+    await assert.rejects(quiet.request('prompt.enhance', { prompt: 'fix the login page', level: 'off' }))
+    await settle()
+    assert.equal(shownBy(off).length, 0)
+    await quiet.deactivate()
+  } finally {
+    Date.now = realNow
+  }
+})
+
 test('an agent that is waiting for an answer is not typed into unasked, and never gets Enter', async () => {
   const blockedHost = mockHost({
     settings: { sendPressEnter: true },
