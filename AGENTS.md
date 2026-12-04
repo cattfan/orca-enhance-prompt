@@ -298,7 +298,9 @@ The panel Orca shows is `ui: "html"`, built with React + Tailwind + shadcn/ReUI 
 Run `npm run web:build` before committing a change under `web/`, and also after changing a file under
 `src/` that the panel imports (`src/panel/*`, `src/i18n*.ts`, `src/messages.ts`, `src/presets.ts`,
 `src/version.ts`…) or a changelog: they are all bundled. The build is reproducible, so a build that
-leaves `src/web-dist` unchanged means it was up to date.
+leaves `src/web-dist` unchanged means it was up to date. It also writes `src/web-dist/sources.json`,
+the SHA-256 of every file of the repository it bundled (`sourceHashes` in `web/vite.config.ts`), and a
+test (`src/version.test.ts`) fails naming each file changed since: a stale panel fails `orca plugin test .`.
 
 What the panel knows and does has no UI in it and lives in `src/panel/`: `state.ts` (the atoms),
 `actions.ts` (what the buttons call), `view.ts` (labels, options and small decisions, as plain data)
