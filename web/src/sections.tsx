@@ -951,7 +951,7 @@ export function SettingsSection() {
             options={[
               { value: 'off', label: t('Off') },
               { value: 'rules', label: t('Rules') },
-              { value: 'ai', label: 'AI' }
+              { value: 'ai', label: t('AI') }
             ]}
             onChange={(value) => void setSetting('autoEnhanceMode', value)}
           />
@@ -1044,7 +1044,7 @@ export function SettingsSection() {
       <Group title={t('Notifications')}>
         <Row
           title={t('Notify when a long enhance finishes')}
-          description={t('A desktop notification when a run takes more than 8 s. It names the model and the time, never your prompt.')}
+          description={t('A desktop notification when a run takes more than 8 s. It names the model and the time (the time only if the run failed), never your prompt.')}
           control={<Switch checked={prefs.notifyWhenDone} aria-label={t('Notify when a long enhance finishes')} onCheckedChange={(value) => void setSetting('notifyWhenDone', value)} />}
         />
       </Group>

@@ -124,16 +124,14 @@ function markupFiles(folder: URL, prefix = ''): [string, string][] {
 }
 
 /**
- * Written in the markup and left there, by file: the same in every language. A new entry needs a
- * reason like these; anything else goes through t(), with an entry in every dictionary.
+ * Written in the markup and left there, by file: the same in every language. Only key names and
+ * technical placeholders (AGENTS.md); anything else goes through t(), with an entry in every dictionary.
  */
 const SAME_IN_EVERY_LANGUAGE: Record<string, string[]> = {
   // The names of keys as a keyboard prints them, and the folders of the agents' tools.
   'enhance.tsx': ['Tab', 'Enter', '(Ctrl+/)', '~/.claude · ~/.agents · ~/.codex · ~/.gemini'],
   // Examples of what to type in a model's form: an id, a name, an address, arguments.
-  'sections.tsx': ['model-id', 'my-llm', 'https://…', 'run --quiet'],
-  // A footer button of the dialog kit that the panel never draws (no dialog asks for it).
-  'components/ui/dialog.tsx': ['Close']
+  'sections.tsx': ['model-id', 'my-llm', 'https://…', 'run --quiet']
 }
 
 test('no text is written straight into the panel\'s markup: JSX text and literal attributes go through t() too', () => {
@@ -145,6 +143,38 @@ test('no text is written straight into the panel\'s markup: JSX text and literal
   assert.ok(files.length > 10, `only ${files.length} files found`)
   const found = files.flatMap(([name, code]) => markupLiterals(name, code).filter((text) => !(SAME_IN_EVERY_LANGUAGE[name] ?? []).includes(text)).map((text) => `${name}: ${text}`))
   assert.deepEqual(found, [], 'pass these through t(), with an entry in every dictionary')
+})
+
+/**
+ * One thing, one name, in each language: the word its released texts use, each row the word kept
+ * and the words that also named the same thing. "spec" stays in English.
+ */
+const ONE_NAME: Record<keyof typeof dictionaries, [kept: string, also: string[]][]> = {
+  vi: [
+    ['thư mục home', ['thư mục cá nhân']],
+    ['luật khớp file', ['quy tắc khớp file']]
+  ],
+  zh: [
+    ['spec', ['规范']],
+    ['遮盖', ['脱敏']]
+  ],
+  es: [
+    ['caracteres', [' car.']],
+    ['esta máquina', ['este equipo']],
+    ['carpeta personal', ['directorio personal']]
+  ]
+}
+
+test('each language calls one thing by one name: the word its released texts already use', () => {
+  const found: string[] = []
+  for (const [lang, rows] of Object.entries(ONE_NAME) as [keyof typeof dictionaries, [string, string[]][]][]) {
+    const texts: string[] = Object.values(dictionaries[lang])
+    for (const [kept, also] of rows) {
+      assert.ok(texts.some((text) => text.includes(kept)), `${lang}: "${kept}" is in no text`)
+      for (const word of also) for (const text of texts) if (text.includes(word)) found.push(`${lang}: "${word}" where the others say "${kept}": ${text}`)
+    }
+  }
+  assert.deepEqual(found, [])
 })
 
 test('the worker has its own words in every language the dictionaries have: none falls back to the English ones', async () => {
@@ -318,7 +348,7 @@ test('Chinese: the second point of the personal-skills consent says which file i
 test('"Read personal skills" says what is read: every listed file, for its name and description; only the text of an invoked one is sent', () => {
   // The switch's line and the second point of its confirmation said a file "is read only when your
   // prompt invokes it". Sent only then, yes; but every listed file is read when the list is made.
-  const said = { en: /read on this machine for its name and description/, vi: /được đọc ngay trên máy này để lấy tên và mô tả/, zh: /在本机读取/, es: /se lee en este equipo para obtener su nombre y descripción/ }
+  const said = { en: /read on this machine for its name and description/, vi: /được đọc ngay trên máy này để lấy tên và mô tả/, zh: /在本机读取/, es: /se lee en esta máquina para obtener su nombre y descripción/ }
   for (const english of [PERSONAL_SKILLS_ROW.hint, DISCLOSURES.personalSkills?.[1] ?? '']) {
     assert.ok(!/read only when|read and sent to your model only when/.test(english), `"read only when invoked" is not what the code does: "${english}"`)
     assert.match(english, said.en)

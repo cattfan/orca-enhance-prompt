@@ -23,7 +23,10 @@ The test suite usually finishes in seconds, but some tests start real processes 
   Spanish entries in the same change. `src/i18n.test.tsx` fails on a missing key, and on an entry nothing
   shows any more: it reads every `t('…')` in `src/panel/` and `web/src/`, and the tables of texts
   passed to `t()` by variable (a new table is added to its list). Worker messages the panel shows
-  are translated there too, so keep their wording in step.
+  are translated there too, so keep their wording in step. Key names as a keyboard prints them (Enter,
+  Tab, Ctrl) and technical placeholders (an id, a name, an address, arguments or folders shown as what to
+  type) are not UI strings: they stay as written, and `SAME_IN_EVERY_LANGUAGE` in `src/i18n.test.tsx`
+  allows exactly those.
   What the worker says itself (the status bar's tooltip, its commands' answers: `WORKER_WORDS` in
   `src/worker.ts`) is in `workerLanguage`: the panel's language, and with Auto the language Orca
   runs in, which only a panel can see and reports on start (`ui.locale`).
