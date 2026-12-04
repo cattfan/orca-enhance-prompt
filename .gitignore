@@ -1,4 +1,17 @@
 node_modules/
 .orca/
-# A code-navigation tool some agents start in the project folder: its cache and notes are not the plugin's.
+# Local agent analysis/cache outputs and machine-specific hook settings are not part of the plugin package.
 .serena/
+graphify-out/
+.archify/
+.claude/settings.local.json
+.gemini/settings.json
+# Tool folders: the agents' own skills and scripts are installed per machine, not shipped with the plugin.
+# The constitution (.specify/memory/) and the specs are the project's own writing and are tracked.
+.claude/
+.specify/*
+!.specify/memory/
+.specify/memory/*
+!.specify/memory/constitution.md
+.graphifyignore
+.impeccable/
