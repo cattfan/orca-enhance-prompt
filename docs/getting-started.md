@@ -30,7 +30,9 @@ Go back to the **Enhance** tab and describe what you want, as roughly as you lik
 login page is broken on mobile
 ```
 
-The prompt box and its tools sit in one card: under the text, the model menu and the **Options** button (sliders) on the left, the **paperclip** and the **Enhance** button (↵) on the right. Paste a screenshot or drop files on the box to attach them.
+The prompt box and its tools sit in one card: under the text, the model menu, the **Skills & commands** button (a slash in a square) and the **Options** button (sliders) on the left, the **paperclip** and the **Enhance** button (↵) on the right. Paste a screenshot or drop files on the box to attach them.
+
+Above the card, one line names the project and the context level. Under it, a row of quick modes picks a style in one press (**Balanced**, **Concise**, **Bug fix**, **New feature**, **Plan first**) or the **Feature spec (SDD)** structure. **Skills & commands** lists the slash commands, skills and subagents of your project; pick one, or type `/` at the start of the prompt, and it stays in front of the enhanced prompt. See [Skills and commands](user-guide.md#skills-and-commands) and [Quick modes](user-guide.md#quick-modes) in the user guide.
 
 The model menu lists every model you can use right now, like the model menu in ChatGPT or Claude: **Auto** runs your models in order with fallback, or pick one, such as **Claude Code · sonnet** or **Codex · GPT-6.1-Sol**. The lists come from each CLI or API and stay current; see [Model lists stay current](models.md#model-lists-stay-current).
 

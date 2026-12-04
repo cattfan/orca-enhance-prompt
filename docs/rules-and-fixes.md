@@ -17,7 +17,8 @@ the agent to run `pnpm test` before finishing", "Keep code identifiers in Englis
   there means every project whose workspace is called main. To tie such a rule to one project,
   delete it and add it again in that project.
 - Type a rule and press Enter (Shift+Enter for a new line), or **Add rule**.
-- The switch pauses a rule; the trash icon deletes it.
+- The switch pauses a rule; the trash icon deletes it, on the second press: after the first the
+  trash turns red and the row says **Press again to delete**.
 - Rules are used by every Enhance and by [AI auto-enhance](auto-enhance.md).
 - They win over the style's shape when the two disagree.
 
@@ -27,16 +28,24 @@ instructions** in Settings → Plugins → Enhance Prompt).
 
 ## Prompt structures
 
-A structure is a list of headings the prompt is written under, in that order. Two are built in:
+A structure is a list of headings the prompt is written under, in that order. Four are built in:
 
 | Structure | Headings |
 | --- | --- |
 | Task brief | Goal, Background, Requirements, Constraints / out of scope, Edge cases, Acceptance criteria, Assumptions / questions |
 | Steps | Goal, Steps, Verify |
+| Feature spec (SDD) | Goal & user value, User scenarios, Functional requirements, Out of scope, Edge cases, Success criteria, Open questions |
+| Technical plan (SDD) | Context & spec reference, Architecture & affected areas, Data & API contracts, Risks & mitigations, Verification plan |
+
+The two SDD structures are for spec-driven work. With **Feature spec (SDD)** the prompt says what
+is wanted and why and leaves the code out (no file paths, no symbol names, unless you named them);
+with **Technical plan (SDD)** it covers the affected areas, the data and interface contracts, the
+risks and how to verify.
 
 - **Edit** (pencil) changes any structure, a built-in one too: an edited built-in is marked
   "edited", and **Restore the default** (↺) brings the original back.
-- **Add structure**: a name and one heading per line, in any language.
+- **Add structure**: a name and one heading per line, in any language. The trash on a structure
+  of your own deletes it on the second press, like a rule's; **Restore the default** acts at once.
 - Pick one under **Options → Structure** in the composer. "By style" uses the style's own shape.
 
 Built-in structures are shown in the panel's language. Headings may be in any language: the

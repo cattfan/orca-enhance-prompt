@@ -21,6 +21,8 @@ The status bar's tooltip and the answers of the plugin's commands are in the pan
 | Custom instructions | empty | Extra rules for the rewriter: your stack, conventions, "always ask the agent to run tests" |
 | Adapt to the target agent | On | Shape the prompt for the agent in the target terminal. See [Agent-aware prompts](context-levels.md#agent-aware-prompts) |
 
+The row of [quick modes](user-guide.md#quick-modes) under the prompt box picks a style for the panel, like the **Style** menu under **Options**; **Default style** is what the panel uses until you pick one.
+
 ## Context
 
 | Setting | Default | Meaning |
@@ -29,6 +31,8 @@ The status bar's tooltip and the answers of the plugin's commands are in the pan
 | Terminal lines (Max level) | 100 | Recent lines of the target terminal at the Max level; 0 turns it off |
 | Always include files | empty | Paths relative to the workspace, one per line, such as `docs/architecture.md` |
 | Exclude from code search | `dist/`, `build/`, `out/`, `coverage/`, lockfiles, `*.min.js`, `*.map`, `*.snap` | Glob-like patterns, one per line |
+
+**Read personal skills** is a switch of the panel, not of this page: gear icon → **What it may read**. Off by default, and it asks to confirm. On, the skills, commands and subagents you keep in your home folder (`~/.claude`, `~/.agents`, `~/.codex`, `~/.gemini`) are listed under **Skills & commands** on the Enhance tab, next to the project's own. See the [user guide](user-guide.md#skills-and-commands) and [Privacy & permissions](privacy.md).
 
 ## Models
 
@@ -42,11 +46,11 @@ The status bar's tooltip and the answers of the plugin's commands are in the pan
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| How to send multi-line prompts | Bracketed paste | Keeps line breaks in Claude Code, Codex and most agent CLIs. **Raw text** or **Single line** for terminals that need it |
+| How to send multi-line prompts | Bracketed paste | Keeps line breaks in Claude Code, Codex and most agent CLIs. **Raw text** or **Single line** for terminals that need it. With **Raw text**, a prompt that is typed without Enter (see below) has its lines joined into one, as **Single line** does: a line break there would submit the first line |
 | Press Enter after sending | Off | Off lets you review the prompt in the agent first. The switch on the Enhance tab overrides it |
 | History size | 50 | Enhanced prompts to keep; 0 turns history off |
 
-Shortcuts in the panel: **Enter** enhances, **Shift+Enter** is a new line, **Ctrl+Enter** (⌘+Enter on a Mac) sends the result once it is the one for the text in the box. An agent that is waiting for an answer from you is not typed into before you say so, and then without Enter.
+Shortcuts in the panel: **Enter** enhances, **Shift+Enter** is a new line, **Ctrl+Enter** (⌘+Enter on a Mac) sends the result once it is the one for the text in the box, and **Ctrl+/** (⌘+/ on a Mac) in the prompt box opens **Skills & commands**. An agent that is waiting for an answer from you is not typed into before you say so, and then without Enter. When Orca cannot say what an agent is doing, the prompt is typed without Enter as well, whatever **Press Enter after sending** says.
 
 **Send right after enhancing** is a switch of the panel, not of this page: gear icon → **What it may do**. Off by default; on, Ctrl+Enter in the prompt box (and a second button next to Enhance) enhances and sends in one go, without a read in between. See the [user guide](user-guide.md#in-one-go-enhance-and-send-without-reading).
 
@@ -56,7 +60,7 @@ Shortcuts in the panel: **Enter** enhances, **Shift+Enter** is a new line, **Ctr
 | --- | --- | --- |
 | Status bar item | Icon and text | Icon and text, icon only, or hidden |
 
-The item reads **Enhance: On** or **Enhance: Off**: whether [auto-enhance](auto-enhance.md) is at work (its tooltip says with rules or with AI). Clicking it opens the right sidebar, where the panel lives. Orca's status bar right-click menu lists only Orca's own items, so use this setting, or the command **Enhance Prompt: Show / hide status bar item**, to hide it.
+The item reads **Enhance: On** or **Enhance: Off**: whether [auto-enhance](auto-enhance.md) is at work (its tooltip says with rules or with AI). While the mode is AI and no enabled API model is there for it to ask, every prompt goes out unchanged: the item still reads **Enhance: On**, but is marked as a warning, and its tooltip says **Auto-enhance (AI) is on, but has no API model to use: add one in the Models tab, or use Rules.** Clicking it opens the right sidebar, where the panel lives. Orca's status bar right-click menu lists only Orca's own items, so use this setting, or the command **Enhance Prompt: Show / hide status bar item**, to hide it.
 
 ## Auto-enhance
 

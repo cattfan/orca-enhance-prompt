@@ -21,12 +21,16 @@ auto-enhance, stored data and feedback). The language menu sits just left of the
 ![The Enhance tab: a rough request, the enhanced prompt, the target terminal and Send](assets/guide/1-enhance-and-send.png)
 
 1. Type what you want in a sentence or two, in any language.
-2. Pick a model in the menu under the text (or **Auto**, which tries your models in order).
+2. Pick a model in the menu under the text (or **Auto**, which tries your models in order). The
+   row under the box sets the style in one press (see [Quick modes](#quick-modes)).
 3. Press **Enter** (or the ↵ button). Shift+Enter starts a new line. The panel reads your project at
    the chosen context level and rewrites the request into a prompt with a goal, requirements and how
    to check the result.
 4. Read and edit the result, pick the agent terminal, then press **Send**. Nothing reaches the agent
-   before you press Send; turn on the **Enter** switch next to Send to submit it too.
+   before you press Send; turn on the **Enter** switch next to Send to submit it too. After a send,
+   a line on the result card keeps when the prompt went and where (**14:02 · Sent to Claude Code ·
+   waiting.**: the time, then the agent as the terminal menu names it), until you change the text
+   or enhance again.
 
 Without the mouse: **Enter** enhances, you read the result, **Ctrl+Enter** (⌘+Enter on a Mac) sends
 it. Ctrl+Enter sends only a result that was made from the text still in the box (in the result box
@@ -36,12 +40,82 @@ instead, so an old prompt never goes out by a slip of the hand.
 The terminal menu names each agent with its state (working, waiting, needs you, done). An agent
 that **needs you** is waiting for an answer, a permission for example, and would take whatever is
 typed as that answer. Send does not type into it: a note says so and offers **Type it without
-Enter**, which puts the prompt in its input and leaves the Enter to you.
+Enter**, which puts the prompt in its input and leaves the Enter to you. When Orca cannot say what
+the agent in the picked terminal is doing, Send types the prompt without Enter too, also with the
+**Enter** switch on, and says so (**Typed into …, without Enter.**): the agent may be asking
+something.
 
 ![Send pressed for an agent that needs you: the note says it is waiting for an answer and offers Type it without Enter](assets/guide/12-agent-waiting.png)
 
 The buttons above the result: copy, save as a file (Orca's save dialog asks where; the plugin never
 learns the place), move the result up into the prompt box to refine it, and clear.
+
+### Skills and commands
+
+Agents have commands of their own: a slash command (`/tdd`, `/speckit.plan`), a skill, a subagent.
+The panel lists the ones your project has, puts one at the start of your prompt, and keeps it there
+while the rest is rewritten.
+
+- **Skills & commands** is the button with a slash in a square, between the model menu and
+  **Options**; the number on it says how many were found. It opens a list under the box: type to
+  filter it, or narrow it to **Slash commands**, **Skills** or **Subagents**. `Ctrl+/` (`⌘/` on a
+  Mac) in the prompt box opens it too. Press an entry and it goes to the start of your prompt.
+- Or type `/` as the first character of the prompt (`$` for a skill, `@` for a subagent): up to
+  six matches show under the box. The arrow keys move, **Tab** or **Enter** takes one, **Esc**
+  closes the list.
+- While the prompt starts with a command, a bar above the text names it, with its one-line
+  description or **Preserved on enhance**: the command stays the first word of the enhanced
+  prompt, as you wrote it, and only the text after it is rewritten. The × on the bar takes the
+  command away and keeps your text.
+- A first word is taken as a command when the list has it (for the project's own that needs
+  **Read project files**; the context level makes no difference), and with no list when it is a
+  `$skill-name` in lower case, a `/plugin:command`, or a common agent command (`/plan`, `/tdd`,
+  `/review`, `/speckit.…`, `/openspec.…` and the like). Any other first word (`/login is broken`,
+  an `@name` that is not a listed subagent) is text and is rewritten with the rest; so is a command
+  of your project's own while **Read project files** is off, and the bar does not show for it.
+- A prompt that is only a command, with no request after it (`/compact`, `/speckit.implement`), is
+  left as it is: no model is asked, and a line under the result says so. With a file attached it
+  is rewritten like any other prompt.
+- For the steps of Spec Kit and OpenSpec the bar names the step instead (**Spec · What & Why**,
+  **Clarify spec**, **Technical plan**, **Tasks & implement**, **Project principles**), and the
+  prompt is written for that step: a specification says what and why and leaves file names out, a
+  plan covers the design, its risks and how to check it. The step is told from the command's name
+  alone (`/specify`, `/clarify`, `/plan`, `/tasks`, `/implement`, `/converge` and `/constitution`,
+  with or without `speckit.` in front; `/openspec.proposal`, `/openspec.new` and
+  `/openspec.apply`), whether or not the project uses Spec Kit or OpenSpec.
+
+The list is read from the project's own files, so it needs **Read project files**: skills (a folder
+with a `SKILL.md` under `.claude/skills`, `.agents/skills`, `.codex/skills` or `.gemini/skills`),
+commands (`.claude/commands`, `.codex/prompts`, `.gemini/commands`) and subagents
+(`.claude/agents`). Each file is read for its name and its one-line description. From the Standard
+level on, those names and descriptions go to the model as the context item **Project skills &
+commands**, so the prompt does not spell out what a skill already covers. The text of a file itself
+is sent only when your prompt starts with its command: the context list then shows that file,
+marked **active command/skill** (its first 2,500 characters). Untick either item to leave it out.
+The **Rules** tab lists the same entries under **Found in this project**, each with **Use**.
+
+In a project with none of these, the list offers six common ones instead (**Quick workflows (Spec
+Kit & Claude ECC)**: `/speckit.specify`, `/speckit.plan`, `/speckit.tasks`,
+`/speckit.implement`, `/tdd`, `/code-review`). They are names only: each does something when your
+agent has a command of that name.
+
+Skills and commands you keep in your home folder, for every project, are left out until you turn
+on **Read personal skills**: the last row of the list offers **Turn on…**, and the switch is in
+**Settings** (gear) → **What it may read**. Their entries carry the mark **personal**. See
+[Switches that read or do more](#switches-that-read-or-do-more-all-off-until-you-turn-them-on).
+
+### Quick modes
+
+Under the prompt box is a row of one-press choices: **Balanced**, **Concise**, **Bug fix**, **New
+feature** and **Plan first** pick that [style](getting-started.md#styles), and **Feature spec
+(SDD)** picks the built-in [prompt structure](rules-and-fixes.md#prompt-structures) of that name.
+The one in use is filled in. **Options** holds the same choices, and the styles and structures
+that are not in the row.
+
+The line above the box names the project you are in and the toolkits found in it (**Spec Kit**,
+**OpenSpec**, **BMAD**, **Claude ECC**, **Claude Code**, **Agent Skills**; two at most). On its
+right is the context level (**Context: Standard**), with the style or structure before it when
+that is not one of the quick modes; press it to open the options.
 
 ### In one go: enhance and send without reading
 
@@ -49,16 +123,24 @@ Off until you turn it on: **Settings** (gear) → **What it may do** → **Send 
 Its dialog says what it does and what can go wrong before it turns on. With it on, a second button
 sits next to Enhance, and **Ctrl+Enter** in the prompt box enhances and then types the result into
 the terminal you picked, with or without Enter as the **Enter** switch says. **Enter** alone still
-stops at the result, so you choose for each prompt.
+stops at the result, so you choose for each prompt. While such a run goes, its card says where the
+answer will go (**When it is done, it goes to Claude Code unread.**), and the square button still
+stops it.
 
 The agent then gets a prompt you have not read, so it goes out by itself only when nothing is in
 doubt: the terminal is still open and still the one picked, Orca can tell which project this is and
 it is the one you started in, the agent there is idle (not working, not waiting for an answer from
 you), and you did not change the text meanwhile. Otherwise nothing is sent: the result stays in the
-box, a note says why (**Not sent by itself. …**), and you send it yourself. It needs **Send to
-terminals** to be on.
+box, a note says why (**Not sent by itself. …**), and you send it yourself. The reason stays on
+the result card, with the time, after the note has gone. It needs **Send to terminals** to be on.
 
 ![The second button next to Enhance, and a prompt that was enhanced but held back: the agent is waiting for an answer](assets/guide/5-in-one-go.png)
+
+**Agent in Orca's chat view?** Orca gives a plugin no way to type into its chat. When the workspace
+has an agent there and no terminal, the row under the result says so and has **Copy** where **Send**
+would be (Ctrl+Enter copies too): paste the prompt into the chat yourself. **Send right after
+enhancing** cannot send there either: the prompt is enhanced, held back, and the note says why
+(**Not sent by itself. Orca does not let plugins type into its chat. …**).
 
 **First time, no model yet?** When Claude Code, Codex or Gemini CLI is installed, the Enhance tab
 offers it right under the box (**Use Claude Code**): one press, and it runs on the subscription you
@@ -80,10 +162,13 @@ What happens to them:
   presets, and Codex CLI); other models get their paths.
 - **Text files** (logs, configs, code) are added to the context. A long one goes in as its beginning
   and its end, 20,000 characters in all, with a line saying how much was left out between them; the
-  context list marks it as trimmed. Untick it there (**Options**) to leave its text out.
+  context list marks it as trimmed. Untick it there (**Options**) to leave its text out. Keys,
+  tokens and passwords in the text are masked before it is sent (see
+  [Privacy & permissions](privacy.md#where-your-prompt-goes)).
 - The enhanced prompt **lists every file by its path**, so the agent in the terminal can open them.
 
-The files are kept on this machine, in a temporary folder that is cleaned after a day.
+The files are kept on this machine, in a temporary folder that is cleaned after a day: a file
+attached more than a day ago is not sent, and the panel asks you to attach it again.
 
 ## 3. Follow the progress
 
@@ -104,24 +189,32 @@ The square button stops the run; the card keeps the percentage it had reached.
 
 ## 4. Options and the context sent
 
-The sliders button next to the model opens the options:
+The sliders button under the text (**Options**) opens the options:
 
 - **Style** (Balanced, Bug fix, Plan first…, or **Custom only** with your own instructions);
 - **Context**: how much of the project is read;
 - **Output language** of the prompt;
 - **Structure**: the headings to write under.
 
-Below them, the **context** that will be sent is listed, item by item (opening the options gathers it,
-without calling a model). Untick what you do not want; after a run, the list shows what was used.
+Below them, the **context** that will be sent is listed, item by item (opening the options, or
+picking another context level, gathers it, without calling a model). Untick what you do not want;
+after a run, the list shows what was used. While **Save history** is on, an item you unticked is
+still unticked when the panel opens again. What a run could not read or do (a remote workspace, no
+git repository, a skipped file pick, a model that cannot see the pictures) is said in the list
+and, in a muted line, under its result.
 
 ## 5. Your rules and prompt structures
 
-![The Rules tab: a rule for every project, a rule for this project only, the two built-in structures and one of your own](assets/guide/6-rules-and-structures.png)
+![The Rules tab: a rule for every project, a rule for this project only, the built-in structures and one of your own](assets/guide/6-rules-and-structures.png)
 
 - **Your rules** are followed in every enhanced prompt and by AI auto-enhance, in the project you
   add them in. The switch pauses one.
-- **Prompt structures** are the headings a prompt is written under. The two built-in ones can be
-  edited (and restored); add your own with one heading per line, in any language.
+- **Prompt structures** are the headings a prompt is written under. The four built-in ones (Task
+  brief, Steps, Feature spec (SDD), Technical plan (SDD)) can be edited (and restored); add your
+  own with one heading per line, in any language.
+- **Found in this project** (there when the project has any) lists the skills, commands and
+  subagents the panel read from the project and the toolkits it recognised; **Use** puts one at
+  the start of your prompt (see [Skills and commands](#skills-and-commands)).
 
 More in [Rules and prompt structures](rules-and-fixes.md).
 
@@ -141,7 +234,9 @@ Gemini CLI) in one click, or an API with its key. Models are tried top to bottom
 - **History** keeps your enhanced prompts: search them, copy one, open one again. Click an entry to
   read its enhanced prompt in place. With several projects, the switch above the list narrows it to
   the project you are in (entries made before this was kept show under **Every project** only).
-  Removing an entry offers **Undo** for a minute; clearing the whole history asks twice.
+  Removing an entry offers **Undo** for a minute; clearing the whole history takes a second press
+  (the button then reads **Press again to clear history**), in this tab and under **Stored on this
+  machine** in the gear section alike.
   **Save as a file** under the list writes what the list shows (the search and the project switch
   apply) as one Markdown file: each entry with its date, project, style and model, your request
   and the enhanced prompt.
@@ -166,8 +261,15 @@ Gemini CLI) in one click, or an API with its key. Models are tried top to bottom
   their terminals. Under the switch, pick **Agents read** (1 to 8, 4 by default) and **Lines per
   agent** (10 to 300, 80 by default); they do nothing while the switch is off.
 - **Watch what agents do** (Deep and Max): the tools agents run and their targets, never the output.
+- **Read personal skills**: the skills, commands and subagents you keep in your home folder
+  (`~/.claude`, `~/.agents`, `~/.codex`, `~/.gemini`) join the
+  [Skills & commands](#skills-and-commands) list, marked **personal**. Their files are read on this
+  machine for the names and one-line descriptions; the text of one goes to the model only when your
+  prompt starts with its command. This one lives in the panel only, not in Orca's Settings.
 - **Notice files you save** (Deep and Max): the paths of files you save in Orca's editor.
 - **Start new agents** and **Open files in Orca**: buttons under the result and in the context list.
+  A new agent starts with a prompt of 4,096 characters at most; with a longer one the panel says so
+  and nothing is started: start the agent first, then send the prompt to it.
 - **Send right after enhancing**: one press from request to agent, with no read in between (see
   [In one go](#in-one-go-enhance-and-send-without-reading)). This one lives in the panel only, not
   in Orca's Settings.
@@ -176,7 +278,8 @@ Gemini CLI) in one click, or an API with its key. Models are tried top to bottom
 
 The switches that send more of your work to the model, or start programs, first show everything they
 allow and ask you to confirm. Turned on in Orca's Settings alone, they stay off until you confirm in
-the panel.
+the panel. Turning one off, in the panel or in Orca's Settings, withdraws the confirmation: it asks
+again the next time.
 
 ![A result with the open buttons in the context list and Or start a new agent](assets/guide/11-new-agent.png)
 - **Feedback** (gear): something broken, confusing, or a prompt that came out wrong? [Open an issue

@@ -4,7 +4,7 @@ Enhance Prompt runs on models you choose: the subscription CLIs already signed i
 
 ## Subscription CLIs
 
-If Claude Code, Codex or Gemini CLI is installed and signed in, it appears under **Use your subscription**. Click it to add it, then click **Test** (✓) on its card.
+If Claude Code, Codex or Gemini CLI is installed and signed in, it appears under **Use your subscription**. Click it to add it, then click the test button (plug) on its card.
 
 | CLI | Plan it uses | How it runs |
 | --- | --- | --- |
@@ -59,10 +59,10 @@ Lists are cached for a day. Click **Refresh model list** (↻) next to the field
 
 ## Fallback
 
-Models are tried from top to bottom. The **#** menu on each card sets its position (pick **#1** to try it first), and the switch skips it.
+Models are tried from top to bottom; the number on each card (**#1**, **#2**…) is its place. With two models or more, **⋮ → Move up** or **Move down** on a card changes its place (the one at **#1** is tried first), and the card's switch makes the chain skip it. A model that is switched off is not asked at all, also when it is still the one picked in the **Model** menu of the Enhance tab, the **File picker model** or the **Auto-enhance hook model**: the run then goes as with **Auto**. Only the test button on its own card still asks it.
 
 > [!NOTE]
-> Orca's plugin UI has no drag and drop, so the position is a menu: one click instead of a drag.
+> Orca's plugin UI has no drag and drop, so a card moves one place at a time, from its menu.
 
 - **Fallback to the next model when one fails** (on by default).
 - **Fall back on**:
@@ -78,8 +78,8 @@ The **Model** menu on the Enhance tab can pick one model for a single prompt. Wi
 With two or more models:
 
 - **Auto-enhance hook model** (in the panel's Settings section, with the auto-enhance mode): the model [auto-enhance](auto-enhance.md) uses. It must answer in under 2 seconds, so pick a fast API model such as Groq or a small OpenAI model.
-- **File picker model**: the model that picks files at the [Max context level](context-levels.md#max).
+- **File picker model**: the model that picks files at the [Max context level](context-levels.md#max). With none set, the model of the run picks them, so a run with one model and fallback off asks no other model.
 
 ## Test a model
 
-**Test** (✓) on a card sends a tiny request through that model alone and reports the time, or the exact error.
+The test button (plug) on a card sends a tiny request through that model alone and reports the time, or the exact error.

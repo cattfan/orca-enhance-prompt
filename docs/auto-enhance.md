@@ -11,7 +11,9 @@ Auto-enhance rewrites the prompts **Orca itself** sends to agents, before they r
 | --- | --- |
 | **Off** (default) | Prompts go through unchanged. |
 | **Rules** | Your text is appended to every prompt, instantly. Good for standing rules such as "run the tests and summarize what you changed". |
-| **AI** | The prompt is rewritten by your **Auto-enhance hook model**, with the cached project context of the focused workspace. |
+| **AI** | The prompt is rewritten by your **Auto-enhance hook model**, with the cached project context of the project the agent is in. |
+
+In AI mode a command at the start of a prompt (`/speckit.plan …`, a `$skill`, a command of the project) stays in front as it was written, and only the text after it is rewritten. A command of the project's own is known to auto-enhance only while **Read project files** and **Auto-enhance: use cached project context** are on; with either off it is rewritten with the rest. A prompt that is only a command (`/compact`) is sent as it is in AI mode, with no model asked, and the panel's Settings section notes nothing for it (see [Did it do anything?](#did-it-do-anything)); Rules mode appends its text to it as to any other prompt.
 
 Switch modes in any of these places:
 
@@ -19,7 +21,7 @@ Switch modes in any of these places:
 - The command palette: **Enhance Prompt: Auto-enhance off / with rules / with AI**, or **Cycle auto-enhance**.
 - **Settings → Plugins → Enhance Prompt → Auto-enhance**.
 
-The status bar item reads **Enhance: On** while auto-enhance is on (with rules or with AI) and **Enhance: Off** otherwise. It is bright while on and dimmed while off, and its tooltip says which of the two is on.
+The status bar item reads **Enhance: On** while auto-enhance is on (with rules or with AI) and **Enhance: Off** otherwise. It is bright while on and dimmed while off, and its tooltip says which of the two is on. With AI on and no enabled API model to ask, it is marked as a warning instead, and its tooltip and the answer of the command that set the mode say **Auto-enhance (AI) is on, but has no API model to use: add one in the Models tab, or use Rules.**
 
 ## Which project's rules and context
 
@@ -43,8 +45,8 @@ left unchanged also shows as a note.
 
 Orca waits at most 2 seconds for a plugin before sending the prompt anyway. In AI mode:
 
-- Use a fast API model as the **Auto-enhance hook model** (the panel's Settings section, shown when the mode is AI and you have two or more models). Subscription CLIs are skipped because they take longer than that to start.
-- Project context comes from the cache the plugin keeps warm for the focused workspace, so there is no extra wait. Turn this off with **Auto-enhance: use cached project context**.
+- Use a fast API model as the **Auto-enhance hook model**. Its menu is in the panel's Settings section, shown when the mode is AI and two or more API models are enabled; a single enabled API model is used without a menu, and there is none while the models come from environment variables. Subscription CLIs are skipped because they take longer than that to start.
+- Project context comes from a cache, so there is no extra wait: the plugin keeps it warm for the focused workspace, and reads another project the first time a prompt goes to it (that first prompt goes with the workspace's name alone). One kind of first prompt does wait: one whose first word looks like a command only that project can know (`/shipit …`) waits for the read, 0.6 seconds at most; read in time, the command stays in front and the project's context goes with it, otherwise the prompt is sent unchanged. Turn this off with **Auto-enhance: use cached project context**.
 - If the model doesn't answer in time, or fails, the original prompt is sent unchanged and the reason is in `orca plugin logs cattfan.enhance-prompt`.
 
 ## Settings

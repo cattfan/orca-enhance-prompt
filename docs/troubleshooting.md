@@ -25,6 +25,7 @@ Orca tells a plugin the open workspace's name and branch, not its folder. When s
 
 - The plugin knows the folder as soon as an agent has run in one of that workspace's terminals: Orca reports which workspace an agent's terminal is in, and the plugin remembers it.
 - Until then it asks once. Pick the project in the list (each entry is the project's name and its folder); the answer is kept for that workspace's terminals.
+- When Orca's list of workspaces is cut short, or does not hold the workspace Orca names as the one in focus, the plugin does not look for the project by its name: another "main" could be taken for it. Until an agent has run in one of the workspace's terminals, a run there gets Basic context and says **Could not tell which folder the workspace is in; project files skipped.**, and no rule kept for one project is followed.
 - Before 2.6.4 it kept asking, also in a project you had already picked: update the plugin.
 
 ## The status bar menu has no entry for Enhance Prompt
@@ -72,6 +73,7 @@ Your agent's terminal doesn't support bracketed paste. Set **How to send multi-l
 ## Auto-enhance does nothing
 
 - It only changes prompts Orca sends (launch, task, orchestration). Prompts you type are never hooked.
+- AI mode with no enabled API model changes nothing. The status bar item is then marked as a warning, and its tooltip says **Auto-enhance (AI) is on, but has no API model to use: add one in the Models tab, or use Rules.**
 - In AI mode, the hook model must answer within 2 seconds, and CLI models are skipped. The panel's **Settings** section says, under the mode, what happened to the last prompt and why; the same is in `orca plugin logs cattfan.enhance-prompt`.
 - A prompt you started an agent with from the panel is left alone on purpose: it is enhanced already.
 
@@ -79,23 +81,33 @@ Your agent's terminal doesn't support bracketed paste. Set **How to send multi-l
 
 Orca keeps a plugin's keys in the system's key store, and found none here (some Linux setups have none). The Models tab says so, and saving a model with a key answers "Orca could not store the API key". Put the key in an environment variable instead (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`…, with **Use API keys from environment variables** on), or use a subscription CLI, which needs no key.
 
+## "This prompt is too long to start an agent with"
+
+Orca takes at most 4,096 characters as the prompt a new agent starts with, so **Or start a new agent** refuses a longer one and starts nothing. Start the agent yourself, pick its terminal in **Send to** and press **Send**: a sent prompt goes in pieces and may be longer.
+
 ## Send says the agent "is waiting for an answer from you"
 
 The agent in that terminal asked you something (a permission, a question), and whatever is typed now could be taken as the answer. Answer it in the terminal first, or press **Type it without Enter** in the note: the prompt is put in its input and you press Enter when it is ready.
 
+## Send says "Typed into …, without Enter" although Enter is on
+
+Orca could not say what the agent in that terminal is doing: its list of agents could not be read, or the terminal is neither one of the listed agents nor a terminal of the workspace in focus. An agent that is asking something would take Enter as its answer, so the prompt is put in its input and the Enter is left to you: look at the terminal, then press Enter there.
+
 ## "Not sent by itself"
 
-With **Send right after enhancing** on, a prompt goes to the agent unread, so the panel sends it only when nothing is in doubt, and says which doubt it was otherwise. The enhanced prompt is in the box either way: read it and press **Send**.
+With **Send right after enhancing** on, a prompt goes to the agent unread, so the panel sends it only when nothing is in doubt, and says which doubt it was otherwise. The enhanced prompt is in the box either way: read it and press **Send** (or **Copy**, when the agent is in Orca's chat view).
 
 | The note says | What it means |
 | --- | --- |
 | Orca could not tell which project this is | Several projects share this workspace's name and branch, and Orca had not yet said which one this is. Pick its folder when the panel asks; once an agent of the project has reported in, it is known. |
 | The project in focus changed while it ran | You opened another project before the prompt was ready. It waits in the project it was written in. |
+| No terminal was picked when you started | There was none to send to when the run began; one that opened or was picked meanwhile does not count. Copy the prompt, or pick a terminal and press **Send**. |
 | The terminal picked when you started is closed or no longer the one picked | The prompt was written for that terminal, so it is not sent to another one. |
 | … is a plain terminal, not an agent | A shell would run the prompt's first line as a command. |
 | … is still working / is waiting for an answer from you | A working agent can ask for an answer at any moment, and what is typed then could be taken as that answer. |
 | Orca does not say whether … is idle | The agent has not reported a state yet. |
 | The text changed while it ran | You edited the request or the result meanwhile, so the result is no longer the one for the box. |
+| Orca does not let plugins type into its chat | The agent runs in Orca's chat view and the workspace has no terminal, so there is nothing the panel can type into. Press **Copy** and paste the prompt into the chat. |
 
 ## Save as a file does nothing
 

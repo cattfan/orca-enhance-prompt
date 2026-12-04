@@ -121,6 +121,7 @@ Every enhanced prompt is kept with its style and model. Search it, open it again
 
 - **[Files and screenshots](docs/user-guide.md#2-attach-files-and-screenshots)**: paste a screenshot, drop files or attach them; models that read images see them, text files join the context (a long one as its beginning and its end), and the prompt lists every path for the agent.
 - **[Your rules and prompt structures](docs/rules-and-fixes.md)**: rules for the project you are in, and the headings you want prompts written under (the built-in ones can be edited).
+- **[Skills and commands](docs/user-guide.md#skills-and-commands)**: the slash commands, skills and subagents of your project in one list, or type `/`; the one you pick stays in front of the enhanced prompt. Quick modes under the box set the style in one press.
 - **[What's new](docs/user-guide.md#8-whats-new)**: click the version in the panel for this version's notes and the full changelog.
 - **[Auto-enhance](docs/auto-enhance.md)**: rewrite the prompts Orca itself sends to agents (launch, task and orchestration prompts), with your rules or a fast model.
 - **[Agent-aware prompts](docs/context-levels.md#agent-aware-prompts)**: shaped for Claude Code, Codex, Gemini CLI or Aider when you pick the target terminal.
@@ -186,7 +187,7 @@ Then follow **[Your first enhanced prompt](docs/getting-started.md)**.
 
 | Page | What's in it |
 | --- | --- |
-| [User guide](docs/user-guide.md) | Every feature with pictures: enhance and send, files and screenshots, progress, options, rules, models, history, what's new |
+| [User guide](docs/user-guide.md) | Every feature with pictures: enhance and send, skills and commands, quick modes, files and screenshots, progress, options, rules, models, history, what's new |
 | [Your first enhanced prompt](docs/getting-started.md) | Open the panel, add a model, enhance, send |
 | [Context levels](docs/context-levels.md) | What each level reads and how to control it |
 | [Models](docs/models.md) | Subscription CLIs, API keys, live model lists, fallback |
@@ -224,7 +225,7 @@ orca plugin check .
 orca plugin dev watch . --check
 ```
 
-**Live UI preview:** `npm run web:install` once, then `npm run web:dev` opens the panel at http://localhost:5174 on sample data and redraws on every save. Add `?lang=vi&theme=dark&width=360` for the language, the theme and a sidebar's width, `?tab=models` for a section, `?demo=<prompt>` to type a prompt and run it. To see the real panel in Orca instead, run `orca plugin dev watch .`: the development folder replaces the installed copy while it runs.
+**Live UI preview:** `npm run web:install` once, then `npm run web:dev` opens the panel at http://localhost:5174 on sample data and redraws on every save. Add `?lang=vi&theme=dark&width=360` for the language, the theme and a sidebar's width, `?tab=models` for a section, `?demo=<prompt>` to type a prompt and run it. To see the real panel in Orca instead, run `orca plugin dev watch .`: the development folder is loaded as a second plugin, `local.enhance-prompt`, next to the installed one and with its own empty storage (none of your models, rules or history).
 
 The panel is built from `web/` into `src/web-dist` (`npm run web:build`); the worker has no build step. `node scripts/make-listing.mjs` regenerates the listing pictures from the web panel's sample data (with `npm run web:dev` running). Releases follow [AGENTS.md](AGENTS.md).
 

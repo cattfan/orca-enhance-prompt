@@ -8,7 +8,9 @@ The more of your project the model sees, the more specific the prompt it writes:
 | **Basic** | Workspace name and branch, the target agent | instant |
 | **Standard** (default) | Agent rule files, a README digest, stack and commands, the repo tree | ~0.5 s, then cached |
 | **Deep** | Git status, recent commits, uncommitted diff, up to 6 files relevant to your request | ~1 s |
-| **Max** | Up to 10 files, some picked by a model from the tree, plus recent output of the target terminal | one extra model call |
+| **Max** | Up to 10 files from the search and up to 8 more picked by a model from the file list, plus recent output of the target terminal | one extra model call |
+
+Below Standard nothing of the project's files is sent, but they can still be read on your machine: for the panel's **Skills & commands** list, and by a run at Off or Basic whose prompt starts with a command the plugin does not know by itself. See [Privacy & permissions](privacy.md#what-is-read-on-your-machine).
 
 ## What each level reads
 
@@ -19,7 +21,7 @@ The more of your project the model sees, the more specific the prompt it writes:
 
 ### Standard
 
-- **Agent rules**: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md`, `.cursorrules`, `.windsurfrules`, `.clinerules`, `CONTRIBUTING.md` and up to four `.cursor/rules` files.
+- **Agent rules**: `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md`, `.claude/CLAUDE.local.md`, `GEMINI.md`, `.github/copilot-instructions.md`, `.cursorrules`, `.windsurfrules`, `.clinerules` and `CONTRIBUTING.md`. Of the rule files under `.claude/rules`, `.cursor/rules` and `.github/instructions`, up to 24 are read: one without a path pattern is included (six at most); one with a path pattern waits for Deep and Max, where it is included when a file it covers is among those found or changed (four at most). Where the project has them, also the Spec Kit constitution (`.specify/memory/constitution.md`) and the OpenSpec files `openspec/config.yaml` and `openspec/project.md` (or the same two under `.openspec/`). What is sent of these at Standard shares 9,000 characters with the README digest (4,000 at most for one file, 1,500 for one of the modular rules); up to a third of that is kept for the constitution, the OpenSpec files and the modular rules without a path pattern, so long rule files do not push them out.
 - **README digest**: the intro plus the sections about install, setup, usage, development, tests, build and architecture, not just the first few kilobytes.
 - **Stack and commands**: package manager and scripts from `package.json`, `pyproject.toml`, `requirements.txt`, `go.mod`, `Cargo.toml`, Maven, Gradle, .NET, Flutter, Docker, Makefile and justfile targets, CI workflows. This is how the prompt ends with a test command that works in your repo.
 - **Repo tree**: folders two levels deep with file counts.
@@ -32,26 +34,27 @@ This part does not depend on your prompt, so it is cached per workspace and refr
 - **Git**: `git status`, the last 6 commits, and the uncommitted diff (trimmed).
 - **Relevant code**: keywords, identifiers, paths and dotted names such as `agent.prompt.before` are taken from your request. Each one is searched with `git grep` and weighted by how rare it is in the repo, so a specific name beats a common word like "timeout". File names that match count too, and so do files you changed. The best files are included as numbered snippets around the matching lines.
 
-Write the names you know, in backticks if you like (`` `validateSession` ``, `src/auth/session.ts`), and Deep will find them. Requests in Vietnamese or Chinese work too: identifiers and paths are matched as they are.
+Write the names you know, in backticks if you like (`` `validateSession` ``, `src/auth/session.ts`), and Deep will find them. Requests in Vietnamese or Chinese work too: identifiers and paths are matched as they are. A word with accented letters (Vietnamese `đăng nhập`, Spanish `sesión`) is searched whole, like an English word; words in Chinese or another script that is not Latin are not searched, so there the names and paths you write are what finds the files.
 
 ### Max
 
-- Everything in Deep, with up to 10 files.
-- A model reads the file list and picks the files it thinks matter. This uses the **File picker model** from the Models tab, or your model chain.
+- Everything in Deep, with up to 10 files from the search instead of 6.
+- A model reads the file list and picks the files it thinks matter: up to 8 of its picks are added to those 10, so a prompt at Max can quote up to 18 files. The level's size limit holds for all of them together. This uses the **File picker model** from the Models tab or, when none is set, the models the run itself uses. Your prompt and the list of file paths (600 at most) go to it, and the step **AI picking files** on the progress card names it.
 - The last lines of the target agent's terminal (100 by default, see **Terminal lines** in [Settings](settings.md#context)), useful when the agent just failed and you want to tell it what to do next.
-- With **Read other agents' sessions** on (a switch in the panel's Settings; it starts off): the other agents running in the same workspace (kind, title, state) and the last lines of their terminals, so the prompt knows what the other agents are doing. How many agents (1 to 8, 4 by default) and how many lines of each terminal (10 to 300, 80 by default) is set right under that switch, or in Orca's Settings; keys and passwords are masked, and the sessions are listed after everything else so they never push out project context. Untick **Other agents** to leave them out of a run.
+- With **Read other agents' sessions** on (a switch in the panel's Settings; it starts off): the other agents running in the same workspace (kind, title, state) and the last lines of their terminals, so the prompt knows what the other agents are doing. The workspace is the one the run was started in, also when you look at another one before the run gets there. How many agents (1 to 8, 4 by default) and how many lines of each terminal (10 to 300, 80 by default) is set right under that switch, or in Orca's Settings; keys and passwords are masked, and the sessions are listed after everything else so they never push out project context. Untick **Other agents** to leave them out of a run.
 
   ![Settings: Read other agents' sessions with its agents and lines](assets/guide/9-other-agents-settings.png)
 
 ## See what is sent
 
-- Opening **Options** gathers everything for the current level without calling a model, and lists it below the options.
+- Opening **Options** gathers everything for the current level without calling a model, and lists it below the options. Picking another level there reads the list again, for that level.
 - After each enhance, that list shows each item used, with its size. Untick an item and it is left out of the next enhance.
-- Items are kept in priority order (rules, stack, files, git, terminal, tree) and trimmed to fit a budget per level, so a huge README cannot crowd out your code.
+- Items are kept in priority order (rules, stack, files, git, terminal, tree) and trimmed to fit a budget per level, so a huge README cannot crowd out your code. The item that crosses the budget is cut at its end and marked as trimmed; terminal output (yours and other agents') is cut at its start instead, so its newest lines stay.
 
 ## Never sent
 
-- `.env` and `.env.*` files, `*.pem`, `*.key`, `*.p12`, keystores, SSH keys, and any file named like `secret` or `credentials` are never read, listed, searched or diffed.
+- `.env` files in every spelling (`.env.local`, `.envrc`, `prod.env`), `*.pem`, `*.key`, `*.p12` and the other key and certificate files, keystores, SSH keys, the sign-in files of tools (`.npmrc`, `.netrc`, `.pgpass`, `kubeconfig`, Terraform variables and state) and any file named like `secret` or `credentials` are never read, listed, searched or diffed. The whole list is in [Privacy & permissions](privacy.md#what-is-read-on-your-machine).
+- MCP configuration and agent settings files (`.mcp.json`, `.claude/settings.json`, `settings.local.json` and the like) are left out of the file list and are never quoted as files: only the names of the MCP servers are taken from them. Their changed lines are left out of the git diff as well; a changed one is still named in the git status ([Privacy & permissions](privacy.md#what-is-read-on-your-machine)).
 - Binary files.
 - Anything matching **Exclude from code search** (by default `dist/`, `build/`, `out/`, `coverage/`, lockfiles, minified files and source maps).
 
@@ -61,7 +64,7 @@ With a target terminal picked and **Adapt to the target agent** on, the prompt i
 
 | Agent | Shape |
 | --- | --- |
-| Claude Code | Markdown sections or XML tags, a plan or todo list for multi-step work, the exact verification command |
+| Claude Code | Sections as Markdown headings (no XML tags), the exact verification command; how it plans and tracks the work is left to it |
 | Codex | Short imperative bullets, explicit paths, the exact test or lint command |
 | Gemini CLI | Numbered steps, explicit paths, what to verify |
 | Aider | The files to add first, then the change |
@@ -69,4 +72,4 @@ With a target terminal picked and **Adapt to the target agent** on, the prompt i
 
 ## Remote workspaces
 
-For SSH and WSL workspaces, the plugin can't read files on the remote host. These get **Basic** context; the panel says so in the context list under **Options**.
+For SSH and WSL workspaces, the plugin can't read files on the remote host. These get **Basic** context; the panel says so in the context list under **Options** and, after a run, in a line under the result.
