@@ -44,7 +44,7 @@ function uiStrings(): Set<string> {
     ...Object.values(AGENT_STATE_LABELS),
     ...Object.values(CAPABILITY_KIND_LABELS),
     ...Object.values(SDD_PHASE_LABELS),
-    ...QUICK_MODES.map((mode) => mode.label),
+    ...QUICK_MODES.flatMap((mode) => (mode.hint ? [mode.label, mode.hint] : [mode.label])),
     ...STARTER_CAPABILITIES.map((item) => item.description),
     ...Object.values(DISCLOSURES).flat(),
     ...BUILT_IN_STRUCTURES.flatMap((structure) => [structure.name, ...structure.sections]),

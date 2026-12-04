@@ -344,14 +344,15 @@ export async function setPersonalSkills(enabled: boolean): Promise<void> {
   }
 }
 
-/** Applies a one-click quick mode chip (style or SDD structure). */
+/**
+ * Applies a one-click quick mode chip. A style chip sets the style and nothing else: the structure
+ * picked under Options stays, as it does when a style is picked there. The SDD chip alone sets a
+ * structure (its hint says so) and leaves the style; pressed again it gives the structure back to
+ * the style ("By style"), since no other chip takes it off.
+ */
 export function pickQuickMode(mode: QuickMode): void {
-  if (mode.structureId) {
-    set(structureChoice, mode.structureId)
-  } else {
-    set(structureChoice, '')
-    if (mode.style) set(style, mode.style)
-  }
+  if (mode.structureId) set(structureChoice, read(structureChoice) === mode.structureId ? '' : mode.structureId)
+  else if (mode.style) set(style, mode.style)
 }
 
 /**

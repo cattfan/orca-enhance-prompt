@@ -115,16 +115,22 @@ on **Read personal skills**: the last row of the list offers **Turn on…**, and
 
 ### Quick modes
 
-Under the prompt box is a row of one-press choices: **Balanced**, **Concise**, **Bug fix**, **New
-feature** and **Plan first** pick that [style](getting-started.md#styles), and **Feature spec
-(SDD)** picks the built-in [prompt structure](rules-and-fixes.md#prompt-structures) of that name.
-The one in use is filled in. **Options** holds the same choices, and the styles and structures
-that are not in the row.
+Under the prompt box is a row of one-press choices. **Balanced**, **Concise**, **Bug fix**, **New
+feature** and **Plan first** pick that [style](getting-started.md#styles) and nothing else: a
+structure you picked under **Options** stays. **Feature spec (SDD)** is the one that sets a
+[prompt structure](rules-and-fixes.md#prompt-structures), the built-in one of that name, and it
+leaves the style as it is (its tooltip says so); press it again to go back to **By style**. The
+style in use is filled in, and so is **Feature spec (SDD)** while its structure is on. A structure
+takes the place of the style's own sections, so while one is on the prompt is written under its
+headings. **Options** holds the same choices, and the styles and structures that are not in the
+row.
 
 The line above the box names the project you are in and the toolkits found in it (**Spec Kit**,
 **OpenSpec**, **BMAD**, **Claude ECC**, **Claude Code**, **Agent Skills**; two at most). On its
-right is the context level (**Context: Standard**), with the style or structure before it when
-that is not one of the quick modes; press it to open the options.
+right is the context level (**Context: Standard**). What the prompt is written under stands
+before it when no filled-in quick mode shows it: a structure picked under **Options** (**Steps ·
+Standard**), whatever style is pressed in the row, or a style that is not in the row. Press it to
+open the options.
 
 ### In one go: enhance and send without reading
 

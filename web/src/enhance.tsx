@@ -1248,6 +1248,7 @@ function QuickModeBar() {
             key={mode.id}
             type="button"
             aria-pressed={active}
+            title={mode.hint ? t(mode.hint) : undefined}
             onClick={() => pickQuickMode(mode)}
             className={cn(
               'rounded-full border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap transition-colors',

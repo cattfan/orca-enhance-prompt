@@ -368,7 +368,8 @@ test('panel loads project skills and commands, completes triggers, and opens rul
   pickQuickMode(spec)
   assert.equal(read(structureChoice), 'spec')
   assert.equal(isQuickModeActive(spec), true)
-  assert.equal(isQuickModeActive(bugfix), false)
+  // The style is still Bug fix: the SDD chip set the structure and nothing else.
+  assert.equal(isQuickModeActive(bugfix), true)
   assert.equal(activeModeLabel(), 'Feature spec (SDD)')
   assert.equal(statusSummaryLabel(), 'Context: Standard')
   // Non-quick structure or style: status strip surfaces both mode and level.
@@ -406,6 +407,46 @@ test('panel loads project skills and commands, completes triggers, and opens rul
   assert.deepEqual(read(capabilities).map((c) => c.trigger), ['/rust'])
   assert.deepEqual(view2.errors, [])
   await view2.unmount()
+})
+
+test('a style chip sets the style and leaves the structure picked under Options alone; the SDD chip alone sets a structure, says so in four languages, and gives it back when pressed again', async () => {
+  const view = await mountPanel(mockHost({ requests: { 'models.get': modelsView([gpt]), 'targets.list': { targets: [] } } }))
+  const chip = (id: string) => QUICK_MODES.find((mode) => mode.id === id)!
+  // A structure picked on purpose under Options: the strip names it.
+  set(structureChoice, 'steps')
+  assert.equal(statusSummaryLabel(), 'Steps · Standard')
+  // Every style chip sets its style and leaves that structure where it is.
+  for (const mode of QUICK_MODES.filter((entry) => entry.style)) {
+    pickQuickMode(mode)
+    assert.deepEqual([read(style), read(structureChoice)], [mode.style, 'steps'], mode.id)
+    // The pressed chip shows as pressed, alone among the style chips, and the strip still names
+    // the structure the prompt is written under.
+    assert.deepEqual(QUICK_MODES.filter((entry) => isQuickModeActive(entry)).map((entry) => entry.id), [mode.id])
+    assert.equal(statusSummaryLabel(), 'Steps · Standard', mode.id)
+  }
+  // The SDD chip is the one chip that sets a structure, and it leaves the style.
+  assert.deepEqual(QUICK_MODES.filter((entry) => entry.structureId).map((entry) => entry.id), ['spec'])
+  pickQuickMode(chip('spec'))
+  assert.deepEqual([read(style), read(structureChoice)], ['plan', 'spec'])
+  assert.deepEqual(QUICK_MODES.filter((entry) => isQuickModeActive(entry)).map((entry) => entry.id), ['plan', 'spec'])
+  // Its chip shows the structure, so the strip does not repeat it.
+  assert.equal(statusSummaryLabel(), 'Context: Standard')
+  // Pressed again it gives the structure back to the style, as "By style" under Options does.
+  pickQuickMode(chip('spec'))
+  assert.deepEqual([read(style), read(structureChoice)], ['plan', ''])
+  assert.deepEqual(QUICK_MODES.filter((entry) => isQuickModeActive(entry)).map((entry) => entry.id), ['plan'])
+  // A style no chip shows is named in the strip, with or without a chip's structure.
+  set(style, 'refactor')
+  assert.equal(statusSummaryLabel(), 'Refactor · Standard')
+  // Only the chip that sets a structure carries a hint, and the hint says so in every language.
+  for (const mode of QUICK_MODES) assert.equal(typeof mode.hint === 'string', Boolean(mode.structureId), mode.id)
+  const hint = chip('spec').hint ?? ''
+  assert.match(hint, /structure/)
+  assert.match(dictionaries.vi[hint as keyof typeof dictionaries.vi] ?? '', /cấu trúc/)
+  assert.match(dictionaries.zh[hint as keyof typeof dictionaries.zh] ?? '', /结构/)
+  assert.match(dictionaries.es[hint as keyof typeof dictionaries.es] ?? '', /estructura/)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
 })
 
 test('the command bar shows what a run will keep: a command of the list that was read, a name under a namespace where no list was read, and a command picked from the menu', async () => {

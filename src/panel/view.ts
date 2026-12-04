@@ -367,21 +367,25 @@ export function matchingCapabilities(text: string, items: readonly ProjectCapabi
   return fits.slice(0, max)
 }
 
-/** One-click mode pills shown under the composer: common styles plus Spec-Driven Development. */
-export type QuickMode = { id: string; label: string; style?: Style; structureId?: string }
+/**
+ * One-click mode pills shown under the composer: common styles plus Spec-Driven Development. A
+ * chip with a `style` sets the style and nothing else; the chip with a `structureId` is the one
+ * that sets a structure, and its `hint` says so (actions.ts: pickQuickMode).
+ */
+export type QuickMode = { id: string; label: string; style?: Style; structureId?: string; hint?: string }
 export const QUICK_MODES: QuickMode[] = [
-  { id: 'balanced', label: 'Balanced', style: 'balanced', structureId: '' },
-  { id: 'concise', label: 'Concise', style: 'concise', structureId: '' },
-  { id: 'bugfix', label: 'Bug fix', style: 'bugfix', structureId: '' },
-  { id: 'feature', label: 'New feature', style: 'feature', structureId: '' },
-  { id: 'plan', label: 'Plan first', style: 'plan', structureId: '' },
-  { id: 'spec', label: 'Feature spec (SDD)', structureId: 'spec' }
+  { id: 'balanced', label: 'Balanced', style: 'balanced' },
+  { id: 'concise', label: 'Concise', style: 'concise' },
+  { id: 'bugfix', label: 'Bug fix', style: 'bugfix' },
+  { id: 'feature', label: 'New feature', style: 'feature' },
+  { id: 'plan', label: 'Plan first', style: 'plan' },
+  { id: 'spec', label: 'Feature spec (SDD)', structureId: 'spec', hint: 'Sets the structure, not the style. Press again to go back to "By style".' }
 ]
 
+/** A style chip is pressed while its style is the picked one, the SDD chip while its structure is: the two are separate choices. */
 export function isQuickModeActive(mode: QuickMode): boolean {
-  const chosenStructure = read(structureChoice)
-  if (mode.structureId) return chosenStructure === mode.structureId
-  return !chosenStructure && read(effectiveStyle) === mode.style
+  if (mode.structureId) return read(structureChoice) === mode.structureId
+  return read(effectiveStyle) === mode.style
 }
 
 /** Active style or structure name for the composer's top status bar. */
@@ -402,12 +406,15 @@ export function activeLevelLabel(): string {
 }
 
 /**
- * Right-side summary in the top status strip: avoids repeating a mode already highlighted in
- * QuickModeBar, showing only Context level unless a non-quick style/structure is active.
+ * Right-side summary in the top status strip. It names what the prompt is written under, the
+ * structure when one is picked and else the style, unless a pressed chip of QuickModeBar already
+ * shows that: then the context level alone. A structure picked under Options stays named here
+ * whatever style chip is pressed.
  */
 export function statusSummaryLabel(): string {
   const levelText = t('Context: {level}', { level: activeLevelLabel() })
-  const shownInQuickBar = QUICK_MODES.some((mode) => isQuickModeActive(mode))
+  const structure = structureValue()
+  const shownInQuickBar = QUICK_MODES.some((mode) => (structure === 'style' ? !mode.structureId && isQuickModeActive(mode) : mode.structureId === structure))
   return shownInQuickBar ? levelText : `${activeModeLabel()} · ${activeLevelLabel()}`
 }
 
