@@ -3,7 +3,7 @@ import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { agentsSummary, otherAgents, readSession, redactSecrets, SESSION_CHARS } from './agents.ts'
 import { gatherContext } from './index.ts'
-import { redactCode } from './secrets.ts'
+import { redactCode, redactFile } from './secrets.ts'
 import { namesWorkspace } from '../workspaces.ts'
 
 // Fake credentials, built at run time so they never sit in the source as one string.
@@ -79,6 +79,28 @@ test('what was printed is masked in the shapes commands and logs give a secret; 
     'running pnpm test, 12 passed'
   ]
   for (const line of kept) assert.equal(redactSecrets(line), line)
+})
+
+test('a file that is not program code is masked as what was printed is, as well: a value without quotes goes; in program code it stays', () => {
+  // Fake values, put together here so that none of them sits in the source as one string.
+  const plain = ['plain', 'value', 'pw', '2026'].join('-')
+  const stripe = ['sk', 'live', 'abcdefghijklmnop5678'].join('_')
+  const lines = ['DB_PASSWORD=' + plain, 'api_token: ' + plain, 'key = "' + stripe + '"', 'const password = readPassword()'].join('\n')
+  const configuration = [
+    'docker-compose.yml', 'config/app.yaml', 'application.properties', 'config.ini', 'nginx.conf', 'setup.cfg', 'my.cnf', 'settings.toml',
+    'env.example', '.env.sample', 'config/env.production', 'staging.env',
+    'scripts/deploy.sh', 'run.bash', 'setup.ps1', 'build.cmd',
+    'Dockerfile', 'docker/api.Dockerfile', 'Dockerfile.prod', 'Containerfile',
+    '.npmrc', 'npmrc', '.yarnrc', 'C:\\attached\\deploy.sh'
+  ]
+  const code = ['src/client.ts', 'src/env.ts', 'main.py', 'Main.java', 'server.go', 'README.md', 'schema.sql', 'styles.css', 'package.json', 'src', 'notes']
+  assert.deepEqual(configuration.filter((name) => redactFile(name, lines).includes(plain)), [], 'a value without quotes is left in')
+  for (const name of configuration) assert.ok(redactFile(name, lines).startsWith('DB_PASSWORD=[redacted]\napi_token: [redacted]\n'), name)
+  // Program code is masked as before, where a value is certainly a secret: the rest reads as the code it is.
+  for (const name of code) assert.equal(redactFile(name, lines), redactCode(lines), name)
+  assert.ok(redactCode(lines).includes(plain) && redactCode(lines).endsWith('const password = readPassword()'))
+  // A value in a credential format goes in every kind of file.
+  for (const name of [...configuration, ...code]) assert.ok(!redactFile(name, lines).includes(stripe), name)
 })
 
 test('in source code only what is certainly a secret is masked: the code keeps reading as code', () => {

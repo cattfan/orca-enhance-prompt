@@ -29,7 +29,7 @@ import { readProjectRules } from './instructions.ts'
 import { contentScores, scoreFiles, weightedKeywords } from './relevance.ts'
 import { detectStack } from './stack.ts'
 import { agentsSummary, MAX_SESSIONS, otherAgents, readSession, SESSION_LINES, type RunWorkspace } from './agents.ts'
-import { redactCode, redactSecrets } from './secrets.ts'
+import { redactCode, redactFile, redactSecrets } from './secrets.ts'
 import { agentActivity, savedFiles } from './activity.ts'
 import { forgetTerminal, learnTerminal, loadTerminals, workspacesOfTerminals } from './terminals.ts'
 import { namesWorkspace, pathInWorkspaceId, workspaceTitle } from '../workspaces.ts'
@@ -654,9 +654,11 @@ async function dynamicParts(
     const text = await readText(root, entry.path)
     if (!text) continue
     // A key that sits in a source file is masked where it is certainly one; the code around it
-    // stays. Before the lines are picked and cut to width: a key the cut would split is not
-    // recognised (a masked value keeps its line breaks, so the line numbers still hold).
-    out.push(item(`file:${entry.path}`, 'file', raw(entry.path), snippet(redactCode(text), entry.hits, perFile), entry.why))
+    // stays. A file that is not program code (a configuration, a shell script) is masked by the
+    // names of its values as well. Before the lines are picked and cut to width: a key the cut
+    // would split is not recognised (a masked value keeps its line breaks, so the line numbers
+    // still hold).
+    out.push(item(`file:${entry.path}`, 'file', raw(entry.path), snippet(redactFile(entry.path, text), entry.hits, perFile), entry.why))
   }
   // Path-scoped modular rules (`.claude/rules/`, `.cursor/rules/`, `.github/instructions/`) matching active files.
   const activeFiles = [...new Set([...picked.map((entry) => entry.path), ...changed])]

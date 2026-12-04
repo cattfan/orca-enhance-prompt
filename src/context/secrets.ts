@@ -1,8 +1,9 @@
 // Masking of values that look like keys, tokens or passwords, before text goes to a model.
 // Two strengths: `redactSecrets` for what was printed (terminal output, command lines), which may
 // cut too much, and `redactCode` for source code (a diff, a file's lines), which must not: it
-// masks only what is certainly the value of a secret. Neither can catch everything, and the
-// panel says so.
+// masks only what is certainly the value of a secret. A file's text goes through `redactFile`,
+// which takes both for a file that is not program code. None can catch everything, and the panel
+// says so.
 
 /** `sk-...`, `pk-...`, `rk-...`: API keys of several providers. In code these letters also start ordinary names. */
 const DASHED_KEY = /\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}/g
@@ -151,4 +152,32 @@ export function redactCode(text: string): string {
   return maskFormats(keys).replace(SECRET_LITERAL, (match, lead: string, quote: string, value: string) =>
     /[A-Za-z]/.test(value) && /\d/.test(value) && !PLAIN_URL.test(value) ? `${lead}${quote}[redacted]${quote}` : match
   )
+}
+
+/** Configuration in `key: value` or `key=value` lines, and shell scripts, by the file's ending. */
+const CONFIG_ENDING = /\.(?:ya?ml|properties|ini|conf|cfg|cnf|toml|env|sh|bash|zsh|ksh|fish|ps1|bat|cmd)$/i
+/**
+ * The same by the whole name: a Dockerfile (`Dockerfile.prod`, `api.Dockerfile`), a tool's `rc`
+ * file (`.npmrc`, `.yarnrc`; an attached one has lost its dot), and an env file under a name
+ * `isSensitive` lets through (`env.example`). `env.ts` is program code.
+ */
+const CONFIG_NAME =
+  /^(?:(?:[\w.-]+\.)?(?:dockerfile|containerfile)(?:\.[\w.-]+)?|\.[\w-]+rc|(?:npm|yarn|net|pypi|curl|wget)rc|\.?env(?:[._-](?:example|sample|template|dist|defaults?|local|dev|development|prod|production|stage|staging|test|ci|docker))*)$/i
+
+/** Whether a file is configuration, a shell script or a Dockerfile rather than program code, by its name. */
+export function isConfigFile(path: string): boolean {
+  const name = path.split(/[/\\]/).pop() ?? path
+  return CONFIG_ENDING.test(name) || CONFIG_NAME.test(name)
+}
+
+/**
+ * A file's text, masked for a model: as source code, and for a file that is not program code as
+ * what was printed is, too. Such a file holds its credentials without quotes
+ * (`POSTGRES_PASSWORD: …`, `export API_TOKEN=…`), which `redactCode` leaves alone; there the name
+ * decides, and a harmless value under a name that only sounds secret goes as well. Line breaks
+ * stay, so the lines keep their numbers. Mask before cutting, as with the two it is made of.
+ */
+export function redactFile(path: string, text: string): string {
+  const code = redactCode(text)
+  return isConfigFile(path) ? redactSecrets(code) : code
 }

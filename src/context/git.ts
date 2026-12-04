@@ -2,7 +2,7 @@
 import { execFile } from 'node:child_process'
 import { killTree } from '../cli.ts'
 import { isAgentConfig, isSensitive, SENSITIVE_FOLDERS, SENSITIVE_NAMES } from './files.ts'
-import { redactCode } from './secrets.ts'
+import { redactFile } from './secrets.ts'
 
 export function git(
   cwd: string,
@@ -120,7 +120,8 @@ export function parseNameStatus(out: string): string[][] {
  * Uncommitted changes, without any file that may hold secrets (`isSensitive`) or that `allow` refuses
  * (the person's exclude patterns). A rename or copy is left out whole when either side is refused,
  * so renaming `secrets.json` to `data.json` does not show its content. In the files that are shown,
- * a value that is certainly a credential is masked (`redactCode`); the code around it stays.
+ * a value that is certainly a credential is masked, and in a file that is not program code a value
+ * under a name that says it holds a secret as well (`redactDiff`); the code around it stays.
  */
 export async function gitDiff(
   root: string,
@@ -147,7 +148,19 @@ export async function gitDiff(
   }
   const diff = (await git(root, ['diff', 'HEAD', '-M', '-U2', '--no-ext-diff', '--', ...pathspecs], { maxBytes: 4_000_000, signal })) ?? ''
   // A key pasted into a source file is in the diff too: masked where it is certainly one.
-  return { stat: stat.trim(), diff: diff.length > maxChars ? `${maskedStart(diff, maxChars)}\n…(diff truncated)` : redactCode(diff) }
+  return { stat: stat.trim(), diff: diff.length > maxChars ? `${maskedStart(diff, maxChars)}\n…(diff truncated)` : redactDiff(diff) }
+}
+
+/**
+ * A diff, masked file by file, each part as the file's own lines are (`redactFile`): the changed
+ * lines of a configuration file or a shell script lose a value without quotes, those of program
+ * code keep reading as code. A text that is no diff is masked as code.
+ */
+export function redactDiff(diff: string): string {
+  return diff
+    .split(/^(?=diff --git )/m)
+    .map((part) => redactFile((/^diff --git .* b\/(.*)$/m.exec(part)?.[1] ?? '').replace(/"$/, ''), part))
+    .join('')
 }
 
 /**
@@ -158,7 +171,7 @@ export async function gitDiff(
  */
 export function maskedStart(text: string, maxChars: number): string {
   const spare = text.slice(0, maxChars + 2000)
-  if (spare.length === text.length) return redactCode(text).slice(0, maxChars)
+  if (spare.length === text.length) return redactDiff(text).slice(0, maxChars)
   // The last line of `spare` is unfinished. With a line break after `maxChars` it is simply left
   // out; in one very long line (minified code), the unfinished last word is.
   let end = spare.lastIndexOf('\n')
@@ -166,7 +179,7 @@ export function maskedStart(text: string, maxChars: number): string {
     end = spare.length
     while (end > 0 && !/\s/.test(spare[end - 1])) end--
   }
-  return redactCode(spare.slice(0, end)).slice(0, maxChars)
+  return redactDiff(spare.slice(0, end)).slice(0, maxChars)
 }
 
 export async function gitFiles(root: string, signal?: AbortSignal): Promise<string[] | null> {

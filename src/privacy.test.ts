@@ -399,7 +399,7 @@ function textIn(body: string | undefined): string {
 const fakeKey = (tail: string) => ['sk', 'live', `${tail}0123456789abcdefghij`.slice(0, 20)].join('_')
 
 /** What a Deep run tells the model about a project with these files (no git), on this branch. */
-async function sentAbout(prefix: string, files: Record<string, string>, prompt: string, branch = 'main'): Promise<string> {
+async function sentAbout(prefix: string, files: Record<string, string>, prompt: string, branch = 'main', settings: Settings = {}): Promise<string> {
   const root = tempDir(prefix)
   for (const [path, text] of Object.entries(files)) {
     mkdirSync(join(root, path, '..'), { recursive: true })
@@ -408,7 +408,7 @@ async function sentAbout(prefix: string, files: Record<string, string>, prompt: 
   const bodies = capture()
   const worker = await mountWorker(main, {
     host: mockHost({
-      settings: { allowGit: false },
+      settings: { allowGit: false, ...settings },
       storage: { models: { profiles: [profile] } },
       secrets: { 'apiKey.oa': 'k' },
       results: {
@@ -475,6 +475,53 @@ test('a key in the body of the command a prompt begins with is masked in what a 
   )
   assert.ok(sent.includes('Write a failing test first, then implement.\nThe test database signs in with [redacted] for now.'), 'the body of /tdd is not in the request, or not masked')
   assert.ok(!sent.includes(key.slice(0, 12)), 'a key in the body of an invoked command reached the model')
+})
+
+test('a password without quotes in a configuration file, a shell script or a Dockerfile is masked in the lines a run quotes, also in a file that is always included; program code keeps reading as code', async () => {
+  // Crafted values, one for each file, so that a leak names its file.
+  const plain = (file: string) => ['plain', file, 'pw', '2026'].join('-')
+  const sent = await sentAbout(
+    'privacy-config-mask-',
+    {
+      'deploy/docker-compose.yml': 'services:\n  db:\n    environment:\n      POSTGRES_PASSWORD: ' + plain('compose') + '\n',
+      'deploy/application.properties': 'spring.datasource.url=jdbc:postgresql://db/shop\nspring.datasource.password=' + plain('properties') + '\n',
+      'deploy/release.sh': '#!/bin/sh\nexport API_TOKEN=' + plain('script') + '\n./publish\n',
+      'deploy/Dockerfile': 'FROM node:22\nENV SECRET_KEY=' + plain('dockerfile') + '\n',
+      'deploy/config.ini': '[api]\napi_key = ' + plain('ini') + '\n',
+      'deploy/client.ts': 'export function deployClient(token: string) {\n  const password = readPassword()\n  return connect(token, password)\n}\n',
+      'ops/compose.yaml': 'services:\n  cache:\n    environment:\n      REDIS_PASSWORD: ' + plain('always') + '\n'
+    },
+    'fix the deploy',
+    'main',
+    { extraContextFiles: 'ops/compose.yaml' }
+  )
+  // Each file was quoted: the name that says what the value is stays, the value is gone...
+  for (const line of ['POSTGRES_PASSWORD: [redacted]', 'spring.datasource.password=[redacted]', 'export API_TOKEN=[redacted]', 'ENV SECRET_KEY=[redacted]', 'api_key = [redacted]', 'REDIS_PASSWORD: [redacted]']) {
+    assert.ok(sent.includes(line), line)
+  }
+  assert.deepEqual(['compose', 'properties', 'script', 'dockerfile', 'ini', 'always'].filter((file) => sent.includes(plain(file))), [], 'sent as it is')
+  // ...and what is no secret stays as it is, in a configuration file and in program code.
+  assert.ok(sent.includes('spring.datasource.url=jdbc:postgresql://db/shop') && sent.includes('./publish'), 'a configuration file lost a line that held no secret')
+  assert.ok(sent.includes('const password = readPassword()') && sent.includes('return connect(token, password)'), 'program code was masked by its names')
+})
+
+test('the diff is masked file by file: a changed line of a configuration file loses a value without quotes, a changed line of program code stays', async () => {
+  const plain = ['plain', 'diff', 'pw', '2026'].join('-')
+  const root = gitRepo('privacy-diff-config-')
+  mkdirSync(join(root, 'deploy'))
+  writeFileSync(join(root, 'deploy', 'docker-compose.yml'), 'services:\n  db:\n    environment:\n      POSTGRES_PASSWORD: ' + plain + '\n')
+  writeFileSync(join(root, 'src', 'login.ts'), 'export function login() {\n  const password = readPassword()\n}\n')
+  // A new file is in the diff once git knows of it.
+  execFileSync('git', ['add', 'deploy/docker-compose.yml'], { cwd: root, stdio: 'ignore' })
+  const bodies = capture()
+  const worker = await mountWorker(main, { host: hostOfProject({}, root) })
+  await worker.request('prompt.enhance', { prompt: 'tidy the notes', level: 'deep' })
+  await worker.deactivate()
+  const sent = textIn(bodies.at(-1))
+  const diff = sent.slice(sent.indexOf('diff --git '))
+  assert.ok(diff.includes('+      POSTGRES_PASSWORD: [redacted]'), diff.slice(0, 1200))
+  assert.ok(!sent.includes(plain), 'a password without quotes in a changed configuration file reached the model')
+  assert.ok(diff.includes('+  const password = readPassword()'), 'a changed line of program code was masked by its names')
 })
 
 test('a diff longer than its limit is masked before it is cut: a key that lies across the cut does not reach the model, not even its first part', async () => {

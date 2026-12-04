@@ -190,6 +190,13 @@ test('an attached text is masked before it is cut and sent: a log like terminal 
   assert.deepEqual(secrets.filter((value) => sent[0].includes(value)), [])
 })
 
+test('an attached shell script is masked like one of the project: a value without quotes under a name that says it holds a secret goes, the commands stay', async () => {
+  const plain = ['plain', 'attached', 'pw', '2026'].join('-')
+  const script = await attach('att-masked-script', 'deploy.sh', ['#!/bin/sh', 'export API_TOKEN=' + plain, './publish --dry-run'].join('\n'))
+  const [text] = (await loadFiles([script])).texts.map((entry) => entry.content)
+  assert.equal(text, '#!/bin/sh\nexport API_TOKEN=[redacted]\n./publish --dry-run')
+})
+
 test('an attached file is a picture or a text by its bytes, whatever its name says', async () => {
   // A text file named like a picture, and a picture named like a text file.
   const notes = await attach('att-kind-1', 'notes.png', 'ERROR: cannot find module x')

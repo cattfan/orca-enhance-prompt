@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { MAX_ATTACHMENT_BYTES, MAX_CHUNK_BASE64, MAX_IMAGE_BYTES, MAX_IMAGES, sizeOver } from './image-limits.ts'
 import { megabytes, sniffImage, type ImageData } from './images.ts'
-import { redactCode, redactSecrets } from './context/secrets.ts'
+import { redactFile, redactSecrets } from './context/secrets.ts'
 import { LlmError } from './llm.ts'
 import { msg } from './messages.ts'
 
@@ -126,10 +126,10 @@ export function excerpt(text: string, max = TEXT_MAX): { text: string; cut: numb
 }
 
 /**
- * Source code and markup, by the file's ending: masked like the project's own source lines
- * (`redactCode`), so the code stays readable. Any other text (a log, a configuration, a file with
- * no ending) is masked like terminal output (`redactSecrets`), which goes by the name and may cut
- * too much.
+ * Source code and markup, by the file's ending: masked like the project's own files (`redactFile`:
+ * program code stays readable, a shell script is masked by the names of its values as well). Any
+ * other text (a log, a configuration, a file with no ending) is masked like terminal output
+ * (`redactSecrets`), which goes by the name and may cut too much.
  */
 const CODE_FILE = /\.(?:[cm]?[jt]sx?|py|go|rs|java|kts?|swift|dart|scala|lua|c|h|cc|cpp|hpp|cs|rb|php|vue|svelte|astro|css|scss|less|html?|sql|sh|bash|zsh|ps1|mdx?)$/i
 
@@ -160,7 +160,7 @@ export async function loadFiles(paths: readonly string[]): Promise<LoadedFiles> 
     if (type || bytes.includes(0)) continue
     // Masked before it is cut: a key that the cut would split is not recognised afterwards.
     const text = bytes.toString('utf8')
-    const { text: content, cut } = excerpt(CODE_FILE.test(path) ? redactCode(text) : redactSecrets(text))
+    const { text: content, cut } = excerpt(CODE_FILE.test(path) ? redactFile(path, text) : redactSecrets(text))
     out.texts.push({ path, name: basename(path), content, cut })
   }
   return out

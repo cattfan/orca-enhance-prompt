@@ -2,7 +2,7 @@
 // Spec Kit / OpenSpec project governance, and a README digest.
 import { parseFrontmatter, rulePatterns, type ScopedRule } from './ecosystem.ts'
 import { readText } from './files.ts'
-import { redactCode } from './secrets.ts'
+import { redactCode, redactFile } from './secrets.ts'
 
 /** Rule files agents themselves read, most specific first. */
 const RULE_FILES = [
@@ -108,8 +108,9 @@ export async function readProjectRules(
     Promise.all(modularNames.map(async (name) => ({ name, text: await readText(root, name) })))
   ])
 
-  // Every text is masked before anything is cut from it.
-  const primary = primaryTexts.flatMap(({ name, text }) => (text?.trim() ? [{ name, text: redactCode(text.trim()), spec: specSet.has(name) }] : []))
+  // Every text is masked before anything is cut from it. A file the person listed, or a governance
+  // file, can be a configuration (`openspec/config.yaml`, a compose file): masked as one then.
+  const primary = primaryTexts.flatMap(({ name, text }) => (text?.trim() ? [{ name, text: redactFile(name, text.trim()), spec: specSet.has(name) }] : []))
   const scoped: ScopedRule[] = []
   const unconditional: TextItem[] = []
   for (const { name, text } of modularTexts) {
