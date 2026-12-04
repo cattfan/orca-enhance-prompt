@@ -35,6 +35,11 @@ itself runs in it (the panel's language is Auto by default). The language menu l
 update again, so the maintainer adds it with a release that changes the manifest anyway. Leave
 `orca-plugin.json` as it is in your pull request.
 
+The translated READMEs (`docs/readme/README.vi.md` and `README.zh-CN.md`) are shorter than
+[README.md](README.md) on purpose, but they list every feature it lists: a feature, a page under
+Docs or a way to give feedback added to README.md is added to both in the same change. They leave
+**Supported Models** and **Developing** to the English page and link to it.
+
 ## Changing code
 
 [AGENTS.md](AGENTS.md) holds the rules the code must keep (privacy switches, what may be typed into

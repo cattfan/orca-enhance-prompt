@@ -124,6 +124,7 @@ Mọi prompt đã cải thiện đều được lưu kèm kiểu và model. Tìm
 - **[Tự cải thiện](../auto-enhance.md)**: viết lại prompt mà chính Orca gửi cho agent (khi launch, task, orchestration), bằng luật của bạn hoặc một model nhanh.
 - **[Prompt theo từng agent](../context-levels.md#agent-aware-prompts)**: định dạng hợp với Claude Code, Codex, Gemini CLI hay Aider.
 - **[Chín kiểu prompt](../getting-started.md#styles)**: Cân bằng, Ngắn gọn, Đặc tả chi tiết, Sửa lỗi, Tính năng mới, Refactor, Review code, Lập kế hoạch trước, Chỉ hướng dẫn riêng.
+- **[Xem ngữ cảnh](../context-levels.md#see-what-is-sent)**: phần tùy chọn liệt kê những gì sẽ được gửi, trước khi gọi bất kỳ model nào.
 - **[Làm một lần](../user-guide.md#in-one-go-enhance-and-send-without-reading)**: với yêu cầu nhỏ, một lần bấm là cải thiện prompt rồi gửi luôn cho agent. Tắt cho đến khi bạn bật, và prompt được giữ lại mỗi khi terminal, dự án hay trạng thái của agent còn chưa chắc chắn.
 - **[Giữ lại prompt](../user-guide.md#1-write-enhance-send)**: lưu một prompt đã cải thiện, hoặc phần lịch sử bạn đang xem, thành file Markdown.
 - **[An toàn mặc định](../privacy.md)**: không bao giờ đọc file `.env`, key hay credentials; prompt chỉ gửi tới model bạn cấu hình.
@@ -164,7 +165,7 @@ Tài liệu chi tiết bằng tiếng Anh:
 
 | Trang | Nội dung |
 | --- | --- |
-| [User guide](../user-guide.md) | Hướng dẫn mọi tính năng kèm ảnh: cải thiện và gửi, tệp và ảnh chụp, tiến độ, tùy chọn, quy tắc, model, lịch sử, có gì mới |
+| [User guide](../user-guide.md) | Hướng dẫn mọi tính năng kèm ảnh: cải thiện và gửi, skill và lệnh, chế độ nhanh, tệp và ảnh chụp, tiến độ, tùy chọn, quy tắc, model, lịch sử, có gì mới |
 | [Your first enhanced prompt](../getting-started.md) | Mở panel, thêm model, cải thiện, gửi |
 | [Context levels](../context-levels.md) | Mỗi mức đọc gì và cách kiểm soát |
 | [Models](../models.md) | CLI subscription, API key, danh sách model, fallback |
@@ -173,6 +174,8 @@ Tài liệu chi tiết bằng tiếng Anh:
 | [Settings](../settings.md) | Mọi tuỳ chọn và giá trị mặc định |
 | [Privacy & permissions](../privacy.md) | Chạy gì, đọc gì, gửi đi đâu |
 | [Troubleshooting & FAQ](../troubleshooting.md) | Lỗi thường gặp và cách xử lý |
+
+Danh sách [model được hỗ trợ](../../README.md#supported-models) và phần [phát triển plugin](../../README.md#developing) (chạy kiểm tra, xem thử panel) chỉ có ở trang tiếng Anh.
 
 ---
 
@@ -185,6 +188,9 @@ Plugin không thu thập gì về cách bạn dùng nó, nên điều bạn kể
 - **Ý tưởng hay mong muốn**, nhỏ cũng được: [chia sẻ](https://github.com/cattfan/orca-enhance-prompt/issues/new?template=3-idea.yml).
 - **Bản dịch:** panel có tiếng Anh, Việt, Trung và Tây Ban Nha (cảm ơn [@YuniorGlez](https://github.com/YuniorGlez)). Muốn sửa câu chữ hay thêm ngôn ngữ: xem [CONTRIBUTING.md](../../CONTRIBUTING.md).
 - **Ngay trong panel:** biểu tượng bánh răng → Góp ý, hoặc nút dưới mục What's new sau mỗi lần cập nhật. Viết bằng tiếng Việt cũng được.
+- **Nhật ký thay đổi:** [CHANGELOG.vi.md](../changelog/CHANGELOG.vi.md) và [các bản phát hành](https://github.com/cattfan/orca-enhance-prompt/releases).
+- **Quyền riêng tư:** không theo dõi, không analytics. Xem [Privacy & permissions](../privacy.md).
+- **Ủng hộ:** [gắn sao](https://github.com/cattfan/orca-enhance-prompt) cho repo này.
 
 ---
 

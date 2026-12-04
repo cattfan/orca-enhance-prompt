@@ -124,6 +124,7 @@ OpenAI、Anthropic、OpenRouter、Gemini、Groq、DeepSeek、Mistral、Ollama、
 - **[自动优化](../auto-enhance.md)**：改写 Orca 自己发给 agent 的提示词（启动、任务、编排），使用你的规则或快速模型。
 - **[按 agent 定制](../context-levels.md#agent-aware-prompts)**：针对 Claude Code、Codex、Gemini CLI 或 Aider 调整格式。
 - **[九种风格](../getting-started.md#styles)**：均衡、简洁、详细规格、修复 bug、新功能、重构、代码审查、先做计划、仅自定义指令。
+- **[查看上下文](../context-levels.md#see-what-is-sent)**：在调用任何模型之前，选项中就会列出将要发送的内容。
 - **[一步完成](../user-guide.md#in-one-go-enhance-and-send-without-reading)**：对小请求，按一次即可优化提示词并发送给代理。默认关闭，需你手动开启；只要终端、项目或代理状态有任何不确定，提示词就会被留下。
 - **[保存提示词](../user-guide.md#1-write-enhance-send)**：把优化后的提示词，或你正在查看的历史记录，保存为 Markdown 文件。
 - **[默认安全](../privacy.md)**：从不读取 `.env`、密钥和凭据文件；提示词只发送到你配置的模型。
@@ -164,15 +165,17 @@ orca plugin update cattfan.enhance-prompt
 
 | 页面 | 内容 |
 | --- | --- |
+| [User guide](../user-guide.md) | 带图片的完整使用指南：优化并发送、技能与命令、快捷模式、文件和截图、进度、选项、规则、模型、历史、新功能 |
 | [Your first enhanced prompt](../getting-started.md) | 打开面板、添加模型、优化、发送 |
 | [Context levels](../context-levels.md) | 每个级别读取什么，如何控制 |
 | [Models](../models.md) | 订阅 CLI、API key、模型列表、回退 |
-| [User guide](../user-guide.md) | 带图片的完整使用指南：优化并发送、文件和截图、进度、选项、规则、模型、历史、新功能 |
 | [Rules and prompt structures](../rules-and-fixes.md) | 规则、提示词结构、提示词的写法 |
 | [Auto-enhance](../auto-enhance.md) | 改写 Orca 发给 agent 的提示词 |
 | [Settings](../settings.md) | 所有选项及默认值 |
 | [Privacy & permissions](../privacy.md) | 运行什么、读取什么、发送到哪里 |
 | [Troubleshooting & FAQ](../troubleshooting.md) | 常见问题与解决办法 |
+
+[支持的模型](../../README.md#supported-models)列表和[插件开发](../../README.md#developing)说明（运行检查、预览面板）只在英文页面提供。
 
 ---
 
@@ -185,6 +188,9 @@ orca plugin update cattfan.enhance-prompt
 - **想法或愿望**，小的也欢迎：[分享](https://github.com/cattfan/orca-enhance-prompt/issues/new?template=3-idea.yml)。
 - **翻译：**面板支持英文、越南语、中文和西班牙语（感谢 [@YuniorGlez](https://github.com/YuniorGlez)）。改进措辞或添加语言：见 [CONTRIBUTING.md](../../CONTRIBUTING.md)。
 - **在面板里：**齿轮图标 → 反馈，或每次更新后 What's new 下方的按钮。用中文写也可以。
+- **更新日志：**[CHANGELOG.zh-CN.md](../changelog/CHANGELOG.zh-CN.md) 和[发布页](https://github.com/cattfan/orca-enhance-prompt/releases)。
+- **隐私：**无追踪、无统计。参见 [Privacy & permissions](../privacy.md)。
+- **支持我们：**给本仓库点个 [Star](https://github.com/cattfan/orca-enhance-prompt)。
 
 ---
 
