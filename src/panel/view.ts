@@ -13,7 +13,7 @@ import { ESTIMATED_STEPS, stepPercent, type Step } from '../progress.ts'
 import type { PrivacyKey } from '../privacy.ts'
 import type { CapabilityKind, ProjectCapability } from '../protocol.ts'
 import type { Message } from '../messages.ts'
-import { type Catalog, type FeedbackAsk, type LastRun, type Run, type Target, catalogs, contextShown, defaults, enabledProfiles, effectiveLevel, effectiveStyle, files, lastRun, modelChoice, models, outputChoice, pickedTrigger, profileChoice, projectName, result, rulesState, sendNote, structureChoice, say, workspaceName } from './state.ts'
+import { type Catalog, type FeedbackAsk, type LastRun, type Run, type Target, catalogs, contextShown, defaults, enabledProfiles, effectiveLevel, effectiveStyle, files, lastRun, modelChoice, models, outputChoice, pickedTrigger, profileChoice, projectName, result, rulesState, sendNote, structureChoice, say, workspaceChoices, workspaceName } from './state.ts'
 
 /**
  * The names of the panel's sections, on its header icons (the Enhance section shows the brand instead).
@@ -567,6 +567,19 @@ export const ruleScopeLabel = (rule: Pick<Rule, 'scope'>): string => (rule.scope
 export function newRuleLabel(): string {
   const project = read(projectName)
   return project ? t('Only {name}', { name: project }) : t('Every project')
+}
+
+/**
+ * What the Rules tab says while a workspace is open and nothing says which project it is: Orca
+ * gave the project no name and another workspace is called the same, or its list could not be
+ * read. One sentence, so that a project's rule that is not listed and "Every project" beside Add
+ * rule have a reason. Null where the project is known, and where there are folders to pick from:
+ * the picker asks then (WorkspacePicker).
+ */
+export function unknownProjectNote(): string | null {
+  const name = read(workspaceName)
+  if (name === null || read(projectName) !== null || read(workspaceChoices).length > 0) return null
+  return t("Orca does not say which project {name} is, so no project's own rules are followed here and a rule you add is for every project.", { name })
 }
 
 /** "By style" plus every built-in and saved structure. */

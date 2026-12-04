@@ -256,19 +256,29 @@ function inFocusedWorkspace(workspaces: readonly Workspace[], id: string, focuse
 
 /**
  * The name a project's rules are kept under (rules.ts): its repository's name in Orca, since the
- * workspace's own name is "main" for every project's first checkout. Null when Orca cannot tell
- * which of several workspaces of that name is open: a rule of one project is then followed in none
- * of them. Where Orca lists no workspaces (an older Orca), the workspace's name is all there is.
+ * workspace's own name is "main" for every project's first checkout. `workspace` is the listed
+ * workspace when it is known which one it is, `focused` Orca's focus when the question is about
+ * the focused one.
+ *
+ * Where Orca gives the workspace no project name, its own name stands for the project only while
+ * no other listed workspace is called the same. Null (the project is unknown: no project's rule
+ * is followed, nothing is kept under a name) when another one is, when it is not known which of
+ * several workspaces of that name is open, and when the list could not be read or was cut short,
+ * which shows nothing about who else has the name. Where Orca has no list of workspaces at all
+ * (an older Orca), the workspace's name is all there is.
  */
-export async function projectNameOf(orca: OrcaWorkerApi, focused: Focused, workspace: Workspace | null): Promise<string | null> {
-  if (workspace) return workspace.project?.trim() || workspace.name
-  if (!orca.host.has('workspace.list')) return focused.displayName
+export async function projectNameOf(orca: OrcaWorkerApi, focused: Focused | null, workspace: Workspace | null): Promise<string | null> {
+  const given = workspace?.project?.trim()
+  if (given) return given
+  const name = workspace?.name ?? focused?.displayName
+  if (!name) return null
+  if (!orca.host.has('workspace.list')) return name
   const list = await orca.host.call('workspace.list', {}).catch(() => null)
-  // As in findFocusedWorkspace: a list cut short, or one without the workspace Orca named, does
-  // not show how many workspaces share this name.
-  if (list?.truncated || namedByOrca(focused)) return null
-  const alike = (list?.workspaces ?? []).filter((ws) => ws.name === focused.displayName && (ws.branch ?? '') === focused.branch)
-  return alike.length > 1 ? null : focused.displayName
+  if (!list || list.truncated) return null
+  // As in findFocusedWorkspace: when Orca named the focus by an id that led to no listed
+  // workspace, it is none of the listed ones, and their names say nothing about it.
+  if (!workspace && focused && namedByOrca(focused)) return null
+  return list.workspaces.filter((ws) => ws.name === name).length > 1 ? null : name
 }
 
 /** Where a run's rules apply: the focused workspace's name, and its project's. */

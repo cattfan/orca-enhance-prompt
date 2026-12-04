@@ -150,7 +150,12 @@ The test suite usually finishes in seconds, but some tests start real processes 
   the workspace of every project's first checkout is called "main". A rule is `project:<name>`
   (`src/rules.ts`; `<name>` is the repository's name from `workspace.list`), and the panel calls a
   project by that name. While it is not known which of several same-named projects is open, the
-  project is null: nothing of one project is used in another. A scope without `project:` was saved
+  project is null: nothing of one project is used in another. Where Orca's list gives the workspace
+  no project name, the workspace's name stands for the project only while no other listed workspace
+  is called the same; when one is, and when the list could not be read or was cut short, the
+  project is null as well (`projectNameOf` in `src/context/index.ts`, for a run, for the panel and
+  for the hook), and the Rules tab says so (`unknownProjectNote`). Only an Orca with no
+  `workspace.list` at all leaves the workspace's name as all there is. A scope without `project:` was saved
   before 2.6.5 and still means a workspace's name; it is not converted, since nothing says which
   project it was meant for.
 - **One request of a panel waits at most 120 s** (`PANEL_REQUEST_LIMIT_MS`: Orca's limit), but a

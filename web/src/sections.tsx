@@ -84,7 +84,7 @@ import {
   toggleProfile,
   useCapability
 } from '../../src/panel/actions.ts'
-import { AUTO_MODE_HINTS, cliName, DISCLOSURES, FEEDBACK_EVERY_DAYS, hookChoice, hookModels, KEY_LABEL, maxTokenChoices, modelOptions, newRuleLabel, PERSONAL_SKILLS_ROW, PRIVACY_GROUPS, PRIVACY_ROWS, rulesConfig, rulesHere, ruleScopeLabel, SEND_AFTER_ROW, switchRow, TOOLKIT_LABELS } from '../../src/panel/view.ts'
+import { AUTO_MODE_HINTS, cliName, DISCLOSURES, FEEDBACK_EVERY_DAYS, hookChoice, hookModels, KEY_LABEL, maxTokenChoices, modelOptions, newRuleLabel, unknownProjectNote, PERSONAL_SKILLS_ROW, PRIVACY_GROUPS, PRIVACY_ROWS, rulesConfig, rulesHere, ruleScopeLabel, SEND_AFTER_ROW, switchRow, TOOLKIT_LABELS } from '../../src/panel/view.ts'
 import { NEEDS_CONSENT, OTHER_AGENTS_LIMITS } from '../../src/privacy.ts'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Alert, AlertDescription, AlertTitle } from '@/components/reui/alert'
@@ -585,6 +585,7 @@ export function RulesSection() {
   const config = rulesConfig()
   const project = read(projectName)
   const shownRules = rulesHere()
+  const unknownProject = unknownProjectNote()
   // The structure being edited: 'new', an id, or none.
   const [editing, setEditing] = useState<string | null>(null)
   const startEditing = (value: string) => {
@@ -595,6 +596,12 @@ export function RulesSection() {
     <div className="flex flex-col gap-4">
       {/* Not known which of several same-named projects this is: a new rule would be for every project. */}
       <WorkspacePicker />
+      {/* Not known, and no folder to pick: said in one sentence, so the missing rules have a reason. */}
+      {unknownProject ? (
+        <Alert variant="warning">
+          <AlertDescription>{unknownProject}</AlertDescription>
+        </Alert>
+      ) : null}
       <Group
         title={t('Your rules')}
         hint={t('Followed in every enhanced prompt and by auto-enhance, on top of the style. A rule you add is for the project you are in.')}

@@ -26,6 +26,7 @@ Orca tells a plugin the open workspace's name and branch, not its folder. When s
 - The plugin knows the folder as soon as an agent has run in one of that workspace's terminals: Orca reports which workspace an agent's terminal is in, and the plugin remembers it.
 - Until then it asks once. Pick the project in the list (each entry is the project's name and its folder); the answer is kept for that workspace's terminals.
 - When Orca's list of workspaces is cut short, or does not hold the workspace Orca names as the one in focus, the plugin does not look for the project by its name: another "main" could be taken for it. Until an agent has run in one of the workspace's terminals, a run there gets Basic context and says **Could not tell which folder the workspace is in; project files skipped.**, and no rule kept for one project is followed.
+- A project is called by its repository's name in Orca. Where Orca gives a workspace no such name, the workspace's own name is used only while no other workspace is called the same; when one is, or when Orca's list of workspaces cannot be read, the project has no name: no rule kept for one project is followed, History cannot be narrowed to that project, and the **Rules** tab says so. Picking a folder does not change that; rules for every project are followed as always.
 - Before 2.6.4 it kept asking, also in a project you had already picked: update the plugin.
 
 ## The status bar menu has no entry for Enhance Prompt

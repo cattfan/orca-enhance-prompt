@@ -2,9 +2,9 @@
 import { read, set } from 'orca'
 import { afterEach, assert, mockHost, mountWorker, test, type MockRequests } from 'orca/testing'
 import { addRule, addStructure, deleteArmed, pressDelete, saveRules } from './panel/actions.ts'
-import { ruleDraft, ruleScope, structureDraft } from './panel/state.ts'
+import { ruleDraft, ruleScope, structureDraft, workspaceChoices } from './panel/state.ts'
 import { mountPanel } from './panel/testing.ts'
-import { newRuleLabel, rulesConfig, rulesHere, ruleScopeLabel, structureOptions } from './panel/view.ts'
+import { newRuleLabel, rulesConfig, rulesHere, ruleScopeLabel, structureOptions, unknownProjectNote } from './panel/view.ts'
 import { PRESETS } from './presets.ts'
 import { buildSystemPrompt } from './prompts.ts'
 import { forgetTerminals } from './context/terminals.ts'
@@ -150,10 +150,10 @@ test('two projects whose workspaces are both "main": a run follows the rules of 
 
 let savedConfig: RulesConfig = { rules: [], structures: [] }
 /** What the worker says about the focused workspace: its name, and its project's (null: not known which project). */
-let focus: { workspace: string; project: string | null } = { workspace: 'main', project: 'Web' }
+let focus: { workspace: string; project: string | null; workspaceId?: string; choices?: { id: string; path: string }[] } = { workspace: 'main', project: 'Web' }
 const requests: MockRequests = {
   'models.get': { profiles: [], hookProfileId: null, selectorProfileId: null, fromEnv: false, presets: PRESETS },
-  'targets.list': () => ({ targets: [], workspace: focus.workspace, project: focus.project }),
+  'targets.list': () => ({ targets: [], workspace: focus.workspace, project: focus.project, workspaceId: focus.workspaceId ?? null, ...(focus.choices ? { choices: focus.choices } : {}) }),
   'models.detect': { found: [] },
   'rules.get': () => savedConfig,
   // Slow on purpose: quick edits in a row must still all land.
@@ -239,6 +239,36 @@ test('the Rules tab shows the rules followed in this project, and says where a n
   assert.ok(shown().some(([id]) => id === 'shop'))
   assert.equal(newRuleLabel(), 'Only Shop')
   await new Promise((resolve) => setTimeout(resolve, 100))
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('while a workspace is open and nothing says which project it is, the Rules tab says so in one sentence; it says nothing where a folder can be picked, and nothing once the project is known', async () => {
+  savedConfig = parseRulesConfig({ rules: [{ id: 'kept', text: 'Rule kept under main.', enabled: true, scope: 'project:main' }], structures: [] })
+  const moveTo = async (next: typeof focus) => {
+    focus = next
+    await view.emit('workspace.changed', { context: { branch: 'main', displayName: 'main', terminals: [] } })
+    await view.settled()
+  }
+  // Orca tells the folder (an id) and gives the project no name: there is nothing to pick.
+  focus = { workspace: 'main', project: null, workspaceId: 'identity:wt2:local:1111' }
+  const view = await mountPanel(mockHost({ requests }))
+  const SENTENCE = "Orca does not say which project main is, so no project's own rules are followed here and a rule you add is for every project."
+  assert.equal(unknownProjectNote(), SENTENCE)
+  // What the sentence explains: the rule kept under the workspace's name is not listed, and a new one is for every project.
+  assert.deepEqual(rulesHere(), [])
+  assert.equal(newRuleLabel(), 'Every project')
+  // The same where Orca's list could not be read: no folder is known and none is offered.
+  await moveTo({ workspace: 'main', project: null })
+  assert.equal(unknownProjectNote(), SENTENCE)
+  // Folders to pick from: the picker asks which one it is, and the sentence leaves it to the picker.
+  await moveTo({ workspace: 'main', project: null, choices: [{ id: 'identity:wt2:local:1111', path: 'C:/work/one' }, { id: 'identity:wt2:local:2222', path: 'C:/work/two' }] })
+  assert.equal(read(workspaceChoices).length, 2)
+  assert.equal(unknownProjectNote(), null)
+  // A project Orca names.
+  await moveTo({ workspace: 'main', project: 'Shop', workspaceId: 'identity:wt2:local:1111' })
+  assert.equal(unknownProjectNote(), null)
+  assert.equal(newRuleLabel(), 'Only Shop')
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })

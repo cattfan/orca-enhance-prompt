@@ -165,6 +165,8 @@ let noKeyStore = false
 let skillsDemo = false
 /** `?personal=1`: opt-in personal skills enabled in sample data. */
 let personalDemo = false
+/** ?project=unknown: a workspace whose project Orca gives no name, with another one called the same (the Rules tab says so). */
+let unknownProjectDemo = false
 /** History entries removed a moment ago, for Undo. */
 const removed = new Map<string, unknown>()
 const setHistory = (list: unknown[]): void => {
@@ -271,7 +273,8 @@ const handlers: Record<string, (input: Record<string, unknown>, signal?: AbortSi
         ],
     chats: chatDemo ? [{ agent: 'claude', state: 'done' }] : [],
     workspace: CHECKOUT,
-    project: PROJECT,
+    // ?project=unknown: Orca gives the project no name and another workspace is called the same.
+    project: unknownProjectDemo ? null : PROJECT,
     workspaceId: 'identity:wt2:local:mock',
     workspacePath: `C:/dev/${PROJECT}`
   }),
@@ -408,6 +411,7 @@ export async function installMockOrca(): Promise<void> {
   noKeyStore = query.get('nokeys') === '1'
   skillsDemo = query.get('skills') === '1' || query.get('skills') === 'open'
   personalDemo = query.get('personal') === '1'
+  unknownProjectDemo = query.get('project') === 'unknown'
   // ?nomodels=1: a first run, before any model is set (the Enhance tab then offers the CLI it found).
   if (query.get('nomodels') === '1') models = { ...models, profiles: [] }
   if (query.get('theme') === 'dark') root.classList.add('dark')

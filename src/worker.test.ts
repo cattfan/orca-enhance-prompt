@@ -4,8 +4,8 @@ import { after } from 'node:test'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { PluginPanelEvents } from 'orca'
-import { afterEach, assert, mockHost, mountWorker, test } from 'orca/testing'
-import { findFocusedWorkspace } from './context/index.ts'
+import { afterEach, assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
+import { findFocusedWorkspace, projectNameOf } from './context/index.ts'
 import { forgetTerminals, terminalsSaved } from './context/terminals.ts'
 import { PANEL_REQUEST_LIMIT_MS } from './protocol.ts'
 import * as main from './worker.ts'
@@ -1070,6 +1070,85 @@ test('auto-enhance takes the rules and the name of the project its prompt goes t
   assert.ok(!/(Shop|Reup): main \(branch main\)/.test(body()))
   await worker.deactivate()
   await forgetTerminals()
+})
+
+test("a project Orca lists without a project name is called by its workspace's name only while no other listed workspace has that name; when one has, or the list cannot be read, the project is unknown: no project's rule is followed and no history entry is kept under that name", async () => {
+  const one = project()
+  const two = project()
+  const calls = stubFetch(() => openaiAnswer('Rewritten.'))
+  const body = () => JSON.stringify(calls.at(-1)?.body)
+  let focus: 'one' | 'two' = 'one'
+  // "project" is optional in Orca's answer: left out, or null.
+  const row = (id: string, path: string, extra: Record<string, unknown> = {}) => ({ id: `identity:wt2:local:${id}`, kind: 'worktree', name: 'main', path: listedPath(path), branch: 'main', hostId: 'local', ...extra })
+  let list: () => unknown = () => ({ workspaces: [row('1111', one), row('2222', two, { project: null })], truncated: false })
+  const host = mockHost({
+    settings: { autoEnhanceMode: 'ai' },
+    storage: {
+      models: { profiles: [profile('fast', 'groq')] },
+      rules: {
+        rules: [
+          // What "Only this project" saved while the project was called by its workspace's name.
+          { id: 'r1', text: 'MAIN-ONLY: use pnpm.', enabled: true, scope: 'project:main' },
+          { id: 'r2', text: 'EVERYWHERE: be brief.', enabled: true, scope: '' }
+        ],
+        structures: []
+      }
+    },
+    secrets: { 'apiKey.fast': 'g' },
+    results: {
+      'workspace.readContext': () => ({ branch: 'main', displayName: 'main', terminals: [{ id: `term_${focus}`, title: 'Claude' }] }),
+      'workspace.list': () => list(),
+      'agents.list': { agents: [] }
+    }
+  })
+  const worker = await mountWorker(main, { host })
+  const projects = () => ((host.data().storage.history as { project?: string }[] | undefined) ?? []).map((entry) => entry.project ?? null)
+  // Orca says which terminal is in which of the two, so the folders are told apart.
+  await worker.emit('agent.status.changed', { workspaceId: `repo-one::${one}`, paneKey: 'p1', terminalId: 'term_one', state: 'waiting', receivedAt: Date.now() })
+  await worker.emit('agent.status.changed', { workspaceId: `repo-two::${two}`, paneKey: 'p2', terminalId: 'term_two', state: 'waiting', receivedAt: Date.now() })
+  for (const [which, id] of [['one', '1111'], ['two', '2222']] as const) {
+    focus = which
+    // The folder is known, the project's name is not: "main" is what both are called.
+    const answer = await worker.request('targets.list', {})
+    assert.deepEqual([answer.workspaceId, answer.project], [`identity:wt2:local:${id}`, null])
+    // A run follows the rule for every project and no project's own.
+    await worker.request('prompt.enhance', { prompt: 'fix it', level: 'basic' })
+    assert.match(body(), /EVERYWHERE: be brief\./)
+    assert.ok(!body().includes('MAIN-ONLY'), `a rule kept under the workspace's name was followed in project ${which}`)
+    // Auto-enhance, for a prompt Orca sends to that project's agent: the same.
+    const sent = await worker.hooks.fire('agent.prompt.before', { agent: 'claude', terminalId: `term_${which}`, prompt: 'add a health check endpoint', inputKind: 'orchestration' as const })
+    assert.equal(sent.kind === 'continue' && sent.event.prompt, 'Rewritten.')
+    assert.match(body(), /EVERYWHERE: be brief\./)
+    assert.ok(!body().includes('MAIN-ONLY'), `auto-enhance followed a rule kept under the workspace's name in project ${which}`)
+  }
+  // Nothing was kept under "main": no entry of the history names a project.
+  assert.deepEqual(projects(), [null, null, null, null])
+  // A list Orca cut short does not show whether another workspace has the name.
+  focus = 'one'
+  list = () => ({ workspaces: [row('1111', one)], truncated: true })
+  assert.equal((await worker.request('targets.list', {})).project, null)
+  // The only "main" of a whole list: its name says which project it is, as before.
+  list = () => ({ workspaces: [row('1111', one)], truncated: false })
+  assert.equal((await worker.request('targets.list', {})).project, 'main')
+  await worker.request('prompt.enhance', { prompt: 'fix it', level: 'basic' })
+  assert.match(body(), /MAIN-ONLY: use pnpm\./)
+  // A row Orca gives a project name is called by it, whatever the other rows are called.
+  list = () => ({ workspaces: [row('1111', one, { project: 'Shop' }), row('2222', two)], truncated: false })
+  assert.equal((await worker.request('targets.list', {})).project, 'Shop')
+  // The list cannot be read: which project is open is not known.
+  list = () => {
+    throw hostError('unavailable', 'the list could not be read')
+  }
+  const unread = await worker.request('targets.list', {})
+  assert.deepEqual([unread.workspaceId, unread.project], [null, null])
+  await worker.request('prompt.enhance', { prompt: 'fix it', level: 'basic' })
+  assert.match(body(), /EVERYWHERE: be brief\./)
+  assert.ok(!body().includes('MAIN-ONLY'), 'a project rule was followed while the list could not be read')
+  await worker.deactivate()
+  await forgetTerminals()
+  // An Orca that has no list of workspaces at all (an older one): the workspace's name is all there is.
+  const older = { host: { has: (name: string) => name !== 'workspace.list', call: async () => Promise.reject(new Error('not asked')) } } as never
+  assert.equal(await projectNameOf(older, { branch: 'main', displayName: 'main', terminals: [] }, null), 'main')
 })
 
 test('a kept pairing of a terminal is dropped when Orca now lists that terminal in a workspace it does not fit', async () => {

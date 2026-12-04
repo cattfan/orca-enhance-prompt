@@ -12,6 +12,11 @@ the agent to run `pnpm test` before finishing", "Keep code identifiers in Englis
 - When several of your projects share a name and Orca has not yet said which one is open, the tab
   asks for the project's folder. Until it is known, no project's own rule is followed, and a rule
   you add is for every project (the line under the box says so).
+- The same holds where Orca gives the project no name of its own and another workspace is called
+  the same, and while Orca's list of workspaces cannot be read: there is no folder to pick then,
+  and the tab says **Orca does not say which project main is, so no project's own rules are
+  followed here and a rule you add is for every project.** A rule that was saved as "Only main"
+  for such a project waits, and is followed again once that name stands for one project only.
 - A rule marked "everywhere" is followed in every project. A rule saved before 2.6.5 was kept
   under the workspace's name and is still followed wherever a workspace has that name: "Only main"
   there means every project whose workspace is called main. To tie such a rule to one project,

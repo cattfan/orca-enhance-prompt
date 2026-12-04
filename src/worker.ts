@@ -554,7 +554,7 @@ export async function hookPlace(orca: OrcaWorkerApi, terminalId: string): Promis
     return {
       workspace: own,
       label: `${workspaceTitle(own.name, own.project)}${own.branch ? ` (branch ${own.branch})` : ''}`,
-      where: { workspace: own.name, project: own.project?.trim() || own.name }
+      where: { workspace: own.name, project: await projectNameOf(orca, null, own) }
     }
   }
   if (!focused || !focused.terminals.some((terminal) => terminal.id === terminalId)) return null
