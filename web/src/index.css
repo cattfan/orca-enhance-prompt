@@ -29,15 +29,16 @@
   --border: var(--orca-border, oklch(0.922 0 0));
   --input: var(--orca-input, oklch(0.922 0 0));
   --ring: oklch(0.708 0 0);
-  --destructive-foreground: var(--orca-destructive-foreground, var(--color-red-800));
+  --destructive-foreground: var(--orca-destructive-foreground, var(--destructive));
+  /* The three status colours, the only values taken from Tailwind's palette (DESIGN.md, Colors; src/brand.test.ts). */
   --success: var(--color-emerald-500);
   --success-foreground: var(--color-emerald-900);
   --info: var(--color-violet-500);
   --info-foreground: var(--color-violet-900);
   --warning: var(--color-yellow-500);
   --warning-foreground: var(--color-yellow-900);
-  --invert: var(--color-zinc-900);
-  --invert-foreground: var(--color-zinc-50);
+  --invert: var(--foreground);
+  --invert-foreground: var(--background);
 }
 
 .dark {
@@ -59,11 +60,9 @@
   --border: var(--orca-border, oklch(1 0 0 / 10%));
   --input: var(--orca-input, oklch(1 0 0 / 15%));
   --ring: oklch(0.556 0 0);
-  --destructive-foreground: var(--orca-destructive-foreground, var(--color-red-400));
   --success-foreground: var(--color-emerald-400);
   --info-foreground: var(--color-violet-400);
   --warning-foreground: var(--color-yellow-400);
-  --invert: var(--color-zinc-700);
 }
 
 @theme inline {

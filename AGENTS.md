@@ -30,7 +30,11 @@ The test suite usually finishes in seconds, but some tests start real processes 
 - **The name "Enhance Prompt" is a brand**: use `BRAND` from `src/brand.ts`, never `t()`; text that
   names the plugin keeps the name as it is in every language (`src/i18n.test.tsx` checks it).
 - **Flat colours only**: no gradients in the logo (`assets/icon.png`, cut from `assets/art/logo-source.jpg` by `scripts/cut-icon.ps1`; vector in
-  `assets/icon.svg`), or the pictures (`scripts/make-listing.mjs`: listing, README and guide).
+  `assets/icon.svg`), the pictures (`scripts/make-listing.mjs`: listing, README and guide) or the panel. The
+  panel's colours are its tokens (`web/src/index.css`): Orca's, the fixed neutrals, and three status colours
+  from Tailwind's palette (green "done", yellow warning, violet badge); a component names them by token
+  class (`bg-success/10`), never by a palette class. `src/brand.test.ts` reads `web/src` and
+  `src/panel/view.ts` and allows by name only what has no token (DESIGN.md, Colors).
 - **Attached files** are read only because the person attached them: the panel uploads them
   (`attachments.put`) and a run reads its `files` only from the attachments folder (`loadFiles` in
   `src/attachments.ts` refuses any other path). An image is recognised by its bytes (`sniffImage`),
