@@ -206,7 +206,8 @@ export function Pick({
       <SelectTrigger size="sm" aria-label={label} title={options.find((option) => option.value === value)?.label} className={cn('w-full min-w-0', className)}>
         <SelectValue placeholder={placeholder} />
       </SelectTrigger>
-      <SelectContent position="popper" className="max-h-72">
+      {/* No height of its own: the list takes the room Radix reports, and its arrows show where that is too little. */}
+      <SelectContent position="popper">
         {options.map((option) => (
           <SelectItem key={option.value} value={option.value}>
             {option.label}

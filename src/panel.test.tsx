@@ -1,7 +1,7 @@
 // `orca plugin test .` runs this in Node with the same runtime and checks Orca uses. The panel's
 // state and actions run here without anything drawn (src/panel/testing.ts): what the web panel's
 // buttons call is called directly, and what it shows is read from the state.
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { read, set } from 'orca'
@@ -620,6 +620,42 @@ test('a confirmation says what can go wrong before what the switch does, and its
     assert.match(source, /<div ref=\{(\w+)\.ref\} className="[^"]*overflow-y-auto/, `${name}'s text box is not watched for what is below what it shows`)
     assert.match(source, /<MoreBelow cut=\{\w+\} \/>/, `${name} draws no cue under its text box`)
   }
+})
+
+test('a list the panel cuts shows that it goes on: the skills list and the result box say so under them, and a pick list takes the height the window has', () => {
+  // The panel hides every scrollbar (index.css). In a 219 px panel the skills drawer showed 5 of 7
+  // rows and the result box 454 of 657 px of a prompt, with nothing under them; every pick list was
+  // cut to 234 px, so the ninth style was out of sight even in a 1200 px window.
+  const drawer = functionSource('enhance.tsx', 'CapabilitiesDrawer')
+  assert.match(drawer, /<div ref=\{(\w+)\.ref\} role="listbox"[^>]*overflow-y-auto/, 'the list of skills and commands is not watched for what is below what it shows')
+  assert.match(drawer, /<MoreBelow cut=\{\w+\} \/>/, 'the list of skills and commands draws no cue under it')
+  const result = functionSource('enhance.tsx', 'ResultCard')
+  assert.match(result, /<Textarea\s+ref=\{(\w+)\.ref\}\s+aria-label=\{t\('Enhanced prompt'\)\}/, 'the result box is not watched for what is below what it shows')
+  assert.match(result, /<MoreBelow cut=\{\w+\} \/>/, 'the result box draws no cue under it')
+  // A pick list has no height of its own: it gets the room Radix reports, and where even that is too
+  // little, its arrows stand on a line at the cut edge.
+  const content = /<SelectContent[^>]*>/.exec(functionSource('common.tsx', 'Pick'))?.[0]
+  assert.ok(content, 'Pick no longer draws a SelectContent')
+  assert.ok(!/max-h-/.test(content), `a pick list is cut to a height of its own: ${content}`)
+  assert.match(functionSource('components/ui/select.tsx', 'SelectContent'), /max-h-\(--radix-select-content-available-height\)/, 'the menu no longer takes the height the window has')
+  for (const [arrow, line] of [['SelectScrollDownButton', 'border-t'], ['SelectScrollUpButton', 'border-b']]) {
+    const classes = /className=\{cn\(\s*"([^"]*)"/.exec(functionSource('components/ui/select.tsx', arrow))?.[1].split(/\s+/) ?? []
+    assert.ok(classes.includes(line), `${arrow} is drawn with no line at the cut edge: "${classes.join(' ')}"`)
+  }
+})
+
+test('no text of the panel is drawn under 11 px', () => {
+  // DESIGN.md's floor. Two labels were 10 px (the Tab hint of the "/" menu, the "personal" badge of
+  // the Rules tab) beside 11 px and more everywhere else.
+  const files = readdirSync(new URL('../web/src/', import.meta.url)).filter((name) => name.endsWith('.tsx'))
+  assert.ok(files.length >= 5, `only ${files.length} files found`)
+  const small = files.flatMap((name) => {
+    const source = readFileSync(new URL(`../web/src/${name}`, import.meta.url), 'utf8')
+    return [...source.matchAll(/text-\[(\d+(?:\.\d+)?)(px|rem)\]/g)]
+      .filter(([, size, unit]) => Number(size) * (unit === 'rem' ? 13 : 1) < 11)
+      .map(([found]) => `${name}: ${found}`)
+  })
+  assert.deepEqual(small, [], 'text under the 11 px floor')
 })
 
 test('the list of what will be sent is drawn whole: no box of its own that scrolls while the panel shows no scrollbar', () => {

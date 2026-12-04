@@ -722,7 +722,7 @@ function ProjectInventory() {
               <CapabilityIcon kind={item.kind} className="text-muted-foreground size-3.5 shrink-0" />
               <span className="truncate font-mono text-xs">{item.trigger}</span>
               {item.scope === 'personal' ? (
-                <Badge variant="outline" className="h-4 shrink-0 px-1 text-[10px] font-normal">
+                <Badge variant="outline" className="h-4.5 shrink-0 px-1 text-[11px] font-normal">
                   {t('personal')}
                 </Badge>
               ) : null}

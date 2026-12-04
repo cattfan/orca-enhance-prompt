@@ -339,7 +339,8 @@ function CapabilitiesDrawer({ activeTrigger, onPick }: { activeTrigger: string |
   const [askPersonal, setAskPersonal] = useState(false)
   const [showAll, setShowAll] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
-  const listRef = useRef<HTMLDivElement>(null)
+  // The list is cut to 234 px and no scrollbar is drawn: the line under it says when more is below.
+  const listCut = useMoreBelow(open, query, kind, showAll, discovered.length)
 
   useEffect(() => {
     if (!open) return
@@ -355,9 +356,9 @@ function CapabilitiesDrawer({ activeTrigger, onPick }: { activeTrigger: string |
 
   useEffect(() => {
     if (!open) return
-    const active = listRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')
+    const active = listCut.box?.querySelector<HTMLElement>('[aria-selected="true"]')
     active?.scrollIntoView({ block: 'nearest' })
-  }, [open, activeIndex, query, kind])
+  }, [open, activeIndex, query, kind, listCut.box])
 
   if (!open) return null
 
@@ -456,7 +457,8 @@ function CapabilitiesDrawer({ activeTrigger, onPick }: { activeTrigger: string |
       {visible.length === 0 ? (
         <p className="text-muted-foreground py-3 text-center text-xs">{t('Nothing here matches.')}</p>
       ) : (
-        <div ref={listRef} role="listbox" aria-label={t('Skills & commands')} className="bg-background flex max-h-72 flex-col divide-y overflow-y-auto rounded-md border">
+        <>
+        <div ref={listCut.ref} role="listbox" aria-label={t('Skills & commands')} className="bg-background flex max-h-72 flex-col divide-y overflow-y-auto rounded-md border">
           {visible.map((item, index) => {
             const selected = activeTrigger?.toLowerCase() === item.trigger.toLowerCase()
             const highlighted = index === safeIndex
@@ -507,6 +509,8 @@ function CapabilitiesDrawer({ activeTrigger, onPick }: { activeTrigger: string |
             </div>
           ) : null}
         </div>
+        <MoreBelow cut={listCut} />
+        </>
       )}
       {!personalOn ? (
         <div className="flex items-center justify-between gap-2 border-t pt-2">
@@ -692,7 +696,7 @@ function Composer({ refresh }: { refresh: () => void }) {
                 <CapabilityIcon kind={item.kind} className="text-muted-foreground size-3.5 shrink-0" />
                 <span className="shrink-0 font-mono text-xs font-medium">{item.trigger}</span>
                 {desc ? <span className="text-muted-foreground min-w-0 flex-1 truncate text-[11px]">{desc}</span> : <span className="flex-1" />}
-                {highlighted ? <kbd className="bg-background text-muted-foreground shrink-0 rounded border px-1 py-0.5 text-[10px] leading-none">Tab</kbd> : null}
+                {highlighted ? <kbd className="bg-background text-muted-foreground shrink-0 rounded border px-1 py-0.5 text-[11px] leading-none">Tab</kbd> : null}
               </button>
             )
           })}
@@ -992,6 +996,8 @@ function TargetPicker() {
 }
 
 function ResultCard({ output }: { output: string }) {
+  // The box shows 60% of the window's height at most and no scrollbar: the line under it says when more is below.
+  const resultCut = useMoreBelow(output)
   const working = read(busy)
   const info = read(lastRun)
   const failed = info?.attempts.filter((attempt) => !attempt.ok) ?? []
@@ -1036,6 +1042,7 @@ function ResultCard({ output }: { output: string }) {
         </div>
       </div>
       <Textarea
+        ref={resultCut.ref}
         aria-label={t('Enhanced prompt')}
         value={output}
         rows={10}
@@ -1049,6 +1056,7 @@ function ResultCard({ output }: { output: string }) {
         }}
         className="max-h-[60vh] text-[13px]"
       />
+      <MoreBelow cut={resultCut} />
       {failed.length > 0 ? (
         <p className="text-warning-foreground text-xs">
           {t('Fell back after: {list}', {
