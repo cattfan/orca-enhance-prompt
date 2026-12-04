@@ -38,6 +38,9 @@ The test suite usually finishes in seconds, but some tests start real processes 
 - **Every new read checks its Privacy switch** (`settings.privacy.*` in the worker: project files,
   git, terminal output, environment keys, online model lists, history). The Preview, the run and
   the auto-enhance hook must all go through the same check. Add a test in `src/privacy.test.ts`.
+  A read of the project also holds back what the person's exclude patterns name: `staticParts`
+  takes the patterns (`compileExcludes` in `src/context/files.ts`) and `cachedStatic` is asked with
+  them, so nothing read under other patterns is handed out.
 - **Nothing is typed into an agent that is waiting for an answer** (Orca's states `blocked` and
   `waiting`): what is typed there could be taken as the answer, and Enter could approve what it
   asked. Orca says both states mean the agent needs a person, and which one appears depends on the

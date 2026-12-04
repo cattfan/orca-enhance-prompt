@@ -1376,3 +1376,26 @@ test('out-of-range or wrong amounts are brought back within their limits; while 
   assert.ok(reads.length === 2 && reads.every((read) => read.maxLines === 300), JSON.stringify(reads))
   await worker.deactivate()
 })
+
+test('auto-enhance reads a project by itself with the same "Exclude patterns": what they name is not read, and a read made before they changed is not used', async () => {
+  const root = projectWithCommand('privacy-hook-exclude-')
+  writeFileSync(join(root, 'CONTRIBUTING.md'), 'MARK-KEPT-RULES: run the tests before a commit.\n')
+  const bodies = capture('rewritten')
+  const fire = async (excludePatterns: string) => {
+    const hook = await mountWorker(main, { host: hostOfProject({ autoEnhanceMode: 'ai', allowGit: false, excludePatterns }, root) })
+    // The first prompt starts the read and may go without it (it has 2 s); the next one has it.
+    await hook.hooks.fire('agent.prompt.before', hookPrompt('write the release notes please'))
+    for (let waited = 0; waited < 10_000 && cachedStatic(root, excludePatterns) === null; waited += 50) await settle(50)
+    await hook.hooks.fire('agent.prompt.before', hookPrompt('write the release notes please'))
+    await hook.deactivate()
+    await forgetTerminals()
+    return textIn(bodies.at(-1))
+  }
+  // No pattern: the hook's own read has the rule files and the command.
+  const all = await fire('')
+  assert.ok(all.includes('secret rules') && all.includes('secret command description') && all.includes('MARK-KEPT-RULES'), 'auto-enhance sent no project context')
+  // The patterns change: the read made before is not used, and the new one leaves out what they name.
+  const held = await fire('AGENTS.md\n.claude/')
+  assert.ok(!held.includes('secret rules') && !held.includes('secret command description'), 'auto-enhance sent what a pattern names')
+  assert.ok(held.includes('MARK-KEPT-RULES'), 'the rest of the project is not in what auto-enhance sent')
+})
