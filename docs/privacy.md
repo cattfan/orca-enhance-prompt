@@ -56,7 +56,7 @@ The panel says this under every switch (**Risk and when to use it**). In short:
 
 **Read personal skills** asks the same way, from its switch in the Settings section or from **Turn on…** at the end of the **Skills & commands** list. It too is a switch of the panel alone: the plugin keeps it in its own storage, and the worker checks it before it looks at your home folder. Turning it off stops those reads; **Delete everything** turns it off.
 
-**Notify when a long enhance finishes** (Settings section, off by default) shows a desktop notification after runs longer than 8 s; it names the model and the time, never your prompt.
+**Notify when a long enhance finishes** (Settings section, off by default) shows a desktop notification after runs longer than 8 s, also when the run failed; it names the model and the time (for a failed run the time only), never your prompt or the error's text.
 
 The same section shows what is stored and has **Clear history**, **Clear model lists** and **Delete everything** (history, model lists, saved models and their keys, your rules and structures, the confirmations and **Read personal skills**, the saved drafts and results, which workspace each terminal is in, and the files you attached; press twice). **Clear history** takes a second press too (**Press again to clear history**), here as in the History tab; **Clear model lists** acts at once, and the lists are fetched again when they are needed.
 
@@ -99,7 +99,7 @@ The same section shows what is stored and has **Clear history**, **Clear model l
 
 A history entry also holds the name of the project it was written in, so the History tab can show one project.
 
-Nothing else is written to disk. Project context, what agents do and the paths of the files you save in Orca's editor are kept in memory only, like three small things that go when Orca restarts: a history entry you removed (for a minute, so that Undo can bring it back), what auto-enhance did with the last prompt, and the prompt of an agent you started from the panel (for two minutes, so that auto-enhance does not rewrite it); and a subscription CLI runs in a temporary folder that is deleted afterwards. Clear any of it from the panel's **Settings** section. The names and descriptions of your personal skills are kept in memory too, for 90 seconds at a time, and dropped when you turn **Read personal skills** off.
+Nothing else is written to disk. Project context, what agents do and the paths of the files you save in Orca's editor are kept in memory only, like three small things that go when Orca restarts: a history entry you removed (for a minute; the panel offers Undo for the first few seconds of it), what auto-enhance did with the last prompt, and the prompt of an agent you started from the panel (for two minutes, so that auto-enhance does not rewrite it); and a subscription CLI runs in a temporary folder that is deleted afterwards. Clear any of it from the panel's **Settings** section. The names and descriptions of your personal skills are kept in memory too, for 90 seconds at a time, and dropped when you turn **Read personal skills** off.
 
 ## Permissions
 

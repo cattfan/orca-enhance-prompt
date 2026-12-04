@@ -80,7 +80,8 @@ The test suite usually finishes in seconds, but some tests start real processes 
 - **A notice's button is plain data** (`NoticeAction` in `src/panel/state.ts`); `runNoticeAction`
   in `src/panel/actions.ts` does the work, so it is tested, and the web UI only draws the button.
   Undo of a removed history entry goes by its id (`history.restore`): the worker keeps the entry
-  for a minute, so the panel never writes an entry of its own into the history.
+  for a minute (the notice with the button is on screen for 8 s), so the panel never writes an
+  entry of its own into the history.
 - **Request inputs are plain JSON**: no `undefined` values (leave the key out), no class instances.
   Requests and events are declared once in `src/protocol.ts`.
 - **`terminal.sendText` takes at most 4096 characters per call**: send through `terminalChunks`
@@ -89,13 +90,19 @@ The test suite usually finishes in seconds, but some tests start real processes 
   sends, the prompt of a new agent, and the auto-enhance hook's rewrite, which Orca types. The hook
   never replaces a prompt with an empty one.
 - **Project files are read with `readText`** (`src/context/files.ts`): it refuses secret files by
-  name, and a link that leads out of the workspace or to a secret file. A new read of a project
-  file goes through it.
+  name, and a link that leads out of the workspace or to a secret file. It refuses an agent tool's
+  configuration and `CLAUDE.local.md`, a person's own notes, as well (`isAgentConfig`,
+  `isPersonalNotes`). A new read of a project file goes through it. The list of a project's files
+  comes from git, or from `walkFiles`, which keeps out what the project's `.gitignore` files name
+  (`src/context/gitignore.ts`); a new way of listing files does the same.
 - **Text for a model is masked first** (`src/context/secrets.ts`), by one of two functions. What
   was printed (terminal output, command lines) goes through `redactSecrets`, which goes by the
   name and may cut too much. Source code (the diff, a file's lines) goes through `redactCode`,
   which must leave code readable: only a value in a known credential format, or a quoted literal
-  given to a name that says it holds a secret. Mask before cutting (a file's lines to width, a long
+  given to a name that says it holds a secret. A file's lines and the diff go through `redactFile`
+  and `redactDiff`, which add `redactSecrets` for a file that is not program code (`isConfigFile`:
+  YAML, properties, INI, TOML, shell scripts, Dockerfiles, rc and env-example files), where a
+  credential stands without quotes. Mask before cutting (a file's lines to width, a long
   diff to length: `maskedStart`), or a key the cut splits is shown in part. `redactSecrets` on code turns
   `const token = getToken()` into `token = [redacted]`; do not use it there.
 - **A CLI model runs in an empty temporary folder** and knows that folder (its path, "not a git
