@@ -58,6 +58,7 @@ export const MESSAGES = {
   // Why auto-enhance let a prompt through unchanged (the Settings section shows the last one).
   'hook.no_model': 'No enabled API model: a subscription CLI starts too slowly for the 2 s auto-enhance has.',
   'hook.empty': 'The model returned no prompt.',
+  'hook.may_be_command': 'The prompt begins with a word that may be a command (your own, the agent\'s or a project\'s), so it went as you typed it.',
   'error.unsupported': 'This version of Orca cannot do that yet.',
   'error.invalid_request': 'Invalid request.',
   'error.nothing_to_send': 'Nothing to send.',

@@ -1351,6 +1351,15 @@ function registerAutoEnhance(orca: OrcaWorkerApi): void {
       const lead = splitLeadCommand(prompt, cached?.capabilities.map((cap) => cap.trigger), cached !== null)
       // Only a command as well, by a trigger the project's own list knows (`@agent`).
       if (lead && !lead.rest) return
+      // A first word in a command's shape that is not one of these may still be a command: the
+      // person's own, the agent's built-in one, one of a project that was not read. Rewritten as a
+      // sentence it would be lost, and nobody reads the rewrite before the agent gets it, so the
+      // prompt goes out as it came.
+      if (!lead && MAY_BE_COMMAND.test(prompt)) {
+        orca.log('auto-enhance skipped: the prompt begins with a word that may be a command')
+        noteHook(orca, { outcome: 'skipped', agent: event.agent, reason: msg('hook.may_be_command') })
+        return
+      }
       const system = buildSystemPrompt({
         style: settings.defaultStyle,
         language: settings.outputLanguage,

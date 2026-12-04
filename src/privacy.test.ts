@@ -583,11 +583,12 @@ test("auto-enhance (AI) sends cached project context only while project files ar
   await warm.deactivate()
   assert.notEqual(cachedStatic(root), null)
 
-  const fire = async (settings: Settings, host: typeof hostWith = hostOfProject) => {
+  const fire = async (settings: Settings, host: typeof hostWith = hostOfProject, prompt = '/shipit write the release notes') => {
     const sentBefore = bodies.length
     const hook = await mountWorker(main, { host: host({ autoEnhanceMode: 'ai', allowGit: false, ...settings }, root) })
-    const decision = await hook.hooks.fire('agent.prompt.before', hookPrompt('/shipit write the release notes'))
+    const decision = await hook.hooks.fire('agent.prompt.before', hookPrompt(prompt))
     await hook.deactivate()
+    if (bodies.length === sentBefore) return { asked: false, typed: decision.kind === 'continue' ? decision.event.prompt : decision.kind }
     assert.equal(bodies.length, sentBefore + 1)
     const body = bodies.at(-1) ?? ''
     return { rules: body.includes('secret rules'), commands: body.includes('secret command description'), typed: decision.kind === 'continue' ? decision.event.prompt : decision.kind }
@@ -596,12 +597,15 @@ test("auto-enhance (AI) sends cached project context only while project files ar
   // prompt, and the command the prompt begins with is typed back in front of the rewritten text.
   assert.deepEqual(await fire({}), { rules: true, commands: true, typed: '/shipit rewritten' })
   // Project files off, or "add project context" off: nothing of the project is sent, and its list
-  // of commands is not asked either, though the cache holds it: `/shipit` is then a word like any
-  // other and goes to the rewriter with the rest.
-  assert.deepEqual(await fire({ allowProjectFiles: false }), { rules: false, commands: false, typed: 'rewritten' })
-  assert.deepEqual(await fire({ autoEnhanceContext: false }), { rules: false, commands: false, typed: 'rewritten' })
+  // of commands is not asked either, though the cache holds it. `/shipit` is then not known to be
+  // a command, and the prompt goes out as it came, with no model asked.
+  for (const settings of [{ allowProjectFiles: false }, { autoEnhanceContext: false }] as Settings[]) {
+    assert.deepEqual(await fire(settings, hostOfProject, 'write the release notes'), { rules: false, commands: false, typed: 'rewritten' }, JSON.stringify(settings))
+    assert.deepEqual(await fire(settings), { asked: false, typed: '/shipit write the release notes' }, JSON.stringify(settings))
+  }
   // A terminal that is not one of the focused project's: the hook cannot say whose it is, and uses nothing of it.
-  assert.deepEqual(await fire({}, hostWith), { rules: false, commands: false, typed: 'rewritten' })
+  assert.deepEqual(await fire({}, hostWith, 'write the release notes'), { rules: false, commands: false, typed: 'rewritten' })
+  assert.deepEqual(await fire({}, hostWith), { asked: false, typed: '/shipit write the release notes' })
 })
 
 /** The request a model was asked to rewrite: the text between the request tags of its user message. */
@@ -707,7 +711,7 @@ test("a first word the project's list does not have is no command where that lis
   }
 })
 
-test("auto-enhance (AI) goes by the project's list too: a first word it does not have is rewritten with the rest; with no list only a name under a namespace is kept in front", async () => {
+test("auto-enhance (AI) goes by the project's list too: a command it has stays in front; a first word that only has a command's shape goes out as it came, because nobody reads the rewrite before the agent gets it", async () => {
   const root = projectWithCommand('privacy-hook-lead-')
   const bodies = capture('rewritten')
   const warm = await mountWorker(main, { host: hostOfProject({ allowGit: false }, root) })
@@ -718,20 +722,26 @@ test("auto-enhance (AI) goes by the project's list too: a first word it does not
     const sentBefore = bodies.length
     const hook = await mountWorker(main, { host: hostOfProject({ autoEnhanceMode: 'ai', allowGit: false, ...settings }, root) })
     const decision = await hook.hooks.fire('agent.prompt.before', hookPrompt(prompt))
+    const last = await hook.request('hook.last')
     await hook.deactivate()
-    assert.equal(bodies.length, sentBefore + 1, prompt)
-    return [decision.kind === 'continue' ? decision.event.prompt : decision.kind, requestIn(bodies.at(-1))]
+    return { typed: decision.kind === 'continue' ? decision.event.prompt : decision.kind, asked: bodies.length > sentBefore ? requestIn(bodies.at(-1)) : null, reason: last?.reason?.code ?? null }
   }
-  // The list was read (it is what the panel's run left): only what it has is a command.
-  assert.deepEqual(await fire('/shipit write the release notes'), ['/shipit rewritten', 'write the release notes'])
-  for (const prompt of ['/tasks returns 500 when the list is empty', '/tdd fix the login', '/speckit.plan add an export', '$scope is undefined after login']) {
-    assert.deepEqual(await fire(prompt), ['rewritten', prompt], prompt)
+  // The list was read (it is what the panel's run left): what it has is a command, kept in front.
+  assert.deepEqual(await fire('/shipit write the release notes'), { typed: '/shipit rewritten', asked: 'write the release notes', reason: null })
+  // A first word the list does not have may still be a command: the person's own (`/graphify`), the
+  // agent's built-in one (`/review`), a namespace's. Rewritten as a sentence it would be lost, so
+  // the prompt goes out as it came, no model is asked, and the Settings section says why. A route
+  // or a variable goes as typed too.
+  for (const prompt of ['/tasks returns 500 when the list is empty', '/tdd fix the login', '/review the login page', '/speckit.plan add an export', '$scope is undefined after login']) {
+    assert.deepEqual(await fire(prompt), { typed: prompt, asked: null, reason: 'hook.may_be_command' }, prompt)
   }
+  // A request that begins otherwise is rewritten.
+  assert.deepEqual(await fire('the tasks route returns 500 when the list is empty'), { typed: 'rewritten', asked: 'the tasks route returns 500 when the list is empty', reason: null })
   // No list is asked ("Read project files" off, "add project context" off): a namespace still tells a command.
   for (const settings of [{ allowProjectFiles: false }, { autoEnhanceContext: false }] as Settings[]) {
-    assert.deepEqual(await fire('/speckit.plan add an export', settings), ['/speckit.plan rewritten', 'add an export'], JSON.stringify(settings))
+    assert.deepEqual(await fire('/speckit.plan add an export', settings), { typed: '/speckit.plan rewritten', asked: 'add an export', reason: null }, JSON.stringify(settings))
     for (const prompt of ['/tasks returns 500 when the list is empty', '/tdd fix the login', '$brainstorming redesign onboarding']) {
-      assert.deepEqual(await fire(prompt, settings), ['rewritten', prompt], `${JSON.stringify(settings)}: ${prompt}`)
+      assert.deepEqual(await fire(prompt, settings), { typed: prompt, asked: null, reason: 'hook.may_be_command' }, `${JSON.stringify(settings)}: ${prompt}`)
     }
   }
 })
@@ -753,10 +763,10 @@ test('auto-enhance (AI) keeps a command of a project it has not read yet: the pr
   const command = await fire('/shipit write the release notes')
   if (command.asked === null) assert.deepEqual(command, { typed: '/shipit write the release notes', asked: null, read: false })
   else assert.deepEqual(command, { typed: '/shipit rewritten', asked: 'write the release notes', read: true })
-  // A first word that only looks like a command: once the project is read it is known to be none.
+  // A first word that only looks like a command and that the list does not have: it may be a
+  // personal or built-in command, so the prompt goes out as it came, read in time or not.
   const route = await fire('/login is broken on phones')
-  if (route.asked === null) assert.deepEqual(route, { typed: '/login is broken on phones', asked: null, read: false })
-  else assert.deepEqual(route, { typed: 'rewritten', asked: '/login is broken on phones', read: true })
+  assert.deepEqual({ typed: route.typed, asked: route.asked }, { typed: '/login is broken on phones', asked: null })
 })
 
 test('a project that comes into focus is read ahead only while project files are on', async () => {

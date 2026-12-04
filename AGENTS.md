@@ -138,8 +138,11 @@ The test suite usually finishes in seconds, but some tests start real processes 
   than a command that was not recognised, so no list of common names is kept. The panel's command
   bar (`activeLead`) asks the same function with the same list (`project.capabilities` answers
   `known`), so what it shows as kept is kept. A prompt that is only a command goes out as it came
-  (`isBareCommand`). `scripts/eval-prompts.mjs` holds the `not a command` cases, and a case that
-  needs a bare command says the project lists it (`listed`).
+  (`isBareCommand`). The auto-enhance hook, whose rewrite nobody reads before the agent gets it,
+  lets a prompt through unchanged when its first word has a command's shape and is not kept as one
+  (`hook.may_be_command`): it may be the person's own or the agent's built-in command.
+  `scripts/eval-prompts.mjs` holds the `not a command` cases, and a case that needs a bare command
+  says the project lists it (`listed`).
 - **Orca names a workspace two ways.** `workspace.list` answers `identity:…` for a Git worktree,
   while events and hooks (`agent.status.changed`, `agent.tool.after`, `editor.save.before`,
   `workspace.removed`) carry the worktree's own id, `<repository id>::<path>`, and the same folder
