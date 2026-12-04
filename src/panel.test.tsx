@@ -597,6 +597,31 @@ test('the two buttons of a confirmation dialog stay inside it in a narrow sideba
   assert.ok(inline.includes('flex-wrap') && inline.includes('justify-end'), `the two buttons of the confirmation inside the composer do not wrap: "${inline.join(' ')}"`)
 })
 
+/** The source of one function of the web panel: from its declaration to the next function. */
+function functionSource(file: string, name: string): string {
+  const source = readFileSync(new URL(`../web/src/${file}`, import.meta.url), 'utf8')
+  const start = source.indexOf(`function ${name}(`)
+  assert.ok(start >= 0, `${file} no longer holds ${name}`)
+  const next = /\n(export )?function /g
+  next.lastIndex = start + 1
+  return source.slice(start, next.exec(source)?.index)
+}
+
+test('a confirmation says what can go wrong before what the switch does, and its text shows when more of it is below', () => {
+  // In a 219 px panel the dialog showed 509 of 946 px of its text and the card in the skills drawer
+  // 156 of 882: "What can go wrong" was out of sight in five of the six confirmations, the button
+  // that confirms was in view, and no scrollbar said the text went on (index.css hides them).
+  for (const [file, name] of [['sections.tsx', 'SwitchDialog'], ['enhance.tsx', 'PersonalSkillsConfirm']]) {
+    const source = functionSource(file, name)
+    const [risk, does, when] = ["t('What can go wrong')", "t('What it does')", "t('When to turn it on')"].map((text) => source.indexOf(text))
+    assert.ok(risk >= 0 && does >= 0 && when >= 0, `${name} no longer holds its three parts`)
+    assert.ok(risk < does && risk < when, `${name} says what can go wrong after what the switch does`)
+    // The box that scrolls is the one the cue watches, and the cue is drawn under it.
+    assert.match(source, /<div ref=\{(\w+)\.ref\} className="[^"]*overflow-y-auto/, `${name}'s text box is not watched for what is below what it shows`)
+    assert.match(source, /<MoreBelow cut=\{\w+\} \/>/, `${name} draws no cue under its text box`)
+  }
+})
+
 test('the list of what will be sent is drawn whole: no box of its own that scrolls while the panel shows no scrollbar', () => {
   // The list was cut to a box 234 px high (`max-h-72`, scrolling inside): with ten sources, five
   // were whole, the sixth cut through and four out of sight, and nothing showed that the box goes

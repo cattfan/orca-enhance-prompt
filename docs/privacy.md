@@ -50,7 +50,7 @@ The panel says this under every switch (**Risk and when to use it**). In short:
 
 ![Turning on Watch what agents do: what it does, what can go wrong and when to turn it on, then I understand, turn it on or Cancel](assets/guide/10-confirm-dialog.png)
 
-**Read other agents' sessions**, **Watch what agents do** and **Start new agents** send more of your work to the model or start programs. Turning one on in the panel first shows everything it allows, in plain words, with **I understand, turn it on** and **Cancel**. Turned on in Orca's Settings alone, it stays off (the panel says so and offers to confirm). Turning it off, in the panel or in Orca's Settings, withdraws the confirmation, so it asks again the next time; **Delete everything** withdraws all of them.
+**Read other agents' sessions**, **Watch what agents do** and **Start new agents** send more of your work to the model or start programs. Turning one on in the panel first shows everything it allows, in plain words and beginning with what can go wrong, with **I understand, turn it on** and **Cancel**. Turned on in Orca's Settings alone, it stays off (the panel says so and offers to confirm). Turning it off, in the panel or in Orca's Settings, withdraws the confirmation, so it asks again the next time; **Delete everything** withdraws all of them.
 
 **Send right after enhancing** asks the same way. It is a switch of the panel alone (there is no entry for it in Orca's Settings), so the only way to turn it on is through its dialog. It types nothing the **Send to terminals** switch would not allow, and it holds a prompt back whenever the terminal, the project, the text or the agent's state is in doubt; what it adds is that you no longer read the prompt first, which is the risk its dialog names.
 

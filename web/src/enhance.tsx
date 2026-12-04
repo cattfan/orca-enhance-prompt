@@ -155,7 +155,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import { attachFiles, filesOf, MAX_FILES, previews, uploadingNames } from './attach'
-import { Field, IconAction, megabytes, Pick } from './common'
+import { Field, IconAction, megabytes, MoreBelow, Pick, useMoreBelow } from './common'
 
 /** Attached files: a thumbnail for images, an icon for the rest, each with its size and a remove button. */
 function Attachments() {
@@ -274,13 +274,19 @@ function ActiveCommandBar({ lead, onClear }: { lead: NonNullable<ReturnType<type
 function PersonalSkillsConfirm({ onClose }: { onClose: () => void }) {
   const row = PERSONAL_SKILLS_ROW
   const points = DISCLOSURES.personalSkills ?? [row.hint]
+  const cut = useMoreBelow()
   return (
     <div className="bg-background flex flex-col gap-2 rounded-md border p-2.5 text-xs leading-relaxed">
       <div className="flex flex-col gap-0.5">
         <span className="text-foreground text-sm font-semibold">{t('Turn on "{name}"?', { name: t(row.label) })}</span>
         <span className="text-muted-foreground">{t('Read what this allows. Nothing is hidden: this is everything it does.')}</span>
       </div>
-      <div className="flex max-h-48 flex-col gap-2 overflow-y-auto">
+      {/* What can go wrong comes first: the box is 156 px high, a third of the text in a narrow sidebar. */}
+      <div ref={cut.ref} className="flex max-h-48 flex-col gap-2 overflow-y-auto">
+        <div className="flex flex-col gap-0.5">
+          <h4 className="text-muted-foreground text-[11px] font-semibold tracking-wide uppercase">{t('What can go wrong')}</h4>
+          <p>{t(row.risk)}</p>
+        </div>
         <div className="flex flex-col gap-1">
           <h4 className="text-muted-foreground text-[11px] font-semibold tracking-wide uppercase">{t('What it does')}</h4>
           <ul className="list-disc space-y-1 pl-4">
@@ -290,14 +296,11 @@ function PersonalSkillsConfirm({ onClose }: { onClose: () => void }) {
           </ul>
         </div>
         <div className="flex flex-col gap-0.5">
-          <h4 className="text-muted-foreground text-[11px] font-semibold tracking-wide uppercase">{t('What can go wrong')}</h4>
-          <p>{t(row.risk)}</p>
-        </div>
-        <div className="flex flex-col gap-0.5">
           <h4 className="text-muted-foreground text-[11px] font-semibold tracking-wide uppercase">{t('When to turn it on')}</h4>
           <p>{t(row.when)}</p>
         </div>
       </div>
+      <MoreBelow cut={cut} />
       {/* Cancel goes over the confirming button where the two do not fit on one line (a narrow sidebar). */}
       <div className="flex flex-wrap justify-end gap-1.5">
         <Button size="xs" variant="ghost" onClick={onClose}>

@@ -274,7 +274,7 @@ Gemini CLI) in one click, or an API with its key. Models are tried top to bottom
   another one.
 - **Settings** (gear): auto-enhance, the switches in three groups (what the plugin may read, what
   it may do, what it may keep and fetch), what is stored, and **Delete everything**. Under each
-  switch, **Risk and when to use it** opens what it does, what can go wrong and when it is worth
+  switch, **Risk and when to use it** opens what can go wrong, what it does and when it is worth
   turning on. See [Privacy & permissions](privacy.md).
 
 ### Switches that read or do more (all off until you turn them on)
@@ -301,8 +301,9 @@ Gemini CLI) in one click, or an API with its key. Models are tried top to bottom
 ![Turning on Watch what agents do: what it does, what can go wrong and when to turn it on, then I understand, turn it on or Cancel](assets/guide/10-confirm-dialog.png)
 
 The switches that send more of your work to the model, or start programs, first show everything they
-allow and ask you to confirm. Turned on in Orca's Settings alone, they stay off until you confirm in
-the panel. Turning one off, in the panel or in Orca's Settings, withdraws the confirmation: it asks
+allow, beginning with what can go wrong, and ask you to confirm. In a narrow sidebar the text
+scrolls: while more of it is below, **More below** under it says so. Turned on in Orca's Settings
+alone, they stay off until you confirm in the panel. Turning one off, in the panel or in Orca's Settings, withdraws the confirmation: it asks
 again the next time.
 
 ![A result with the open buttons in the context list and Or start a new agent](assets/guide/11-new-agent.png)

@@ -95,7 +95,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
-import { Field, Group, Hint, IconAction, Pick, Row, Section, Segmented } from './common'
+import { Field, Group, Hint, IconAction, MoreBelow, Pick, Row, Section, Segmented, useMoreBelow } from './common'
 import { CapabilityIcon, WorkspacePicker } from './enhance'
 
 const ago = (at: number) => {
@@ -856,6 +856,7 @@ function SendAfterRow({ onRead, onAsk }: { onRead: () => void; onAsk: () => void
 function SwitchDialog({ keyName, confirm, onClose }: { keyName: string | null; confirm: boolean; onClose: () => void }) {
   const row = switchRow(keyName)
   const points = row ? (DISCLOSURES[row.key as keyof typeof DISCLOSURES] ?? [row.hint]) : []
+  const cut = useMoreBelow(keyName)
   return (
     <Dialog open={row !== null} onOpenChange={(open) => (open ? undefined : onClose())}>
       <DialogContent className="flex max-h-[85vh] max-w-[calc(100vw-24px)] flex-col gap-3 p-4">
@@ -865,7 +866,12 @@ function SwitchDialog({ keyName, confirm, onClose }: { keyName: string | null; c
             {confirm ? t('Read what this allows. Nothing is hidden: this is everything it does.') : t('What this switch does, what can go wrong, and when it is worth turning on.')}
           </DialogDescription>
         </DialogHeader>
-        <div className="flex flex-col gap-2.5 overflow-y-auto text-sm leading-relaxed">
+        {/* What can go wrong comes first: in a narrow sidebar the box shows half of the text or less. */}
+        <div ref={cut.ref} className="flex flex-col gap-2.5 overflow-y-auto text-sm leading-relaxed">
+          <div className="flex flex-col gap-1">
+            <h4 className="text-muted-foreground text-xs font-semibold tracking-wide uppercase">{t('What can go wrong')}</h4>
+            <p>{row ? t(row.risk) : ''}</p>
+          </div>
           <div className="flex flex-col gap-1">
             <h4 className="text-muted-foreground text-xs font-semibold tracking-wide uppercase">{t('What it does')}</h4>
             {/* Padding, not a margin: the box scrolls, and a scrolling box cuts off bullets drawn outside it. */}
@@ -876,14 +882,11 @@ function SwitchDialog({ keyName, confirm, onClose }: { keyName: string | null; c
             </ul>
           </div>
           <div className="flex flex-col gap-1">
-            <h4 className="text-muted-foreground text-xs font-semibold tracking-wide uppercase">{t('What can go wrong')}</h4>
-            <p>{row ? t(row.risk) : ''}</p>
-          </div>
-          <div className="flex flex-col gap-1">
             <h4 className="text-muted-foreground text-xs font-semibold tracking-wide uppercase">{t('When to turn it on')}</h4>
             <p>{row ? t(row.when) : ''}</p>
           </div>
         </div>
+        <MoreBelow cut={cut} />
         {confirm ? <p className="text-muted-foreground text-xs">{t('You can turn it off at any time here; turning it off also withdraws this confirmation.')}</p> : null}
         {/* In a narrow sidebar Cancel is on the first line and the confirming button under it: on
             one line the two were wider than the dialog, and Cancel began left of the window (219 px). */}

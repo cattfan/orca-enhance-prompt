@@ -1,8 +1,8 @@
 // Pieces every section of the web panel uses: notices as toasts, section headings, help icons, and a
 // small Select wrapper over shadcn's.
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react'
 import { read, set } from 'orca'
-import { InfoIcon } from 'lucide-react'
+import { ChevronDownIcon, InfoIcon } from 'lucide-react'
 import { toast, Toaster } from 'sonner'
 import { t } from '../../src/i18n.ts'
 import { runNoticeAction } from '../../src/panel/actions.ts'
@@ -214,6 +214,58 @@ export function Pick({
         ))}
       </SelectContent>
     </Select>
+  )
+}
+
+/** What `useMoreBelow` knows of its box: whether it scrolls at all, and whether more of it is below what it shows. */
+export type Cut = { ref: (box: HTMLElement | null) => void; box: HTMLElement | null; scrolls: boolean; below: boolean }
+
+/**
+ * Watches a box that scrolls on its own (a capped height, or the room a dialog leaves it). The panel
+ * draws no scrollbar (index.css), so such a box says nothing by itself that it goes on: `MoreBelow`
+ * says it under the box. `watch`: what changes the box's content without changing its size.
+ */
+export function useMoreBelow(...watch: unknown[]): Cut {
+  const [box, setBox] = useState<HTMLElement | null>(null)
+  const [cut, setCut] = useState({ scrolls: false, below: false })
+  useLayoutEffect(() => {
+    if (!box) return
+    const check = () => {
+      const scrolls = box.scrollHeight - box.clientHeight > 1
+      const below = scrolls && box.scrollHeight - box.scrollTop - box.clientHeight > 1
+      setCut((was) => (was.scrolls === scrolls && was.below === below ? was : { scrolls, below }))
+    }
+    check()
+    box.addEventListener('scroll', check, { passive: true })
+    box.addEventListener('input', check)
+    const sizes = new ResizeObserver(check)
+    sizes.observe(box)
+    for (const child of Array.from(box.children)) sizes.observe(child)
+    return () => {
+      box.removeEventListener('scroll', check)
+      box.removeEventListener('input', check)
+      sizes.disconnect()
+    }
+  }, [box, ...watch])
+  return { ref: setBox, box, scrolls: box ? cut.scrolls : false, below: box ? cut.below : false }
+}
+
+/**
+ * The cue under a box that is cut (`useMoreBelow`): a line and "More below" while more of the box is
+ * below what it shows; once its end is in view, the line's room stays empty, so nothing jumps. Flat,
+ * as everything in this panel: a fade would be a gradient.
+ */
+export function MoreBelow({ cut }: { cut: Cut }) {
+  if (!cut.scrolls) return null
+  return (
+    <div
+      data-cue="more-below"
+      aria-hidden
+      className={cn('text-muted-foreground flex shrink-0 items-center justify-center gap-1 border-t pt-1 text-[11px] leading-none', !cut.below && 'invisible')}
+    >
+      <ChevronDownIcon className="size-3" />
+      {t('More below')}
+    </div>
   )
 }
 
