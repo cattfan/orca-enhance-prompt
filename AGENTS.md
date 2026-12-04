@@ -66,7 +66,11 @@ The test suite usually finishes in seconds, but some tests start real processes 
   any state but `done` (working, or needing the person: `blocked`, `waiting`) or with no state at
   all, or a text that changed meanwhile. A cancel, a closing panel or the
   switch turned off while the run goes stops the send as well. What is sent is the run's own
-  answer, never what the result box holds. A new way to send unread text goes through `heldBack`,
+  answer, never what the result box holds. A prompt that went out this way is not typed again by
+  the same key: while the result and its request are unchanged and the same terminal is picked,
+  Ctrl+Enter (`enhanceOrSend`) answers with the notice "This prompt already went to …" and its
+  button "Send again" (`send.again`); the Send button stays a plain send, and a new run forgets
+  it. A new way to send unread text goes through `heldBack`,
   and a new condition gets a case in `src/send-after.test.tsx`. The switch is the panel's own
   (`sendAfterEnhance`, a `persist: 'plugin'` atom drawn from `SEND_AFTER_ROW`), because a new
   setting in the manifest asks every user to approve again.

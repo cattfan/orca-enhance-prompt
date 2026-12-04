@@ -3,7 +3,7 @@
 // into an agent, so what matters most here is every case in which it must not.
 import { Button, read, set } from 'orca'
 import { assert, mockHost, mount, test, type MockHost } from 'orca/testing'
-import { cancel, clearData, enhanceAndSend, enhanceNow, enhanceOrSend, exportHistory, savePrompt, sendsAfterEnhance, setSendAfterEnhance } from './panel/actions.ts'
+import { cancel, clearData, enhanceAndSend, enhanceNow, enhanceOrSend, exportHistory, refreshTargets, runNoticeAction, savePrompt, send, sendsAfterEnhance, setSendAfterEnhance } from './panel/actions.ts'
 import { draft, historyFilter, notice, put, result, run, sendAfterEnhance, target, type Target } from './panel/state.ts'
 import { closePanel, wirePanel } from './panel/setup.ts'
 import { dictionaries } from './i18n.ts'
@@ -376,6 +376,78 @@ test('what became of the result stays on its card once the notice is gone: sent 
   assert.equal(sent.at(-1)?.text, 'Better: fix the signup page (edited)')
   set(notice, null)
   assert.equal(sendLine()?.tone, 'success')
+  assert.deepEqual(view.errors, [])
+  set(sendAfterEnhance, false)
+  await view.unmount()
+})
+
+test('after a one-step send, Ctrl+Enter does not type the same prompt again: it says the prompt already went and offers Send again, and the Send button still sends', async () => {
+  const { view, sent, world } = await panel()
+  setSendAfterEnhance(true)
+  await enhanceOrSend()
+  assert.deepEqual(sent, [{ terminalId: 't1', text: 'Better: fix the login page' }])
+  // The notice has gone (the person looked away), and the key is pressed again: no run, no send.
+  set(notice, null)
+  await enhanceOrSend()
+  assert.equal(world.runs, 1)
+  assert.equal(sent.length, 1, `the same prompt was typed ${sent.length} times into ${sent.map((item) => item.terminalId).join(', ')}`)
+  const asked = read(notice)
+  assert.equal(asked?.text, 'This prompt already went to Claude · done.')
+  assert.deepEqual(asked?.action, { label: 'Send again', run: { kind: 'send.again', terminalId: 't1', text: 'Better: fix the login page' } })
+  for (const [lang, dict] of Object.entries(dictionaries)) {
+    for (const text of ['This prompt already went to {label}.', 'Send again']) assert.ok((dict as Record<string, string>)[text], `${lang} has no words for "${text}"`)
+  }
+  // The notice's button sends it once more, as asked; the key goes on asking.
+  await runNoticeAction(asked!.action!.run)
+  assert.equal(sent.length, 2)
+  assert.deepEqual(sent[1], sent[0])
+  assert.equal(read(notice)?.text, 'Sent to Claude · done.')
+  await enhanceOrSend()
+  assert.equal(sent.length, 2)
+  assert.equal(read(notice)?.action?.run.kind, 'send.again')
+  // The Send button is a plain send of what the box holds.
+  await send(read(result))
+  assert.equal(sent.length, 3)
+  // To another terminal the prompt never went: Ctrl+Enter sends the result the person has in front of them.
+  world.place = { ...world.place, targets: [agent('done'), agent('done', 't2')] }
+  await refreshTargets()
+  set(target, 't2')
+  await enhanceOrSend()
+  assert.deepEqual(sent.at(-1), { terminalId: 't2', text: 'Better: fix the login page' })
+  // An edited result is another text, which never went anywhere.
+  set(target, 't1')
+  put(result, 'Better: fix the login page, and the footer')
+  await enhanceOrSend()
+  assert.deepEqual(sent.at(-1), { terminalId: 't1', text: 'Better: fix the login page, and the footer' })
+  assert.equal(sent.length, 5)
+  // A new run forgets it: Enter writes the prompt again (the same words here), the person reads it,
+  // and Ctrl+Enter sends it as it sends any result.
+  await enhanceNow()
+  assert.equal(world.runs, 2)
+  assert.equal(read(result), 'Better: fix the login page')
+  await enhanceOrSend()
+  assert.equal(world.runs, 2)
+  assert.deepEqual(sent.at(-1), { terminalId: 't1', text: 'Better: fix the login page' })
+  assert.equal(sent.length, 6)
+  assert.deepEqual(view.errors, [])
+  set(sendAfterEnhance, false)
+  await view.unmount()
+})
+
+test('a prompt the one-step send held back, or one the agent did not accept, did not go: Ctrl+Enter sends it without asking', async () => {
+  const { view, sent, world } = await panel()
+  setSendAfterEnhance(true)
+  // Held back: the agent was working when the run ended.
+  world.during = () => {
+    world.place = { ...world.place, targets: [agent('working')] }
+  }
+  await enhanceOrSend()
+  assert.deepEqual(sent, [])
+  assert.match(read(notice)?.text ?? '', /^Not sent by itself\./)
+  // The person has read it by now: the key sends it.
+  await enhanceOrSend()
+  assert.deepEqual(sent, [{ terminalId: 't1', text: 'Better: fix the login page' }])
+  assert.equal(read(notice)?.text, 'Sent to Claude · working.')
   assert.deepEqual(view.errors, [])
   set(sendAfterEnhance, false)
   await view.unmount()

@@ -13,7 +13,11 @@ import { type AttemptView, type HookRecord, type ModelsView, type ProfileInput, 
 /** `title` and `state` are an agent's own (working, blocked, waiting, done): view.ts words the label from them. */
 export type Target = { terminalId: string; label: string; agent: string | null; title?: string; state?: string }
 /** What a notice's button does, as plain data: actions.ts runs it (`runNoticeAction`), the web UI only draws the button. */
-export type NoticeAction = { kind: 'history.restore'; id: string } | { kind: 'composer.restore' } | { kind: 'send.anyway'; terminalId: string; text: string }
+export type NoticeAction =
+  | { kind: 'history.restore'; id: string }
+  | { kind: 'composer.restore' }
+  | { kind: 'send.anyway'; terminalId: string; text: string }
+  | { kind: 'send.again'; terminalId: string; text: string }
 export type Notice = { tone: 'success' | 'danger' | 'warning' | 'neutral'; text: string; action?: { label: string; run: NoticeAction } } | null
 export type Defaults = {
   style: string

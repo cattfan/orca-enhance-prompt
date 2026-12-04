@@ -18,6 +18,12 @@ import { capabilities, capabilitiesOpen, consents, feedbackAsk, feedbackOff, fee
 let inFlight: AbortController | null = null
 /** The enhance-and-send in flight (enhanceAndSend), so that Cancel and a closing panel stop its send too. */
 let oneStep: { cancelled: boolean } | null = null
+/**
+ * The prompt the one-step send typed into an agent, and into which terminal. Nobody had read it,
+ * so Ctrl+Enter does not type the same text there a second time unasked (enhanceOrSend). A new run
+ * forgets it; an edited request or result is another text, and another terminal never had it.
+ */
+let wentUnread: { terminalId: string; text: string } | null = null
 /** The project of the run in flight; filled in if the panel learns its key only after the run started. */
 let runOrigin: { key: string | null; name: string | null } | null = null
 /** Projects Orca has removed: an answer for one of them is dropped, never shown elsewhere. */
@@ -395,6 +401,7 @@ async function runEnhance(sendTo?: string): Promise<Enhanced | null> {
   set(busy, 'enhance')
   set(notice, null)
   set(sendNote, null)
+  wentUnread = null
   set(feedbackShown, false)
   try {
     // The picked model while it is still switched on; one switched off since shows as Auto, and is Auto.
@@ -586,12 +593,15 @@ async function sendTo(terminalId: string, text: string, force: boolean): Promise
   }
 }
 
-/** The request behind sendTo, and the notice that says how it went. The caller holds `busy`. */
-async function typeInto(terminalId: string, text: string, force: boolean): Promise<void> {
+/**
+ * The request behind sendTo, and the notice that says how it went. The caller holds `busy`.
+ * Answers whether the terminal took the text.
+ */
+async function typeInto(terminalId: string, text: string, force: boolean): Promise<boolean> {
   const item = read(targets).find((entry) => entry.terminalId === terminalId)
   if (!item) {
     set(notice, { tone: 'warning', text: t('That terminal is no longer open.') })
-    return
+    return false
   }
   const label = targetLabel(item)
   try {
@@ -600,23 +610,38 @@ async function typeInto(terminalId: string, text: string, force: boolean): Promi
     set(notice, accepted ? { tone: 'success', text: done } : { tone: 'warning', text: t('{label} did not accept the text.', { label }) })
     // The notice goes after a few seconds: the result card keeps the line (view.ts: sendLine).
     set(sendNote, { tone: accepted ? 'success' : 'warning', text: accepted ? done : t('{label} did not accept the text.', { label }), at: Date.now(), of: text })
+    return accepted
   } catch (error) {
     if (!force && errorMessage(error)?.code === 'error.agent_blocked') {
       set(notice, { tone: 'warning', text: message(error), action: { label: t('Type it without Enter'), run: { kind: 'send.anyway', terminalId, text } } })
     } else set(notice, { tone: 'danger', text: message(error) })
+    return false
   }
 }
 
 /**
  * Ctrl+Enter in the composer: sends the result while it is the one made from what the composer
  * still holds (the person has it in front of them), and enhances otherwise. With "Send right after
- * enhancing" on, the enhance goes on to the send by itself (enhanceAndSend).
+ * enhancing" on, the enhance goes on to the send by itself (enhanceAndSend). A result the one-step
+ * send has already typed into the picked terminal is not typed there again by this key: the notice
+ * says it went and offers "Send again" (the Send button stays a plain send).
  */
 export async function enhanceOrSend(): Promise<void> {
   const output = read(result)
   const current = output.trim() !== '' && read(resultFor) !== null && read(resultFor) === read(draft).trim()
-  if (current && (read(target) || chatOnly()) && read(busy) === null) return send(output)
-  return enhanceAndSend()
+  if (!current || !(read(target) || chatOnly()) || read(busy) !== null) return enhanceAndSend()
+  const went = wentUnread
+  const item = went && went.text === output && went.terminalId === read(target) ? read(targets).find((entry) => entry.terminalId === went.terminalId) : undefined
+  if (went && item) {
+    // A held key, or a person who looked away while the one-step send went: asked, not repeated.
+    set(notice, {
+      tone: 'warning',
+      text: t('This prompt already went to {label}.', { label: targetLabel(item) }),
+      action: { label: t('Send again'), run: { kind: 'send.again', terminalId: went.terminalId, text: output } }
+    })
+    return
+  }
+  return send(output)
 }
 
 /** Whether a one-step send is on: its own switch, and "Send to terminals", which it needs. */
@@ -706,7 +731,7 @@ export async function enhanceAndSend(): Promise<void> {
       set(sendNote, { tone: 'warning', text: held, at: Date.now(), of: done.enhanced })
       return
     }
-    await typeInto(start.terminalId!, done.enhanced, false)
+    if (await typeInto(start.terminalId!, done.enhanced, false)) wentUnread = { terminalId: start.terminalId!, text: done.enhanced }
   } finally {
     if (oneStep === step) oneStep = null
     set(busy, null)
@@ -730,6 +755,7 @@ export async function runNoticeAction(action: NoticeAction): Promise<void> {
   }
   if (action.kind === 'composer.restore') restoreComposer()
   else if (action.kind === 'send.anyway') await sendTo(action.terminalId, action.text, true)
+  else if (action.kind === 'send.again') await sendTo(action.terminalId, action.text, false)
   else {
     const answer = await plugin.request('history.restore', { id: action.id }).catch(() => ({ restored: false }))
     set(notice, answer.restored ? { tone: 'success', text: t('Back in the history.') } : { tone: 'warning', text: t('It could not be brought back.') })
