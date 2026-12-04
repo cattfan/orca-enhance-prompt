@@ -23,7 +23,7 @@ import {
   readCapabilityBody,
   type ScopedRule
 } from './ecosystem.ts'
-import { compileExcludes, isAgentConfig, isBinaryPath, isExcluded, isSensitive, readText, snippet, treeSummary, walkAgentDirs, walkFiles } from './files.ts'
+import { compileExcludes, isAgentConfig, isBinaryPath, isExcluded, isPersonalNotes, isSensitive, readText, snippet, treeSummary, walkAgentDirs, walkFiles } from './files.ts'
 import { changedPaths, gitDiff, gitFiles, gitGrep, gitGrepCount, gitLog, gitStatus, isGitRepo, statusLinePaths } from './git.ts'
 import { readProjectRules } from './instructions.ts'
 import { contentScores, scoreFiles, weightedKeywords } from './relevance.ts'
@@ -331,7 +331,7 @@ export async function staticParts(
   onProgress(0.15)
   let listed: string[]
   // Rule files, skills, commands and the names of MCP servers are also looked for in the agent
-  // folders, which git often ignores (a local `.claude/`, `CLAUDE.local.md`). What that walk finds
+  // folders, which git often ignores (a local `.claude/`, `.mcp.json`). What that walk finds
   // serves this discovery only: it is not added to the project's file list, which feeds the tree,
   // the relevance pick and the quoted files, so a file git ignores is never listed or quoted.
   let agentListed: string[] = []
@@ -345,7 +345,7 @@ export async function staticParts(
   // A cancelled read is incomplete: never cache it.
   stopIfCancelled(signal)
   onProgress(0.5)
-  const files = listed.filter((file) => !isSensitive(file) && !isAgentConfig(file) && allowed(file))
+  const files = listed.filter((file) => !isSensitive(file) && !isAgentConfig(file) && !isPersonalNotes(file) && allowed(file))
   const known = [...new Set([...listed, ...agentListed])].filter((file) => !isSensitive(file) && allowed(file))
   // A file the person lists under "Always include files" is held back by a pattern like any other.
   const [rulesResult, capabilities, stack] = await Promise.all([
@@ -568,11 +568,11 @@ async function dynamicParts(
     const [status, log, diff] = await Promise.all([
       counted(gitStatus(root, signal)),
       counted(skip('git:log') ? null : gitLog(root, 6, signal)),
-      counted(skip('git:diff') ? null : gitDiff(root, diffChars, (path) => !isExcluded(path, patterns), signal))
+      counted(skip('git:diff') ? null : gitDiff(root, diffChars, (path) => !isExcluded(path, patterns) && !isPersonalNotes(path), signal))
     ])
     stopIfCancelled(signal)
     if (status && !skip('git:status') && (status.changed.length > 0 || status.branchLine)) {
-      const shown = status.changed.filter((line) => !statusLinePaths(line).some((path) => isSensitive(path) || isExcluded(path, patterns)))
+      const shown = status.changed.filter((line) => !statusLinePaths(line).some((path) => isSensitive(path) || isPersonalNotes(path) || isExcluded(path, patterns)))
       out.push(
         item(
           'git:status',

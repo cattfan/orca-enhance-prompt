@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { afterEach, assert, mockHost, mountWorker, test } from 'orca/testing'
 import { agentActivity, forgetActivity, savedFiles } from './context/activity.ts'
 import { clearPersonalCache } from './context/ecosystem.ts'
+import { readText } from './context/files.ts'
 import { cachedStatic, staticParts } from './context/index.ts'
 import { forgetTerminals } from './context/terminals.ts'
 import * as main from './worker.ts'
@@ -855,6 +856,40 @@ test('"Exclude patterns" hold a path back from every read of the project: rule f
   await worker.deactivate()
   assert.ok(preview.includes('git:log') && !preview.includes('git:diff') && !preview.includes('file:src/login.ts'), preview.join(', '))
   assert.ok(!/login\.ts|MARK-OLD-LINE/.test(textIn(bodies.at(-1))), 'a changed file that a pattern names is in the status, the diff or the tree')
+})
+
+test("CLAUDE.local.md, a person's own notes for Claude Code, is not read or listed: no rule file, not in the tree, the status or the diff, not when it is named under \"Always include files\"; that it is there still tells the panel the project uses Claude Code", async () => {
+  const bodies = capture()
+  const git = (root: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd: root, stdio: 'ignore' })
+  const check = async (root: string, settings: Settings) => {
+    const worker = await mountWorker(main, { host: hostWith({ extraContextFiles: 'CLAUDE.local.md\n.claude/CLAUDE.local.md', ...settings }, root) })
+    const preview = (await worker.request('context.preview', { prompt: 'tidy what the sandbox prints', level: 'deep' })).context.map((item) => item.id)
+    await worker.request('prompt.enhance', { prompt: 'tidy what the sandbox prints', level: 'deep' })
+    const { toolkits } = await worker.request('project.capabilities', {})
+    await worker.deactivate()
+    const sent = textIn(bodies.at(-1))
+    assert.deepEqual(preview.filter((id) => /CLAUDE\.local/i.test(id)), [])
+    assert.ok(preview.includes('rules:AGENTS.md') && sent.includes('Use pnpm.'), 'the shared rule file is not in the run')
+    assert.ok(!/MARK-OWN-NOTES|CLAUDE\.local\.md/.test(sent), 'the notes, or their name, reached the model')
+    assert.ok(toolkits.includes('claude'), toolkits.join(','))
+    for (const path of ['CLAUDE.local.md', '.claude/CLAUDE.local.md']) assert.equal(await readText(root, path), null, path)
+  }
+  // "Run git" off: the folder is walked, and the two files are found there like any other.
+  const walked = tempDir('privacy-own-notes-')
+  writeProject(walked, {
+    'AGENTS.md': 'Use pnpm.\n',
+    'CLAUDE.local.md': 'MARK-OWN-NOTES: my sandbox prints on port 4010.\n',
+    '.claude/CLAUDE.local.md': 'MARK-OWN-NOTES: and I like short answers.\n',
+    'src/sandbox.ts': 'export const sandbox = true\n'
+  })
+  await check(walked, { allowGit: false })
+  // A git repository that does not ignore the file: git lists it, and its change is in git's status and diff.
+  const repo = gitRepo('privacy-own-notes-git-')
+  writeFileSync(join(repo, 'CLAUDE.local.md'), 'My sandbox prints on port 4010.\n')
+  git(repo, 'add', '-A')
+  git(repo, 'commit', '-q', '-m', 'notes')
+  writeFileSync(join(repo, 'CLAUDE.local.md'), 'MARK-OWN-NOTES: my sandbox prints on port 4011.\n')
+  await check(repo, {})
 })
 
 test('the default "Exclude patterns" hold back build output and lock files, and no rule file, skill or command, also in a folder named like build output', async () => {

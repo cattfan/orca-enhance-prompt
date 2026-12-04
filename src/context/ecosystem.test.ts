@@ -173,11 +173,12 @@ test('discoverMcpServers reads only server names and never extracts env, headers
   assert.deepEqual(servers, ['context7', 'playwright', 'postgres'])
 })
 
-test('readProjectRules loads CLAUDE.local.md, Spec Kit constitution, OpenSpec config, unconditional and path-scoped ECC rules', async () => {
+test("readProjectRules loads the rule files, the Spec Kit constitution, the OpenSpec config, unconditional and path-scoped ECC rules, and leaves the person's own CLAUDE.local.md unread", async () => {
   const root = tempDir('eco-rules-')
   writeFiles(root, {
     'CLAUDE.md': 'Root Claude instructions.',
     'CLAUDE.local.md': 'Personal local preference.',
+    '.claude/CLAUDE.local.md': 'Another personal preference.',
     '.specify/memory/constitution.md': 'Article 1: All public APIs must have contract tests.',
     'openspec/config.yaml': 'schema: spec-driven\ncontext: TypeScript monorepo\n',
     '.claude/rules/common/style.md': 'Prefer small pure functions.',
@@ -187,7 +188,7 @@ test('readProjectRules loads CLAUDE.local.md, Spec Kit constitution, OpenSpec co
   const files = await walkFiles(root)
   const { items, scoped } = await readProjectRules(root, files, [], 9000)
   assert.ok(items.some((item) => item.name === 'CLAUDE.md' && item.kind === 'rules'))
-  assert.ok(items.some((item) => item.name === 'CLAUDE.local.md' && item.kind === 'rules'))
+  assert.deepEqual(items.filter((item) => /CLAUDE\.local\.md$/.test(item.name)), [])
   assert.ok(items.some((item) => item.name === '.specify/memory/constitution.md' && item.kind === 'spec'))
   assert.ok(items.some((item) => item.name === 'openspec/config.yaml' && item.kind === 'spec'))
   assert.ok(items.some((item) => item.name === '.claude/rules/common/style.md' && item.kind === 'rules'))

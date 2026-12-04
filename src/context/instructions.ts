@@ -4,13 +4,14 @@ import { parseFrontmatter, rulePatterns, type ScopedRule } from './ecosystem.ts'
 import { readText } from './files.ts'
 import { redactCode, redactFile } from './secrets.ts'
 
-/** Rule files agents themselves read, most specific first. */
+/**
+ * Rule files agents themselves read, most specific first. Not `CLAUDE.local.md`: a person's own
+ * notes, which the project keeps out of git (`isPersonalNotes` in files.ts).
+ */
 const RULE_FILES = [
   'AGENTS.md',
   'CLAUDE.md',
-  'CLAUDE.local.md',
   '.claude/CLAUDE.md',
-  '.claude/CLAUDE.local.md',
   'GEMINI.md',
   '.github/copilot-instructions.md',
   '.cursorrules',

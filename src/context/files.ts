@@ -10,8 +10,24 @@ const WALK_SKIP = new Set([
 /** Hidden directories that hold agent rules, skills, commands, specs and CI workflows. */
 export const AGENT_DOTDIRS = new Set(['.claude', '.agents', '.codex', '.gemini', '.cursor', '.specify', '.openspec', '.github'])
 
-/** Root-level local rule/config files that are often gitignored and therefore missed by `git ls-files`. */
+/**
+ * Root-level local files that are often gitignored and therefore missed by `git ls-files`: asked
+ * for by name. `.mcp.json` gives the names of its servers; `CLAUDE.local.md` is only noticed (the
+ * project uses Claude Code), never read: see `isPersonalNotes`.
+ */
 export const LOCAL_AGENT_FILES = ['CLAUDE.local.md', '.mcp.json']
+
+/**
+ * `CLAUDE.local.md`, at the root, in `.claude/` or in a folder of the project: a person's own
+ * notes for Claude Code, kept out of git by convention. Claude Code reads the file itself; the
+ * rewriter does not. It is no rule file, it is in no file list, `readText` refuses it also when
+ * it is named under "Always include files", and its changes are in neither the status nor the diff.
+ */
+const PERSONAL_NOTES = /(^|\/)CLAUDE\.local\.md$/i
+
+export function isPersonalNotes(path: string): boolean {
+  return PERSONAL_NOTES.test(path)
+}
 
 /**
  * Names of files that hold credentials by convention, as globs (`*` is any run of characters of
@@ -155,6 +171,7 @@ const SKIP_IN_SKILLS = new Set(['references', 'scripts', 'assets', 'templates', 
  * (local `.claude/rules`, `.claude/skills`, `.agents/skills`, `.specify`, `CLAUDE.local.md`, `.mcp.json`)
  * are still discovered alongside `git ls-files`. Each dotdir gets its own bounded quota so a large
  * skills folder cannot starve `.specify/` or `.claude/rules/`. Sensitive files are excluded.
+ * `CLAUDE.local.md` is found for its presence alone (`isPersonalNotes`).
  */
 export async function walkAgentDirs(root: string, signal?: AbortSignal, perDirMax = 150, maxDepth = 4): Promise<string[]> {
   async function scanDir(startDir: string): Promise<string[]> {
@@ -224,9 +241,9 @@ export function treeSummary(files: string[], maxLines = 70): string {
   return all.length > maxLines ? `${all.slice(0, maxLines).join('\n')}\n…(${all.length - maxLines} more)` : all.join('\n')
 }
 
-/** A project file's text; null for a secret file, an agent tool's configuration, a binary file or a path that leaves the workspace. */
+/** A project file's text; null for a secret file, an agent tool's configuration, a person's own notes (`CLAUDE.local.md`), a binary file or a path that leaves the workspace. */
 export function readText(root: string, path: string, maxBytes = 200_000): Promise<string | null> {
-  return readConfined(root, path, maxBytes, (name) => isSensitive(name) || isAgentConfig(name))
+  return readConfined(root, path, maxBytes, (name) => isSensitive(name) || isAgentConfig(name) || isPersonalNotes(name))
 }
 
 /** An agent tool's configuration, for `discoverMcpServers` alone: it takes the names of the servers and nothing else of the text. */
