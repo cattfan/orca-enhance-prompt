@@ -135,8 +135,8 @@ function parseTomlDescription(text: string): string {
   return (match?.[1] ?? match?.[2] ?? '').trim()
 }
 
-/** Path globs from a modular rule's frontmatter (`paths`, `globs`, `applyTo`). */
-export function rulePatterns(fm: Frontmatter): RegExp[] {
+/** The globs of a modular rule's frontmatter (`paths`, `globs`, `applyTo`), as written. */
+function ruleGlobs(fm: Frontmatter): string[] {
   const raw: string[] = []
   for (const key of ['paths', 'globs', 'applyto']) {
     if (fm.lists[key]?.length) {
@@ -145,8 +145,26 @@ export function rulePatterns(fm: Frontmatter): RegExp[] {
       raw.push(...fm.fields[key].split(',').map((entry) => entry.trim()).filter(Boolean))
     }
   }
+  return raw
+}
+
+/** Path globs from a modular rule's frontmatter (`paths`, `globs`, `applyTo`). */
+export function rulePatterns(fm: Frontmatter): RegExp[] {
+  const raw = ruleGlobs(fm)
   if (raw.length === 0) return []
   return compilePatterns(raw.join('\n'))
+}
+
+/** A glob that every file matches. */
+const EVERY_FILE = new Set(['**', '**/*', '*'])
+
+/**
+ * Whether a modular rule is for every prompt, whatever globs it carries: its author marked it
+ * `alwaysApply: true` (Cursor), or gave it a glob every file matches (`applyTo: "**"` in a Copilot
+ * instruction). Such a rule is sent like one without a glob; it does not wait for a matching file.
+ */
+export function ruleAlwaysApplies(fm: Frontmatter): boolean {
+  return /^true$/i.test(fm.fields.alwaysapply ?? '') || ruleGlobs(fm).some((glob) => EVERY_FILE.has(glob))
 }
 
 /** A path-scoped modular rule (`.claude/rules/`, `.cursor/rules/`, `.github/instructions/`). */

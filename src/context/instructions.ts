@@ -1,6 +1,6 @@
 // Agent rule files, modular rules (.claude/rules, .cursor/rules, .github/instructions),
 // Spec Kit / OpenSpec project governance, and a README digest.
-import { parseFrontmatter, rulePatterns, type ScopedRule } from './ecosystem.ts'
+import { parseFrontmatter, ruleAlwaysApplies, rulePatterns, type ScopedRule } from './ecosystem.ts'
 import { readText } from './files.ts'
 import { redactCode, redactFile } from './secrets.ts'
 
@@ -87,7 +87,8 @@ const MAX_MODULAR_CHARS = 1500
 
 /**
  * Reads primary rule files, SDD governance files (constitution / OpenSpec config), modular rules
- * (unconditional ones in `items`, path-scoped ones in `scoped` for Deep/Max matching), and README.
+ * (unconditional ones in `items`: no pattern, `alwaysApply: true` or a pattern for every file;
+ * those with a narrower pattern in `scoped` for Deep/Max matching), and README.
  */
 export async function readProjectRules(
   root: string,
@@ -117,7 +118,8 @@ export async function readProjectRules(
   for (const { name, text } of modularTexts) {
     if (!text?.trim()) continue
     const fm = parseFrontmatter(text)
-    const patterns = rulePatterns(fm)
+    // A rule marked for every prompt, or with a pattern every file matches, waits for no file.
+    const patterns = ruleAlwaysApplies(fm) ? [] : rulePatterns(fm)
     const masked = redactCode((fm.body.trim() || text.trim()))
     if (patterns.length > 0) scoped.push({ path: name, patterns, content: cap(masked, MAX_MODULAR_CHARS) })
     else if (unconditional.length < MAX_UNCONDITIONAL_MODULAR) unconditional.push({ name, content: masked })

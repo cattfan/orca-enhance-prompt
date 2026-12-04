@@ -254,6 +254,29 @@ test('findBranchSpecs matches Spec Kit and OpenSpec folders for feature branches
   assert.deepEqual(findBranchSpecs(files, 'develop'), [])
 })
 
+test('a rule file marked alwaysApply: true, or with a pattern for every file, is always sent; one with a narrower pattern only when a file it covers is among the active ones', async () => {
+  const root = tempDir('eco-always-')
+  writeFiles(root, {
+    '.cursor/rules/always.mdc': '---\ndescription: House style\nglobs: src/**/*.ts\nalwaysApply: true\n---\nALWAYS-ON: prefer early returns.',
+    '.cursor/rules/everything.mdc': '---\nglobs: **/*\nalwaysApply: false\n---\nEVERY-FILE: keep lines under 120 characters.',
+    '.github/instructions/all.instructions.md': '---\napplyTo: "**"\n---\nCOPILOT-ALL: write the test first.',
+    '.claude/rules/star.md': '---\npaths: ["*"]\n---\nSTAR: no default exports.',
+    '.cursor/rules/scoped.mdc': '---\nglobs: src/**/*.ts, src/**/*.tsx\nalwaysApply: false\n---\nSCOPED: strict types.',
+    'src/app.ts': 'export const app = 1\n'
+  })
+  const always = ['.claude/rules/star.md', '.cursor/rules/always.mdc', '.cursor/rules/everything.mdc', '.github/instructions/all.instructions.md']
+  const { items, scoped } = await readProjectRules(root, await walkFiles(root), [], 9000)
+  assert.deepEqual(items.map((item) => item.name).sort(), always)
+  assert.ok(items.some((item) => item.content === 'ALWAYS-ON: prefer early returns.'), 'the front matter is sent with the rule')
+  // The rule for some paths waits for one of them.
+  assert.deepEqual(scoped.map((rule) => rule.path), ['.cursor/rules/scoped.mdc'])
+  assert.deepEqual(matchScopedRules(scoped, ['README.md']), [])
+  assert.deepEqual(matchScopedRules(scoped, ['src/app.ts']).map((rule) => rule.path), ['.cursor/rules/scoped.mdc'])
+  // What the Standard level keeps of a project, which is also what auto-enhance sends: the four rules, not the fifth.
+  const kept = (await staticParts(root, [], true, false)).items.filter((item) => item.kind === 'rules').map((item) => item.label)
+  assert.deepEqual(kept.sort(), always)
+})
+
 test('walkAgentDirs finds gitignored local ECC/Claude/Spec Kit files while still skipping .env and symlink escapes', async () => {
   const base = tempDir('eco-git-')
   const root = join(base, 'repo')
