@@ -10,7 +10,7 @@ The more of your project the model sees, the more specific the prompt it writes:
 | **Deep** | Git status, recent commits, uncommitted diff, up to 6 files relevant to your request | ~1 s |
 | **Max** | Up to 10 files from the search and up to 8 more picked by a model from the file list, plus recent output of the target terminal | one extra model call |
 
-Below Standard nothing of the project's files is sent, but they can still be read on your machine: for the panel's **Skills & commands** list, and by a run at Off or Basic whose prompt starts with a command the plugin does not know by itself. See [Privacy & permissions](privacy.md#what-is-read-on-your-machine).
+A level says what is sent; what is read is the switch **Read project files**. Below Standard nothing of the project's files is sent, but while that switch is on they are still read on your machine: for the panel's **Skills & commands** list, at every level, and by a run at Off or Basic whose first word looks like a command, to tell whether the project has it. See [Privacy & permissions](privacy.md#what-is-read-on-your-machine).
 
 ## What each level reads
 

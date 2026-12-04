@@ -667,6 +667,14 @@ export const PRIVACY_GROUPS: { id: PrivacyGroup; title: string }[] = [
 ]
 
 /**
+ * What the list of the project's skills and commands says about itself (Rules tab, "Found in this
+ * project"). The read belongs to the switch "Read project files", not to the context level: the
+ * list is made at every level, and a level says only what is sent.
+ */
+export const PROJECT_LIST_HINT =
+  'Skills, slash commands and toolkits read from project files (.claude/, .agents/, .specify/, openspec/) at every context level while "Read project files" is on in Settings. Their names and descriptions stay on this machine below the Standard level.'
+
+/**
  * One row per switch. `hint` says what it does and is always shown; `risk` and `when` (what can go
  * wrong, and when turning it on is worth it) are in the row's Details, and in the dialog of a
  * switch that asks to confirm.
@@ -677,7 +685,7 @@ export const PRIVACY_ROWS: SwitchRow<PrivacyKey>[] = [
     key: 'allowProjectFiles',
     group: 'reads',
     label: 'Read project files',
-    hint: 'Agent rules, README, manifest files and the file list of the focused workspace (Standard level and above). Off: only workspace and agent names are used.',
+    hint: 'Agent rules, README, manifest files, the file list and the skills and commands of the focused workspace. Read on this machine at every context level, for the Skills & commands list and to keep a command in front; sent to a model only from the Standard level up. Off: only workspace and agent names are used.',
     risk: 'File and folder names, your agent rules, the README and manifest files go to the model you run. Files that look like secrets (.env, keys, certificates) are never read.',
     when: 'Keep it on for prompts that name real files and commands. Turn it off in a project whose contents must not reach a model provider.'
   },

@@ -92,7 +92,8 @@ while the rest is rewritten.
   `/implement`, `/converge` and `/constitution`, with or without `speckit.` in front;
   `/openspec.proposal`, `/openspec.new` and `/openspec.apply`).
 
-The list is read from the project's own files, so it needs **Read project files**: skills (a folder
+The list is read from the project's own files at every context level, so it needs **Read project
+files**: skills (a folder
 with a `SKILL.md` under `.claude/skills`, `.agents/skills`, `.codex/skills` or `.gemini/skills`),
 commands (`.claude/commands`, `.codex/prompts`, `.gemini/commands`) and subagents
 (`.claude/agents`). Each file is read for its name and its one-line description. From the Standard

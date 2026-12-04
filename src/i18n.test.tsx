@@ -6,7 +6,7 @@ import { currentLanguage, dictionaries, resolveLanguage, t, translate, UI_LANGUA
 import { changeUiLanguage, enhanceNow, previewContext } from './panel/actions.ts'
 import { contextNotes, contextShown, draft, put, run, say } from './panel/state.ts'
 import { mountPanel } from './panel/testing.ts'
-import { AGENT_STATE_LABELS, AUTO_MODE_HINTS, CAPABILITY_KIND_LABELS, DISCLOSURES, itemWhy, KEY_LABEL, OUTPUT_LANGUAGE_LABELS, PERSONAL_SKILLS_ROW, PRIVACY_GROUPS, PRIVACY_ROWS, QUICK_MODES, SDD_PHASE_LABELS, SECTION_LABELS, SEND_AFTER_ROW, STARTER_CAPABILITIES, STEP_LABELS } from './panel/view.ts'
+import { AGENT_STATE_LABELS, AUTO_MODE_HINTS, CAPABILITY_KIND_LABELS, DISCLOSURES, itemWhy, KEY_LABEL, OUTPUT_LANGUAGE_LABELS, PERSONAL_SKILLS_ROW, PRIVACY_GROUPS, PRIVACY_ROWS, PROJECT_LIST_HINT, QUICK_MODES, SDD_PHASE_LABELS, SECTION_LABELS, SEND_AFTER_ROW, STARTER_CAPABILITIES, STEP_LABELS } from './panel/view.ts'
 import { english, MESSAGES, msg, raw, withMessage } from './messages.ts'
 import { CONTEXT_LEVEL_LABELS, PRESETS } from './presets.ts'
 import { STYLE_LABELS } from './prompts.ts'
@@ -46,6 +46,7 @@ function uiStrings(): Set<string> {
     ...Object.values(SDD_PHASE_LABELS),
     ...QUICK_MODES.flatMap((mode) => (mode.hint ? [mode.label, mode.hint] : [mode.label])),
     ...STARTER_CAPABILITIES.map((item) => item.description),
+    PROJECT_LIST_HINT,
     ...Object.values(DISCLOSURES).flat(),
     ...BUILT_IN_STRUCTURES.flatMap((structure) => [structure.name, ...structure.sections]),
     // Every message the worker sends by code (notes, labels, errors); 'raw' is outside text, never translated.
@@ -269,6 +270,31 @@ test('a message about a switch that is off sends the person to the gear tab by t
     for (const [lang, dict] of Object.entries(dictionaries)) {
       const named = (dict as Record<string, string>)[tab] ?? ''
       assert.ok(named !== '' && ((dict as Record<string, string>)[text] ?? '').includes(named), `${lang}: ${code} does not say "${named}"`)
+    }
+  }
+})
+
+test('"Read project files" says what is read and what is sent, where the switch is explained and where the list of skills and commands is: read on this machine at every context level, sent to a model only from Standard up', () => {
+  const row = PRIVACY_ROWS.find((entry) => entry.key === 'allowProjectFiles')
+  assert.ok(row)
+  // The switch: the read is the switch's and happens at every level; the level says what is sent.
+  assert.match(row.hint, /Read on this machine at every context level, for the Skills & commands list and to keep a command in front/)
+  assert.match(row.hint, /sent to a model only from the Standard level up/)
+  // The list (Rules tab, "Found in this project").
+  assert.match(PROJECT_LIST_HINT, /at every context level while "Read project files" is on/)
+  assert.match(PROJECT_LIST_HINT, /stay on this machine below the Standard level/)
+  // No text of the switch ties the read itself to a level any more.
+  for (const text of [row.hint, row.risk, row.when, PROJECT_LIST_HINT]) assert.ok(!/\(Standard level and above\)/.test(text), text)
+  // Every language says both halves, in the words its other entries use.
+  const words: Record<string, RegExp[]> = {
+    vi: [/mọi mức ngữ cảnh/, /trên máy này/, /mức Chuẩn/],
+    zh: [/每个上下文级别/, /本机/, /标准级别/],
+    es: [/todos los niveles de contexto/, /en esta máquina/, /nivel Estándar/]
+  }
+  for (const [lang, dict] of Object.entries(dictionaries)) {
+    for (const english of [row.hint, PROJECT_LIST_HINT]) {
+      const said = (dict as Record<string, string>)[english] ?? ''
+      for (const word of words[lang]) assert.match(said, word, `${lang}: "${english.slice(0, 48)}…"`)
     }
   }
 })

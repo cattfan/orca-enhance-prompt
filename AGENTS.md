@@ -38,6 +38,11 @@ The test suite usually finishes in seconds, but some tests start real processes 
 - **Every new read checks its Privacy switch** (`settings.privacy.*` in the worker: project files,
   git, terminal output, environment keys, online model lists, history). The Preview, the run and
   the auto-enhance hook must all go through the same check. Add a test in `src/privacy.test.ts`.
+  The context level says what is sent to a model, the switch what is read: while "Read project
+  files" is on the project is read at every level for the panel's list of skills and commands and
+  to keep a command in front (`listedCapabilities` in `src/worker.ts`), and nothing of it is sent
+  below Standard. The panel's texts say exactly that (`PRIVACY_ROWS` and `PROJECT_LIST_HINT` in
+  `src/panel/view.ts`); a text that ties a read to a level it does not depend on is a defect.
   A CLI's own listing that goes online is an online model list too: with that switch off Codex is
   asked with `--bundled` only, never again without it, and Gemini CLI is not started
   (`src/catalog.ts`).

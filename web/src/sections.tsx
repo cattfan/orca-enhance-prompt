@@ -84,7 +84,7 @@ import {
   toggleProfile,
   useCapability
 } from '../../src/panel/actions.ts'
-import { AUTO_MODE_HINTS, cliName, DISCLOSURES, FEEDBACK_EVERY_DAYS, hookChoice, hookModels, KEY_LABEL, maxTokenChoices, modelOptions, newRuleLabel, unknownProjectNote, PERSONAL_SKILLS_ROW, PRIVACY_GROUPS, PRIVACY_ROWS, rulesConfig, rulesHere, ruleScopeLabel, SEND_AFTER_ROW, switchRow, TOOLKIT_LABELS } from '../../src/panel/view.ts'
+import { AUTO_MODE_HINTS, cliName, DISCLOSURES, FEEDBACK_EVERY_DAYS, hookChoice, hookModels, KEY_LABEL, maxTokenChoices, modelOptions, newRuleLabel, unknownProjectNote, PERSONAL_SKILLS_ROW, PROJECT_LIST_HINT, PRIVACY_GROUPS, PRIVACY_ROWS, rulesConfig, rulesHere, ruleScopeLabel, SEND_AFTER_ROW, switchRow, TOOLKIT_LABELS } from '../../src/panel/view.ts'
 import { NEEDS_CONSENT, OTHER_AGENTS_LIMITS } from '../../src/privacy.ts'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Alert, AlertDescription, AlertTitle } from '@/components/reui/alert'
@@ -701,7 +701,7 @@ function ProjectInventory() {
   return (
     <Group
       title={t('Found in this project')}
-      hint={t('Skills, slash commands and toolkits read from project files (.claude/, .agents/, .specify/, openspec/). Controlled by "Read project files" in Settings.')}
+      hint={t(PROJECT_LIST_HINT)}
     >
       {kits.length > 0 ? (
         <Row>
