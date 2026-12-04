@@ -30,7 +30,13 @@ The row of [quick modes](user-guide.md#quick-modes) under the prompt box picks a
 | Project context level | Standard | See [Context levels](context-levels.md) |
 | Terminal lines (Max level) | 100 | Recent lines of the target terminal at the Max level; 0 turns it off |
 | Always include files | empty | Paths relative to the workspace, one per line, such as `docs/architecture.md` |
-| Exclude from code search | `dist/`, `build/`, `out/`, `coverage/`, lockfiles, `*.min.js`, `*.map`, `*.snap` | Glob-like patterns, one per line |
+| Exclude from code search | `dist/`, `build/`, `out/`, `coverage/`, lockfiles, `*.min.js`, `*.map`, `*.snap` | Glob-like patterns, one per line. A path that matches is held back from everything the plugin reads of the project, as described below |
+
+**Exclude from code search** holds back more than its name says. A file or folder that matches one of its patterns is left out of the whole project context: it is not read as a rule file, a README, a branch spec, a skill, a command or a manifest, it is not in the repo tree, it is not searched or quoted, and it is not in the git status or the diff. A path you list under **Always include files** is left out as well when a pattern matches it. The files you attach in the panel are your own choice and are not held back.
+
+- A pattern without a `/` in it matches a file or folder of that name anywhere (`*.snap`, `notes.md`); one that ends in `/` matches folders only (`build/`); one with a `/` inside starts at the workspace folder (`docs/internal/`). `*` stays within one name, `**` crosses folders, and a line that starts with `#` is a comment.
+- The four folder names of the default (`dist/`, `build/`, `out/`, `coverage/`) stand for build output. Written like that they do not reach into the agent folders (`.claude`, `.agents`, `.codex`, `.gemini`, `.cursor`, `.specify`, `.openspec`, `.github`), where a folder of such a name is a skill or a group of commands (`.claude/skills/build/`). To hold one of those back, write its path: `.claude/skills/build/`.
+- A lock file that matches is still asked whether it is there, so that **Stack & commands** names the right package manager. Nothing of it is read or listed.
 
 **Read personal skills** is a switch of the panel, not of this page: gear icon → **What it may read**. Off by default, and it asks to confirm. On, the skills, commands and subagents you keep in your home folder (`~/.claude`, `~/.agents`, `~/.codex`, `~/.gemini`) are listed under **Skills & commands** on the Enhance tab, next to the project's own. See the [user guide](user-guide.md#skills-and-commands) and [Privacy & permissions](privacy.md).
 

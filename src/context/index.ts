@@ -23,7 +23,7 @@ import {
   readCapabilityBody,
   type ScopedRule
 } from './ecosystem.ts'
-import { compilePatterns, isAgentConfig, isBinaryPath, isExcluded, isSensitive, readText, snippet, treeSummary, walkAgentDirs, walkFiles } from './files.ts'
+import { compileExcludes, isAgentConfig, isBinaryPath, isExcluded, isSensitive, readText, snippet, treeSummary, walkAgentDirs, walkFiles } from './files.ts'
 import { changedPaths, gitDiff, gitFiles, gitGrep, gitGrepCount, gitLog, gitStatus, isGitRepo, statusLinePaths } from './git.ts'
 import { readProjectRules } from './instructions.ts'
 import { contentScores, scoreFiles, weightedKeywords } from './relevance.ts'
@@ -282,6 +282,8 @@ export async function focusedProject(orca: OrcaWorkerApi, hint?: string | readon
 
 export type StaticParts = {
   at: number
+  /** How it was read: whether git might run, and the "Exclude patterns", which no path in it matches. */
+  readWith: { git: boolean; patterns: string }
   files: string[]
   isGit: boolean
   items: ContextItem[]
@@ -289,18 +291,23 @@ export type StaticParts = {
   toolkits: string[]
   scopedRules: ScopedRule[]
 }
-const staticCache = new Map<string, StaticParts>()
+/** By the project's folder: one entry for each way it was read (`readWith`). */
+const staticCache = new Map<string, StaticParts[]>()
 const STATIC_TTL_MS = 90_000
 
 /**
- * What was last read of a project, for the hook. A project has two entries, one read with "Run git"
- * on and one with it off: the one read last is the answer, so an old read from before the switch
- * was turned never stands in front of the one made since.
+ * What was last read of a project, for the hook. A project has an entry for each way it was read
+ * ("Run git" on or off, the "Exclude patterns" of the read): the one read last is the answer, so an
+ * old read from before a switch was turned never stands in front of the one made since. With
+ * `excludePatterns` given, only a read made with those very patterns is an answer: what they name
+ * now is in nothing that is handed out.
  */
-export function cachedStatic(root: string): StaticParts | null {
-  const withGit = staticCache.get(`git:${root}`)
-  const without = staticCache.get(`nogit:${root}`)
-  const hit = withGit && without ? (without.at > withGit.at ? without : withGit) : (withGit ?? without)
+export function cachedStatic(root: string, excludePatterns?: string): StaticParts | null {
+  let hit: StaticParts | null = null
+  for (const entry of staticCache.get(root) ?? []) {
+    if (excludePatterns !== undefined && entry.readWith.patterns !== excludePatterns) continue
+    if (!hit || entry.at > hit.at) hit = entry
+  }
   return hit && Date.now() - hit.at < STATIC_TTL_MS * 4 ? hit : null
 }
 
@@ -311,11 +318,15 @@ export async function staticParts(
   allowGit = true,
   signal?: AbortSignal,
   /** How far the read has got, 0-1 (progress bar). */
-  onProgress: (fraction: number) => void = () => undefined
+  onProgress: (fraction: number) => void = () => undefined,
+  /** The person's "Exclude patterns": a path one of them matches is not read, listed or counted. */
+  excludePatterns = ''
 ): Promise<StaticParts> {
-  const cacheKey = `${allowGit ? 'git' : 'nogit'}:${root}`
-  const hit = staticCache.get(cacheKey)
+  const sameRead = (entry: StaticParts) => entry.readWith.git === allowGit && entry.readWith.patterns === excludePatterns
+  const hit = staticCache.get(root)?.find(sameRead)
   if (hit && !fresh && Date.now() - hit.at < STATIC_TTL_MS) return hit
+  const patterns = compileExcludes(excludePatterns)
+  const allowed = (file: string) => !isExcluded(file, patterns)
   const isGit = allowGit && (await isGitRepo(root, signal))
   onProgress(0.15)
   let listed: string[]
@@ -334,12 +345,13 @@ export async function staticParts(
   // A cancelled read is incomplete: never cache it.
   stopIfCancelled(signal)
   onProgress(0.5)
-  const files = listed.filter((file) => !isSensitive(file) && !isAgentConfig(file))
-  const known = [...new Set([...listed, ...agentListed])].filter((file) => !isSensitive(file))
+  const files = listed.filter((file) => !isSensitive(file) && !isAgentConfig(file) && allowed(file))
+  const known = [...new Set([...listed, ...agentListed])].filter((file) => !isSensitive(file) && allowed(file))
+  // A file the person lists under "Always include files" is held back by a pattern like any other.
   const [rulesResult, capabilities, stack] = await Promise.all([
-    readProjectRules(root, known, extraFiles, 9000),
+    readProjectRules(root, known, extraFiles.filter(allowed), 9000),
     discoverCapabilities(root, known),
-    detectStack(root, known)
+    detectStack(root, known, listed)
   ])
   const items: ContextItem[] = []
   for (const rule of rulesResult.items) {
@@ -355,6 +367,7 @@ export async function staticParts(
   stopIfCancelled(signal)
   const parts: StaticParts = {
     at: Date.now(),
+    readWith: { git: allowGit, patterns: excludePatterns },
     files,
     isGit,
     items,
@@ -362,7 +375,9 @@ export async function staticParts(
     toolkits: detectToolkits(known),
     scopedRules: rulesResult.scoped
   }
-  staticCache.set(cacheKey, parts)
+  // In place of the entry read the same way; one too old to be an answer goes as well.
+  const others = (staticCache.get(root) ?? []).filter((entry) => !sameRead(entry) && parts.at - entry.at < STATIC_TTL_MS * 4)
+  staticCache.set(root, [...others, parts])
   return parts
 }
 
@@ -407,19 +422,21 @@ export async function gatherContext(orca: OrcaWorkerApi, options: GatherOptions)
       root = workspace.path
     }
   }
-  // Files saved lately in Orca's editor (paths inside this workspace, made relative to it).
+  // Files saved lately in Orca's editor (paths inside this workspace, made relative to it), without
+  // those the person's "Exclude patterns" hold back.
+  const excludes = compileExcludes(options.excludePatterns)
   const saved =
     root && workspace && options.allowEditorSaves === true && atLeast(level, 'deep')
       ? savedFiles(workspace)
           .map((path) => relativeTo(root as string, path))
-          .filter((path): path is string => path !== null && !isSensitive(path))
+          .filter((path): path is string => path !== null && !isSensitive(path) && !isExcluded(path, excludes))
       : []
 
   const personalCapabilities = options.allowPersonalSkills === true ? await discoverPersonalCapabilities(options.personalHomeDir, signal) : []
 
   if (root) {
     stopIfCancelled(signal)
-    const parts = await staticParts(root, options.extraFiles, false, options.allowGit !== false, signal, (fraction) => step('project', 'running', undefined, fraction))
+    const parts = await staticParts(root, options.extraFiles, false, options.allowGit !== false, signal, (fraction) => step('project', 'running', undefined, fraction), options.excludePatterns)
     items.push(...parts.items)
     projectCapabilities = parts.capabilities
     step('project', 'done', String(parts.files.length))
@@ -503,7 +520,7 @@ async function dynamicParts(
   branch?: string | null
 ): Promise<ContextItem[]> {
   const out: ContextItem[] = []
-  const patterns = compilePatterns(options.excludePatterns)
+  const patterns = compileExcludes(options.excludePatterns)
   const alreadyIncluded = new Set(parts.items.filter((entry) => entry.kind === 'rules' || entry.kind === 'spec' || entry.kind === 'skill').map((entry) => entry.label))
 
   // Branch-matched Spec Kit (`specs/<branch>/*`) or OpenSpec (`openspec/changes/<branch>/*`) files.

@@ -63,19 +63,25 @@ function tomlSection(text: string, section: string, maxLines = 25): string | nul
   return body.length > 0 ? `[${section}]\n${body.join('\n')}` : null
 }
 
-export async function detectStack(root: string, fileList: string[]): Promise<string | null> {
+/**
+ * `lockFiles` is the project's whole list where `fileList` is without the paths the person's
+ * "Exclude patterns" hold back: a lock file is only asked whether it is there, for the name of the
+ * package manager, and the default patterns name every lock file.
+ */
+export async function detectStack(root: string, fileList: string[], lockFiles: readonly string[] = fileList): Promise<string | null> {
   const files = new Set(fileList.filter((file) => !file.includes('/')))
+  const locks = new Set(lockFiles.filter((file) => !file.includes('/')))
   const out: string[] = []
   const read = (name: string) => (files.has(name) ? readText(root, name, 300_000) : Promise.resolve(null))
 
   const pkg = await read('package.json')
-  if (pkg) out.push(...packageJson(pkg, files))
+  if (pkg) out.push(...packageJson(pkg, locks))
   if (files.has('tsconfig.json')) out.push('TypeScript (tsconfig.json)')
   if (files.has('deno.json') || files.has('deno.jsonc')) out.push('Deno project')
 
   const pyproject = await read('pyproject.toml')
   if (pyproject) {
-    out.push(`Python project${files.has('uv.lock') ? ' (uv)' : files.has('poetry.lock') ? ' (poetry)' : ''}`)
+    out.push(`Python project${locks.has('uv.lock') ? ' (uv)' : locks.has('poetry.lock') ? ' (poetry)' : ''}`)
     for (const section of ['project', 'tool.poetry', 'tool.pytest.ini_options', 'project.scripts']) {
       const body = tomlSection(pyproject, section, 15)
       if (body) out.push(body)

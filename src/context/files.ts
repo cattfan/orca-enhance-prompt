@@ -64,8 +64,25 @@ export function isBinaryPath(path: string): boolean {
   return BINARY.test(path)
 }
 
+/**
+ * The folders the default "Exclude patterns" name (orca-plugin.json): build output. In an agent
+ * folder a folder of such a name is a skill, a group of commands or a set of rules
+ * (`.claude/skills/build/`), so the bare name does not reach in there: every project with the
+ * default patterns would lose them. A pattern that names the path (`.claude/skills/build/`) does.
+ */
+const OUTPUT_FOLDERS = new Set(['dist', 'build', 'out', 'coverage'])
+const OUTSIDE_AGENT_FOLDERS = `(?!(?:${[...AGENT_DOTDIRS].map((name) => name.replace(/\./g, '\\.')).join('|')})/)`
+
+/**
+ * The person's "Exclude patterns": a path one of them matches is held back from every read of the
+ * project (`staticParts` and `dynamicParts` in index.ts), not from the code search alone.
+ */
+export function compileExcludes(lines: string): RegExp[] {
+  return compilePatterns(lines, true)
+}
+
 /** `*` matches within a segment, `**` across segments; a pattern without `/` matches any segment or the name. */
-export function compilePatterns(lines: string): RegExp[] {
+export function compilePatterns(lines: string, asExcludes = false): RegExp[] {
   return lines
     .split('\n')
     .map((line) => line.trim())
@@ -83,6 +100,9 @@ export function compilePatterns(lines: string): RegExp[] {
         .replace(/\u0000/g, '.*')
       if (body.includes('/')) {
         return new RegExp(`^${escaped}${dirOnly ? '/' : '(/|$)'}`, 'i')
+      }
+      if (asExcludes && dirOnly && OUTPUT_FOLDERS.has(body.toLowerCase())) {
+        return new RegExp(`^${OUTSIDE_AGENT_FOLDERS}(?:.*/)?${escaped}/`, 'i')
       }
       return new RegExp(`(^|/)${escaped}${dirOnly ? '/' : '(/|$)'}`, 'i')
     })

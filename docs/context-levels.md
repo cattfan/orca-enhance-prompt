@@ -25,7 +25,7 @@ Below Standard nothing of the project's files is sent, but they can still be rea
 - **README digest**: the intro plus the sections about install, setup, usage, development, tests, build and architecture, not just the first few kilobytes.
 - **Stack and commands**: package manager and scripts from `package.json`, `pyproject.toml`, `requirements.txt`, `go.mod`, `Cargo.toml`, Maven, Gradle, .NET, Flutter, Docker, Makefile and justfile targets, CI workflows. This is how the prompt ends with a test command that works in your repo.
 - **Repo tree**: folders two levels deep with file counts.
-- Any files you list in **Always include files**.
+- Any files you list in **Always include files** (not one that a pattern of **Exclude from code search** matches).
 
 This part does not depend on your prompt, so it is cached per workspace and refreshed when you switch workspaces.
 
@@ -56,7 +56,7 @@ Write the names you know, in backticks if you like (`` `validateSession` ``, `sr
 - `.env` files in every spelling (`.env.local`, `.envrc`, `prod.env`), `*.pem`, `*.key`, `*.p12` and the other key and certificate files, keystores, SSH keys, the sign-in files of tools (`.npmrc`, `.netrc`, `.pgpass`, `kubeconfig`, Terraform variables and state) and any file named like `secret` or `credentials` are never read, listed, searched or diffed. The whole list is in [Privacy & permissions](privacy.md#what-is-read-on-your-machine).
 - MCP configuration and agent settings files (`.mcp.json`, `.claude/settings.json`, `settings.local.json` and the like) are left out of the file list and are never quoted as files: only the names of the MCP servers are taken from them. Their changed lines are left out of the git diff as well; a changed one is still named in the git status ([Privacy & permissions](privacy.md#what-is-read-on-your-machine)).
 - Binary files.
-- Anything matching **Exclude from code search** (by default `dist/`, `build/`, `out/`, `coverage/`, lockfiles, minified files and source maps).
+- Anything matching **Exclude from code search** (by default `dist/`, `build/`, `out/`, `coverage/`, lockfiles, minified files and source maps). Such a path is held back from every read on this page, not from the code search alone: rule files, the README, the branch's spec, skills and commands, the stack, the repo tree, the git status and the diff. See [Settings](settings.md#context) for how a pattern is read. Files you attach in the panel are not held back.
 
 ## Agent-aware prompts
 

@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { afterEach, assert, mockHost, mountWorker, test } from 'orca/testing'
 import { agentActivity, forgetActivity, savedFiles } from './context/activity.ts'
 import { clearPersonalCache } from './context/ecosystem.ts'
-import { cachedStatic } from './context/index.ts'
+import { cachedStatic, staticParts } from './context/index.ts'
 import { forgetTerminals } from './context/terminals.ts'
 import * as main from './worker.ts'
 
@@ -730,6 +730,113 @@ test('"Run git" off in a real git repository: no status, log or diff in Preview,
   assert.ok(sent.length >= 2, 'the run and the hook did not both call the model: ' + sent.length)
   for (const body of sent) assert.ok(!body.includes('MARK-COMMIT-SUBJECT') && !body.includes('MARK-OLD-LINE'), 'git output reached a model while "Run git" was off')
   assert.equal(cachedStatic(root)?.isGit, false)
+})
+
+/** Writes a project's files, each in the folder its path names. */
+function writeProject(root: string, files: Record<string, string>): void {
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(join(root, path, '..'), { recursive: true })
+    writeFileSync(join(root, path), text)
+  }
+}
+
+test('"Exclude patterns" hold a path back from every read of the project: rule files, the README, the spec of the branch, commands, the stack, the tree, the quoted files, the status and the diff, in Preview, in a run and in what auto-enhance sends', async () => {
+  // Every part a run reads carries a mark of its own. Two parts that no pattern names show that the project was read.
+  const project = {
+    'AGENTS.md': 'MARK-RULE-FILE: deploy by hand.\n',
+    'README.md': '# Shop\n\nMARK-README is the internal code name.\n',
+    'CONTRIBUTING.md': 'MARK-KEPT-RULES: run the tests before a commit.\n',
+    'specs/001-login/spec.md': '# Login\n\nMARK-BRANCH-SPEC: the feature nobody has announced.\n',
+    '.claude/commands/ship.md': '---\ndescription: MARK-COMMAND ship it\n---\nRun the release.\n',
+    '.claude/rules/style.md': 'MARK-MODULAR-RULE: keep functions small.\n',
+    '.cursor/rules/sessions.mdc': '---\nglobs: src/**\n---\nMARK-SCOPED-RULE: sessions last a day.\n',
+    'package.json': JSON.stringify({ name: 'shop', scripts: { release: 'node release.js MARK-MANIFEST' } }),
+    'docs/architecture.md': 'MARK-ALWAYS-INCLUDED: the login service signs sessions.\n',
+    'src/payroll/login-salaries.ts': 'export const marker = "MARK-EXCLUDED-CODE"\nexport function loginSalaries() {}\n',
+    'src/login.ts': 'export const marker = "MARK-KEPT-CODE"\nexport function login() {}\n'
+  }
+  const patterns = ['AGENTS.md', 'README.md', 'specs/', '.claude/', '.cursor/rules/sessions.mdc', 'package.json', 'docs/', 'src/payroll/'].join('\n')
+  // What the patterns name: the marks of the files, and the folders the tree would list.
+  const held = ['MARK-RULE-FILE', 'MARK-README', 'MARK-BRANCH-SPEC', 'MARK-COMMAND', 'MARK-MODULAR-RULE', 'MARK-SCOPED-RULE', 'MARK-MANIFEST', 'MARK-ALWAYS-INCLUDED', 'MARK-EXCLUDED-CODE', 'src/payroll/', 'specs/001-login/', '.claude/commands/']
+  const heldItems = ['rules:AGENTS.md', 'rules:README.md', 'rules:docs/architecture.md', 'rules:.claude/rules/style.md', 'rules:.cursor/rules/sessions.mdc', 'spec:specs/001-login/spec.md', 'skills', 'stack', 'file:src/payroll/login-salaries.ts']
+  const read = async (excludePatterns: string) => {
+    const root = tempDir('privacy-exclude-')
+    writeProject(root, project)
+    const bodies = capture('rewritten')
+    const worker = await mountWorker(main, {
+      host: mockHost({
+        settings: { allowGit: false, autoEnhanceMode: 'ai', extraContextFiles: 'docs/architecture.md', excludePatterns },
+        storage: { models: { profiles: [profile] } },
+        secrets: { 'apiKey.oa': 'k' },
+        results: {
+          'workspace.readContext': { branch: '001-login', displayName: 'demo', terminals: [{ id: 't1', title: 'Claude' }] },
+          'workspace.list': { workspaces: [{ id: 'w', kind: 'folder', name: 'demo', path: root, branch: '001-login', hostId: null }], truncated: false },
+          'agents.list': { agents: [] }
+        }
+      })
+    })
+    const preview = (await worker.request('context.preview', { prompt: 'fix the login function', level: 'deep' })).context.map((item) => item.id)
+    await worker.request('prompt.enhance', { prompt: 'fix the login function', level: 'deep' })
+    const run = textIn(bodies.at(-1))
+    await worker.hooks.fire('agent.prompt.before', hookPrompt('fix the login function please'))
+    const hook = textIn(bodies.at(-1))
+    await worker.deactivate()
+    await forgetTerminals()
+    assert.equal(bodies.length, 2, 'the run and the hook did not both ask the model')
+    return { preview, run, hook }
+  }
+  // Without a pattern everything is read, so the checks below mean something.
+  const all = await read('')
+  assert.deepEqual(heldItems.filter((id) => !all.preview.includes(id)), [], 'not in the Preview without a pattern')
+  assert.deepEqual(held.filter((mark) => !all.run.includes(mark)), [], 'not in the run without a pattern')
+  assert.ok(all.hook.includes('MARK-RULE-FILE') && all.hook.includes('MARK-COMMAND') && all.hook.includes('MARK-MANIFEST'), 'auto-enhance sent no project context')
+
+  const kept = await read(patterns)
+  assert.deepEqual(kept.preview.filter((id) => heldItems.includes(id)), [], 'listed in the Preview as sent')
+  assert.ok(kept.preview.includes('rules:CONTRIBUTING.md') && kept.preview.includes('file:src/login.ts') && kept.preview.includes('tree'), kept.preview.join(', '))
+  assert.deepEqual(held.filter((mark) => kept.run.includes(mark)), [], 'sent by a run')
+  assert.ok(kept.run.includes('MARK-KEPT-RULES') && kept.run.includes('MARK-KEPT-CODE'), 'the rest of the project is not in the run')
+  assert.deepEqual(held.filter((mark) => kept.hook.includes(mark)), [], 'sent by auto-enhance')
+  assert.ok(kept.hook.includes('MARK-KEPT-RULES'), 'the rest of the project is not in what auto-enhance sent')
+
+  // In a git repository the changed file is in neither the status nor the diff (the test of "Run git" shows both without a pattern).
+  const repo = gitRepo('privacy-exclude-git-')
+  const bodies = capture()
+  const worker = await mountWorker(main, { host: hostOfProject({ excludePatterns: 'src/' }, repo) })
+  const preview = (await worker.request('context.preview', { prompt: 'fix the sign-in', level: 'deep' })).context.map((item) => item.id)
+  await worker.request('prompt.enhance', { prompt: 'fix the sign-in', level: 'deep' })
+  await worker.deactivate()
+  assert.ok(preview.includes('git:log') && !preview.includes('git:diff') && !preview.includes('file:src/login.ts'), preview.join(', '))
+  assert.ok(!/login\.ts|MARK-OLD-LINE/.test(textIn(bodies.at(-1))), 'a changed file that a pattern names is in the status, the diff or the tree')
+})
+
+test('the default "Exclude patterns" hold back build output and lock files, and no rule file, skill or command, also in a folder named like build output', async () => {
+  const manifest = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.meta.url), 'utf8')) as { contributes: { settings: { key: string; default?: unknown }[] } }
+  const defaults = String(manifest.contributes.settings.find((entry) => entry.key === 'excludePatterns')?.default ?? '')
+  assert.ok(defaults.split('\n').includes('build/') && defaults.split('\n').includes('*.lock'), defaults)
+  // In a git repository: git lists what is in a folder called build or dist, where a walk never looks.
+  const root = gitRepo('privacy-exclude-default-')
+  writeProject(root, {
+    '.claude/skills/build/SKILL.md': '---\nname: build\ndescription: Build the app for a release\n---\nBody.',
+    '.claude/commands/coverage/report.md': '---\ndescription: Print the coverage report\n---\nSteps.',
+    '.claude/rules/dist/publish.md': 'Tag a version before publishing.\n',
+    'package.json': JSON.stringify({ name: 'shop', scripts: { test: 'vitest run' } }),
+    'pnpm-lock.yaml': 'lockfileVersion: 9\n',
+    'dist/bundle.js': 'console.log(1)\n',
+    'build/index.js': 'console.log(1)\n'
+  })
+  const parts = await staticParts(root, [], true, true, undefined, undefined, defaults)
+  const content = (id: string) => parts.items.find((item) => item.id === id)?.content ?? ''
+  assert.deepEqual(parts.files.filter((file) => /^(?:dist|build)\/|lock/.test(file)), [])
+  assert.ok(!/dist\/|build\/|lock/.test(content('tree')), content('tree'))
+  // The folders of an agent tool are no build output, whatever a folder in them is called.
+  assert.ok(content('rules:AGENTS.md') && content('rules:.claude/rules/dist/publish.md'), parts.items.map((item) => item.id).join(', '))
+  assert.deepEqual(parts.capabilities.map((entry) => entry.trigger), ['/coverage:report', '/build'])
+  // A lock file is still asked whether it is there, for the name of the package manager; nothing of it is read or listed.
+  assert.match(content('stack'), /package manager: pnpm/)
+  // What is kept for auto-enhance is asked for by the patterns it was read with.
+  assert.equal(cachedStatic(root, defaults), parts)
+  assert.equal(cachedStatic(root, ''), null)
 })
 
 test('history off: auto-enhance saves nothing either (on: one entry)', async () => {
