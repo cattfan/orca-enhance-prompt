@@ -69,22 +69,28 @@ while the rest is rewritten.
   description or **Preserved on enhance**: the command stays the first word of the enhanced
   prompt, as you wrote it, and only the text after it is rewritten. The × on the bar takes the
   command away and keeps your text.
-- A first word is taken as a command when the list has it (for the project's own that needs
-  **Read project files**; the context level makes no difference), and with no list when it is a
-  `$skill-name` in lower case, a `/plugin:command`, or a common agent command (`/plan`, `/tdd`,
-  `/review`, `/speckit.…`, `/openspec.…` and the like). Any other first word (`/login is broken`,
-  an `@name` that is not a listed subagent) is text and is rewritten with the rest; so is a command
-  of your project's own while **Read project files** is off, and the bar does not show for it.
+- A first word is taken as a command when the list has it (the context level makes no
+  difference), or when you picked it from the list or from the matches under the box. Where the
+  project's list was read, any other first word is text and is rewritten with the rest:
+  `/login is broken`, `/tasks returns 500`, a `$NAME`, an `@name` that is not a listed subagent,
+  and also a common command name (`/plan`, `/tdd`, `/review`, `/speckit.plan`) that the project
+  does not have. The bar does not show for it.
+- Where the project's list could not be read (**Read project files** is off, the workspace is on
+  another machine, or Orca cannot tell which project is open), a missing name proves nothing. A
+  command under a namespace still counts when you type it (`/speckit.plan`, `/opsx:apply`, a
+  `/plugin:command`), because no route or path looks like that; a bare word (`/tasks`, `/plan`,
+  `/tdd`), a `$name` and a file's name (`/speckit.md`) do not, and neither does a command of your
+  project's own. Pick the command from the list to keep it in front there.
 - A prompt that is only a command, with no request after it (`/compact`, `/speckit.implement`), is
   left as it is: no model is asked, and a line under the result says so. With a file attached it
   is rewritten like any other prompt.
 - For the steps of Spec Kit and OpenSpec the bar names the step instead (**Spec · What & Why**,
   **Clarify spec**, **Technical plan**, **Tasks & implement**, **Project principles**), and the
   prompt is written for that step: a specification says what and why and leaves file names out, a
-  plan covers the design, its risks and how to check it. The step is told from the command's name
-  alone (`/specify`, `/clarify`, `/plan`, `/tasks`, `/implement`, `/converge` and `/constitution`,
-  with or without `speckit.` in front; `/openspec.proposal`, `/openspec.new` and
-  `/openspec.apply`), whether or not the project uses Spec Kit or OpenSpec.
+  plan covers the design, its risks and how to check it. For a first word that is taken as a
+  command, the step is told from its name alone (`/specify`, `/clarify`, `/plan`, `/tasks`,
+  `/implement`, `/converge` and `/constitution`, with or without `speckit.` in front;
+  `/openspec.proposal`, `/openspec.new` and `/openspec.apply`).
 
 The list is read from the project's own files, so it needs **Read project files**: skills (a folder
 with a `SKILL.md` under `.claude/skills`, `.agents/skills`, `.codex/skills` or `.gemini/skills`),
@@ -99,7 +105,8 @@ The **Rules** tab lists the same entries under **Found in this project**, each w
 In a project with none of these, the list offers six common ones instead (**Quick workflows (Spec
 Kit & Claude ECC)**: `/speckit.specify`, `/speckit.plan`, `/speckit.tasks`,
 `/speckit.implement`, `/tdd`, `/code-review`). They are names only: each does something when your
-agent has a command of that name.
+agent has a command of that name. One you pick from the list stays in front of the enhanced prompt
+like a command of the project; typed by hand in a project that does not have it, it is text.
 
 Skills and commands you keep in your home folder, for every project, are left out until you turn
 on **Read personal skills**: the last row of the list offers **Turn on…**, and the switch is in

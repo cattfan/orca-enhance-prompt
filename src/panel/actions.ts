@@ -2,7 +2,7 @@
 // to the state (state.ts) that follow. No UI here; the web panel (web/src) and the tests call these.
 import { files as orcaFiles, plugin, read, set, settings, shell, update, type JsonValue } from 'orca'
 import { MAX_RULE_CHARS, MAX_RULES, MAX_SECTIONS, MAX_STRUCTURES, newId, projectScope, type RulesConfig } from '../rules.ts'
-import { exportName, feedbackDue, historyMarkdown, ISSUES_URL, pickedProfileId, stripLeadTrigger, targetLabel, testAnswer, withTrigger, type QuickMode } from './view.ts'
+import { exportName, feedbackDue, historyMarkdown, ISSUES_URL, pickedLead, pickedProfileId, stripLeadTrigger, targetLabel, testAnswer, withTrigger, type QuickMode } from './view.ts'
 import { type HistoryEntry } from '../history.ts'
 import { attachmentItemId } from '../image-limits.ts'
 import { type Message } from '../messages.ts'
@@ -13,7 +13,7 @@ import { NEEDS_CONSENT, parseOtherAgentsLimits, parsePrivacy } from '../privacy.
 import { stepPercent, totalPercent, type Step } from '../progress.ts'
 import { needsPerson, PANEL_REQUEST_LIMIT_MS, type ProfileInput } from '../protocol.ts'
 import { pathInWorkspaceId, pathKey } from '../workspaces.ts'
-import { capabilities, capabilitiesOpen, consents, feedbackAsk, feedbackOff, feedbackShown, files, ruleDraft, ruleScope, structureDraft, type Form, terminalWorkspaces, workspaceChoices, tick, workspaceKey, projectName, parked, MAX_PARKED, type Slot, rulesState, structureChoice, workspaceName, tab, draft, result, style, level, profileChoice, modelChoice, outputChoice, excluded, target, historyRaw, confirmClearHistory, form, detected, catalogs, catalogLoading, customModel, type Run, run, dataSummary, privacy, confirmWipe, busy, notice, lastRun, contextShown, contextNotes, KEPT, mayKeep, put, forgetSaved, targets, chats, chatOnly, models, defaults, effectiveStyle, effectiveLevel, effectiveEnter, say, message, errorMessage, historyOpen, hookLast, resultFor, sendAfterEnhance, filteredHistory, personalSkillsEnabled, toolkits, composerTerminals, modelsBusy, confirmDelete, sendNote, type NoticeAction, type Target } from './state.ts'
+import { capabilities, capabilitiesKnown, capabilitiesOpen, pickedTrigger, consents, feedbackAsk, feedbackOff, feedbackShown, files, ruleDraft, ruleScope, structureDraft, type Form, terminalWorkspaces, workspaceChoices, tick, workspaceKey, projectName, parked, MAX_PARKED, type Slot, rulesState, structureChoice, workspaceName, tab, draft, result, style, level, profileChoice, modelChoice, outputChoice, excluded, target, historyRaw, confirmClearHistory, form, detected, catalogs, catalogLoading, customModel, type Run, run, dataSummary, privacy, confirmWipe, busy, notice, lastRun, contextShown, contextNotes, KEPT, mayKeep, put, forgetSaved, targets, chats, chatOnly, models, defaults, effectiveStyle, effectiveLevel, effectiveEnter, say, message, errorMessage, historyOpen, hookLast, resultFor, sendAfterEnhance, filteredHistory, personalSkillsEnabled, toolkits, composerTerminals, modelsBusy, confirmDelete, sendNote, type NoticeAction, type Target } from './state.ts'
 
 let inFlight: AbortController | null = null
 /** The enhance-and-send in flight (enhanceAndSend), so that Cancel and a closing panel stop its send too. */
@@ -140,6 +140,7 @@ function switchWorkspace(key: string, name: string | null, terminalIds: string[]
   set(workspaceName, name)
   set(composerTerminals, terminalIds)
   set(capabilities, [])
+  set(capabilitiesKnown, false)
   set(toolkits, [])
   set(notice, null)
 }
@@ -326,6 +327,8 @@ export async function refreshCapabilities(): Promise<void> {
   const answer = await plugin.request('project.capabilities', knownWorkspaceId()).catch(() => null)
   if (read(workspaceKey) !== key) return
   set(capabilities, answer?.items ?? [])
+  // A request that failed says nothing about the project's list.
+  set(capabilitiesKnown, answer?.known === true)
   set(toolkits, answer?.toolkits ?? [])
   if (typeof answer?.personalEnabled === 'boolean') set(personalSkillsEnabled, answer.personalEnabled)
 }
@@ -351,15 +354,21 @@ export function pickQuickMode(mode: QuickMode): void {
   }
 }
 
-/** Inserts or replaces a leading `/command`, `$skill` or `@agent` trigger in the composer. */
+/**
+ * Inserts or replaces a leading `/command`, `$skill` or `@agent` trigger in the composer: the pick
+ * of the "/" menu, the Skills list and the Rules tab. The pick is remembered (`pickedTrigger`), so
+ * a starter the project does not list is kept in front like a command of its own.
+ */
 export function applyCapability(trigger: string): void {
   put(draft, withTrigger(read(draft), trigger))
+  set(pickedTrigger, trigger)
   set(capabilitiesOpen, false)
 }
 
 /** Removes the active leading command/skill trigger while keeping the prompt text intact. */
 export function clearCapability(): void {
   put(draft, stripLeadTrigger(read(draft)))
+  set(pickedTrigger, null)
 }
 
 /** Switches to the Enhance tab and applies a capability trigger (called from the Rules tab inventory). */
@@ -415,6 +424,8 @@ async function runEnhance(sendTo?: string): Promise<Enhanced | null> {
       ...(read(structureChoice) ? { structureId: read(structureChoice) } : {}),
       ...(read(files).length > 0 ? { files: read(files).map((file) => file.path) } : {}),
       ...knownWorkspaceId(),
+      // The command picked in the panel, while the prompt still begins with it (view.ts: pickedLead).
+      ...(pickedLead(prompt) ? { picked: pickedLead(prompt) as string } : {}),
       level: read(effectiveLevel),
       terminalId: read(target),
       profileId: choice,
@@ -1119,6 +1130,8 @@ export async function clearData(what: 'history' | 'catalogs' | 'all'): Promise<v
       set(sendAfterEnhance, false)
       set(personalSkillsEnabled, false)
       set(capabilities, [])
+      set(capabilitiesKnown, false)
+      set(pickedTrigger, null)
       set(toolkits, [])
       beforeReuse = null
       forgetSaved()

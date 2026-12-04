@@ -259,21 +259,91 @@ test('a request that begins with a shell variable, a piece of code, a file name 
     '/localhost:3000 answers with a blank page'
   ]
   assert.deepEqual(ordinary.filter((prompt) => splitLeadCommand(prompt, []) !== null), [])
-  // Still commands: a skill (lower-case words and hyphens), a command under a namespace the plugin
-  // knows, a `/plugin:command`, and whatever trigger the project itself lists, however it is written.
-  assert.deepEqual(splitLeadCommand('$deploy-preview the storefront'), { command: '$deploy-preview', rest: 'the storefront' })
+  // Still commands: a command under a namespace the plugin knows, a `/plugin:command`, and whatever
+  // trigger the project itself lists, however it is written (a skill as `$skill` too).
+  assert.deepEqual(splitLeadCommand('$deploy-preview the storefront', ['/deploy-preview']), { command: '$deploy-preview', rest: 'the storefront' })
   assert.deepEqual(splitLeadCommand('/openspec.apply add-login'), { command: '/openspec.apply', rest: 'add-login' })
   assert.deepEqual(splitLeadCommand('/frontend:polish the header'), { command: '/frontend:polish', rest: 'the header' })
   assert.deepEqual(splitLeadCommand('/team.deploy to staging', ['/team.deploy']), { command: '/team.deploy', rest: 'to staging' })
   assert.deepEqual(splitLeadCommand('$Deploy_Preview now', ['$Deploy_Preview']), { command: '$Deploy_Preview', rest: 'now' })
 })
 
+test("a first word is a command when the project's list has it; where no list was read, only a name under a namespace is one, never a common word, a $word or a file's name", async () => {
+  const { splitLeadCommand, isBareCommand } = await import('./prompts.ts')
+  const listed = ['/shipit', '/tdd', '/db-tune', '@security-reviewer']
+  const split = (prompt: string, triggers?: string[], listRead?: boolean) => splitLeadCommand(prompt, triggers, listRead)?.command ?? null
+  // The list was read: what it has is a command, however it is written.
+  assert.equal(split('/tdd fix the login', listed, true), '/tdd')
+  assert.equal(split('$tdd fix the login', listed, true), '$tdd')
+  assert.equal(split('/db_tune the orders query', listed, true), '/db_tune')
+  assert.equal(split('@security-reviewer audit payments', listed, true), '@security-reviewer')
+  // What it does not have is a word of the request: a route, a common word, a name the plugin
+  // knows from Spec Kit or OpenSpec, a variable.
+  const unlisted = [
+    '/tasks returns 500 when the list is empty',
+    '/plan the migration of the orders table',
+    '/review page crashes on phones',
+    '/verify fails on Safari',
+    '/code-review the diff of this branch',
+    '/speckit.plan add an export',
+    '/opsx:apply add-login',
+    '$scope is undefined after login',
+    '$HOME is not expanded in the deploy script',
+    '@alice please check this'
+  ]
+  assert.deepEqual(unlisted.filter((prompt) => split(prompt, listed, true) !== null), [])
+  // `$NAME` is a skill of the list only when written as a skill's name: not `$HOME` where the project has `/home`.
+  assert.equal(split('$HOME is not expanded in the deploy script', ['/home'], true), null)
+  assert.equal(split('$Deploy_Preview now', ['$Deploy_Preview'], true), '$Deploy_Preview')
+
+  // No list was read (a remote workspace, "Read project files" off, a read that failed): that a
+  // name is missing proves nothing. A name under a namespace still counts...
+  for (const prompt of ['/speckit.plan add an export', '/speckit:plan add an export', '/speckit-plan add an export', '/openspec.apply add-login', '/opsx:apply add-login', '/frontend:polish the header']) {
+    assert.equal(split(prompt), prompt.split(' ')[0], prompt)
+    assert.equal(split(prompt, [], false), prompt.split(' ')[0], prompt)
+  }
+  // ...and a bare word does not, nor a `$word`, an `@name`, a file's name, a version or a host.
+  const bare = [
+    '/tasks returns 500 when the list is empty',
+    '/plan the migration of the orders table',
+    '/review page crashes on phones',
+    '/verify fails on Safari',
+    '/tdd fix the login',
+    '/code-review the diff of this branch',
+    '/speckit is not installed here',
+    '$scope is undefined after login',
+    '$brainstorming redesign onboarding',
+    '$deploy-preview the storefront',
+    '@alice please check this',
+    '/speckit.md is out of date',
+    '/openspec.yaml fails to parse',
+    '/ecc.json is empty',
+    '/bmad-2 is the folder to remove',
+    '/app:config.json is missing in the build',
+    '/favicon.ico returns 404 in production',
+    '/v1.2 endpoints still answer after the migration',
+    '/localhost:3000 answers with a blank page',
+    '/api/v1/users returns 500'
+  ]
+  assert.deepEqual(bare.filter((prompt) => split(prompt) !== null || split(prompt, [], false) !== null), [])
+  // Triggers that are known without the project's list (the person's own skills, a command picked
+  // in the panel) count there as well.
+  assert.equal(split('/graphify build the graph', ['/graphify'], false), '/graphify')
+  assert.equal(split('/tdd fix the login', ['/tdd'], false), '/tdd')
+
+  // A prompt that is only a command is left as it is, whatever the list says.
+  for (const prompt of ['/compact', ' /tasks ', '/speckit.implement', '$deploy-preview']) assert.equal(isBareCommand(prompt, listed), true, prompt)
+  assert.equal(isBareCommand('@security-reviewer', listed), true)
+  assert.equal(isBareCommand('@alice', listed), false)
+  assert.equal(isBareCommand('/tasks returns 500', listed), false)
+})
+
 test('splitLeadCommand and restoreLeadCommand preserve slash commands and $skills without breaking route paths', async () => {
   const { splitLeadCommand, restoreLeadCommand, sddPhaseHint, buildSystemPrompt } = await import('./prompts.ts')
   assert.deepEqual(splitLeadCommand('/speckit.specify add dark mode'), { command: '/speckit.specify', rest: 'add dark mode' })
   assert.deepEqual(splitLeadCommand('/speckit:plan refactor auth'), { command: '/speckit:plan', rest: 'refactor auth' })
-  assert.deepEqual(splitLeadCommand('/tdd fix login timeout'), { command: '/tdd', rest: 'fix login timeout' })
-  assert.deepEqual(splitLeadCommand('$brainstorming redesign onboarding'), { command: '$brainstorming', rest: 'redesign onboarding' })
+  assert.deepEqual(splitLeadCommand('/tdd fix login timeout', ['/tdd']), { command: '/tdd', rest: 'fix login timeout' })
+  assert.deepEqual(splitLeadCommand('$brainstorming redesign onboarding', ['/brainstorming']), { command: '$brainstorming', rest: 'redesign onboarding' })
   assert.deepEqual(splitLeadCommand('/custom-cmd do work', ['/custom-cmd']), { command: '/custom-cmd', rest: 'do work' })
   assert.deepEqual(splitLeadCommand('@security-reviewer audit payments', ['@security-reviewer']), { command: '@security-reviewer', rest: 'audit payments' })
   // Ordinary URL paths, file paths and unknown @mentions are never misread as commands.

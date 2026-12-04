@@ -118,6 +118,20 @@ The test suite usually finishes in seconds, but some tests start real processes 
   rewriter guessed (the `follow-up` cases of the eval). With Auto, the language a request is plainly
   written in is named to the model (`detectLanguage`), and a prompt in another language than English
   translates the shapes' section names.
+- **A first word is a command by the project's list, not by its look.** `splitLeadCommand`
+  (`src/prompts.ts`) keeps a leading `/command`, `$skill` or `@agent` in front of the rewrite.
+  Where the project's list was read for the prompt (`listRead`: the run's gather from Standard on,
+  `listedCapabilities` below it, the hook's `cachedStatic`), only a trigger of that list is one, or
+  the command the person picked in the panel (`pickedTrigger`, sent as `picked`: the "/" menu
+  offers starters to a project with none of its own). Where no list could be read (a remote
+  workspace, "Read project files" off, a read that failed), a missing name proves nothing: a name
+  under a namespace still counts (`/speckit.plan`, `/opsx:apply`), never a bare word (`/tasks`,
+  `/plan`, `/tdd`), a `$word` or a file's name. A request sent as the wrong command costs more
+  than a command that was not recognised, so no list of common names is kept. The panel's command
+  bar (`activeLead`) asks the same function with the same list (`project.capabilities` answers
+  `known`), so what it shows as kept is kept. A prompt that is only a command goes out as it came
+  (`isBareCommand`). `scripts/eval-prompts.mjs` holds the `not a command` cases, and a case that
+  needs a bare command says the project lists it (`listed`).
 - **Orca names a workspace two ways.** `workspace.list` answers `identity:…` for a Git worktree,
   while events and hooks (`agent.status.changed`, `agent.tool.after`, `editor.save.before`,
   `workspace.removed`) carry the worktree's own id, `<repository id>::<path>`, and the same folder

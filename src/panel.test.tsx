@@ -9,8 +9,8 @@ import { assert, mockHost, test } from 'orca/testing'
 import { loadFiles, putChunk, TEXT_MAX } from './attachments.ts'
 import { dictionaries, t } from './i18n.ts'
 import { attachmentItemId } from './image-limits.ts'
-import { addDetected, applyCapability, applyPreset, clearCapability, closeFeedback, enhanceNow, formCatalogInput, loadCatalog, openForm, patchForm, pickLevel, pickQuickMode, previewContext, removeFile, saveForm, send, sendFeedback, setFeedbackNotes, setPersonalSkills, stopFeedback, testProfile, toggleItem, toggleProfile, useCapability } from './panel/actions.ts'
-import { busy, capabilities, capabilitiesOpen, contextNotes, contextShown, draft, enabledProfiles, excluded, feedbackAsk, feedbackOff, feedbackShown, files, form, lastRun, notice, personalSkillsEnabled, put, result, structureChoice, style, tab, toolkits } from './panel/state.ts'
+import { addDetected, applyCapability, applyPreset, clearCapability, closeFeedback, enhanceNow, formCatalogInput, loadCatalog, openForm, patchForm, pickLevel, pickQuickMode, previewContext, refreshCapabilities, removeFile, saveForm, send, sendFeedback, setFeedbackNotes, setPersonalSkills, stopFeedback, testProfile, toggleItem, toggleProfile, useCapability } from './panel/actions.ts'
+import { busy, capabilities, capabilitiesKnown, capabilitiesOpen, contextNotes, contextShown, draft, enabledProfiles, excluded, feedbackAsk, feedbackOff, feedbackShown, files, form, lastRun, notice, personalSkillsEnabled, pickedTrigger, put, result, structureChoice, style, tab, toolkits } from './panel/state.ts'
 import { mountPanel } from './panel/testing.ts'
 import { activeLead, activeLevelLabel, activeModeLabel, attachedTextChars, cliName, compactChars, currentModelValue, FEEDBACK_EVERY_DAYS, FEEDBACK_FIRST_RUNS, feedbackDue, filterCapabilities, isQuickModeActive, ISSUES_URL, KEY_LABEL, listedContext, matchingCapabilities, modelWarning, openablePath, optionsSummary, pickModel, QUICK_MODES, resultNotes, SECTION_LABELS, statusSummaryLabel, stripLeadTrigger, withTrigger, writtenBy } from './panel/view.ts'
 import type { Message } from './messages.ts'
@@ -406,6 +406,75 @@ test('panel loads project skills and commands, completes triggers, and opens rul
   assert.deepEqual(read(capabilities).map((c) => c.trigger), ['/rust'])
   assert.deepEqual(view2.errors, [])
   await view2.unmount()
+})
+
+test('the command bar shows what a run will keep: a command of the list that was read, a name under a namespace where no list was read, and a command picked from the menu', async () => {
+  const listed = [{ id: 'command:shipit', kind: 'command' as const, name: 'shipit', trigger: '/shipit', description: 'Ship it', path: '.claude/commands/shipit.md', source: 'claude' }]
+  // The list was read: only what it has is a command. No list: only a name under a namespace.
+  assert.equal(activeLead('/shipit write the notes', listed, true)?.command, '/shipit')
+  assert.equal(activeLead('/tasks returns 500 when the list is empty', listed, true), null)
+  assert.equal(activeLead('/speckit.plan add an export', listed, true), null)
+  assert.equal(activeLead('/speckit.plan add an export', [], false)?.command, '/speckit.plan')
+  assert.equal(activeLead('/tdd fix the login', [], false), null)
+  assert.equal(activeLead('$scope is undefined after login', [], false), null)
+  // A command the person picked counts while the text begins with it.
+  assert.equal(activeLead('/tdd fix the login', listed, true, '/tdd')?.command, '/tdd')
+  assert.equal(activeLead('/tasks returns 500 when the list is empty', listed, true, '/tdd'), null)
+
+  const asked: { prompt: string; picked?: string }[] = []
+  let known = true
+  const host = mockHost({
+    requests: {
+      'models.get': modelsView([gpt]),
+      'targets.list': { targets: [{ terminalId: 't1', label: 'Claude · done', agent: 'claude' }], workspace: 'main', project: 'demo', workspaceId: 'ws-1' },
+      // A project that was read and has no command of its own: the "/" menu offers the starters.
+      'project.capabilities': () => ({ items: [], toolkits: [], known }),
+      'prompt.enhance': (input) => {
+        asked.push({ prompt: input.prompt, ...(input.picked ? { picked: input.picked } : {}) })
+        return { enhanced: `Better: ${input.prompt}`, model: 'gpt-4.1-mini', profileName: 'OpenAI', ms: 5, attempts: [], context: [], notes: [] }
+      }
+    }
+  })
+  const view = await mountPanel(host)
+  const bar = () => activeLead(read(draft), read(capabilities), read(capabilitiesKnown), read(pickedTrigger))?.command ?? null
+  assert.equal(read(capabilitiesKnown), true)
+  // Typed by hand: the project does not list it, so no bar, and the run is told of no pick.
+  put(draft, '/tdd fix the login')
+  assert.equal(bar(), null)
+  await enhanceNow()
+  // Picked from the menu (a starter): the bar shows it, and the run is told which command was picked.
+  put(draft, 'fix the login')
+  applyCapability('/tdd')
+  assert.equal(read(draft), '/tdd fix the login')
+  assert.equal(bar(), '/tdd')
+  await enhanceNow()
+  // Another first word typed over it is not the pick.
+  put(draft, '/tasks returns 500 when the list is empty')
+  assert.equal(bar(), null)
+  await enhanceNow()
+  // Taken off with the bar's button, then typed by hand again: a word of the request again.
+  put(draft, '/tdd fix the login')
+  clearCapability()
+  assert.equal(read(draft), 'fix the login')
+  put(draft, '/tdd fix the login')
+  assert.equal(bar(), null)
+  await enhanceNow()
+  assert.deepEqual(asked, [
+    { prompt: '/tdd fix the login' },
+    { prompt: '/tdd fix the login', picked: '/tdd' },
+    { prompt: '/tasks returns 500 when the list is empty' },
+    { prompt: '/tdd fix the login' }
+  ])
+  // The worker could not read the list (a remote workspace, "Read project files" off): a name under a namespace still shows.
+  known = false
+  await refreshCapabilities()
+  assert.equal(read(capabilitiesKnown), false)
+  put(draft, '/speckit.plan add an export')
+  assert.equal(bar(), '/speckit.plan')
+  put(draft, '/tdd fix the login')
+  assert.equal(bar(), null)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
 })
 
 test('a notice with a button stays readable in a narrow sidebar: the button goes under the text when the two do not fit', () => {

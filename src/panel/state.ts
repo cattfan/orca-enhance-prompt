@@ -245,6 +245,17 @@ export const targets = atom<Target[]>([])
 export const chats = atom<{ agent: string | null; state: string }[]>([])
 /** Project-local (and opt-in personal) skills, slash commands and subagents. */
 export const capabilities = atom<ProjectCapability[]>([])
+/**
+ * Whether the worker read the project's own list. Only then is a first word the list lacks no
+ * command of the project; with no list, a name under a namespace still counts (view.ts: activeLead).
+ */
+export const capabilitiesKnown = atom(false)
+/**
+ * The command the person last picked from the "/" menu, the Skills list or the Rules tab. While the
+ * composer begins with it, it is a command also when the project's list does not have it (the menu
+ * offers starters to a project with none of its own), and a run is told so. In memory.
+ */
+export const pickedTrigger = atom<string | null>(null)
 /** SDD / agent toolkits detected in the focused workspace (spec-kit, openspec, bmad, ecc, claude, skills). */
 export const toolkits = atom<string[]>([])
 /** Whether opt-in personal skills (`~/.claude`, `~/.agents`, `~/.codex`, `~/.gemini`) are enabled in the worker. */

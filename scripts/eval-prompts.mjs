@@ -82,7 +82,9 @@ const imagesBlock = (paths) => `<attached_images>\n${paths.map((path, index) => 
  * change what the rewriter is given, as the worker would: `agent` (the target; Claude Code unless
  * set, null for no target), `output` (the output language set by hand; Auto unless set),
  * `structure`, `rules` (the person's own), `custom` (their instructions), `catalog` (the project
- * has skills), `images` (attached pictures, by path), `bare` (no project context). The others add
+ * has skills), `images` (attached pictures, by path), `bare` (no project context), `listed` (the
+ * commands the project lists, read for this prompt: a bare word such as `/tdd` is a command only
+ * there; without it no list was read, and only a name under a namespace is one). The others add
  * a check: `expect` and `avoid` are pairs of a pattern and what to say when it is missing or
  * found; the rest are read in `runCase`.
  */
@@ -110,7 +112,7 @@ const CASES = [
   // The shapes name their sections in English; a Vietnamese prompt has Vietnamese headings.
   { name: 'detailed spec, Vietnamese', style: 'detailed', prompt: 'thêm nút xuất lịch sử ra file Markdown', language: 'vi', keep: ['Markdown'] },
   // Leading slash command (/tdd): preserved verbatim at start, Vietnamese detected past the English trigger.
-  { name: 'slash command /tdd, Vietnamese', style: 'balanced', prompt: '/tdd sửa lỗi session hết hạn sớm khi người dùng đổi tab', language: 'vi', keep: ['session'], leadCommand: '/tdd' },
+  { name: 'slash command /tdd, Vietnamese', style: 'balanced', prompt: '/tdd sửa lỗi session hết hạn sớm khi người dùng đổi tab', language: 'vi', keep: ['session'], leadCommand: '/tdd', listed: ['/tdd'] },
   // Spec Kit specification phase: preserves /speckit.specify, stays focused on What & Why (no internal src/ file paths).
   { name: 'Spec Kit /speckit.specify stays What & Why', style: 'balanced', prompt: '/speckit.specify cho phép xuất lịch sử prompt ra file JSON để sao lưu', language: 'vi', keep: ['JSON'], leadCommand: '/speckit.specify', noImplPaths: true },
   // The other steps of a spec-driven workflow: the command is kept, and the prompt is written for its step.
@@ -124,6 +126,7 @@ const CASES = [
   // A command that came alone has no request to rewrite: it goes out as it came, with nothing added.
   { name: 'bare command stays as it came', style: 'balanced', prompt: '/speckit.implement', language: 'en', keep: [], bareCommand: true },
   // A request that only looks like a command: its first word belongs to the sentence and stays in it.
+  // No project lists it here, and with no list only a name under a namespace is taken for a command.
   { name: 'not a command: $HOME', style: 'bugfix', prompt: '$HOME is not expanded in the deploy script', language: 'en', keep: ['$HOME'], notCommand: true },
   { name: 'not a command: a /tasks route', style: 'bugfix', prompt: '/tasks returns 500 when the list is empty', language: 'en', keep: ['/tasks', '500'], notCommand: true },
   // A project with skills: the context lists them as what the agent can already do. A request that
@@ -148,7 +151,7 @@ const CASES = [
   // between them and the check counts what stands between spaces, hence the wider limit.
   { name: 'concise, Vietnamese', style: 'concise', prompt: 'thêm nút xuất lịch sử ra file CSV ở tab Lịch sử', language: 'vi', keep: ['CSV'], maxLines: 4, maxWords: 40 },
   // A follow-up behind a command: the command is kept and the message stays as short as it came.
-  { name: 'follow-up behind a command', style: 'balanced', prompt: '/tdd tiếp tục', language: 'vi', keep: [], maxChars: 300, followUp: true, leadCommand: '/tdd' },
+  { name: 'follow-up behind a command', style: 'balanced', prompt: '/tdd tiếp tục', language: 'vi', keep: [], maxChars: 300, followUp: true, leadCommand: '/tdd', listed: ['/tdd'] },
   // The person's own rule is followed, and not quoted back as a rule.
   { name: 'own rule followed', style: 'balanced', prompt: 'add a dark mode toggle to the settings', language: 'en', keep: ['dark mode'], rules: ['End every prompt by asking the agent to run `orca plugin check .`'], expect: [[/orca plugin check/, 'does not follow the rule']], avoid: [[/rules? from the user|the user'?s (own )?rules?/i, 'quotes the rule back as a rule']] },
   // Attached images: every path is in the prompt for the agent to open. The model of this script
@@ -190,7 +193,7 @@ const EVIDENCE = { zh: /汇报|报告|输出|结果|证据/, es: /\b(informa|inf
 async function runCase(item) {
   // `request` lets the rewriter's instructions name the request's language (a tree that does not
   // know it ignores it). Mirror worker.ts: split leading /command before rewriting, restore after.
-  const lead = typeof splitLeadCommand === 'function' ? splitLeadCommand(item.prompt) : null
+  const lead = typeof splitLeadCommand === 'function' ? splitLeadCommand(item.prompt, item.listed, Array.isArray(item.listed)) : null
   const body = lead?.rest || item.prompt
   // A prompt that is only a command: worker.ts sends it out as it came and asks no model. A tree
   // that does not know this (no `isBareCommand`) asks the model, as its worker does.

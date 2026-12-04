@@ -38,6 +38,7 @@ import type { CapabilityKind, ProjectCapability } from '../../src/protocol.ts'
 import {
   busy,
   capabilities,
+  capabilitiesKnown,
   capabilitiesOpen,
   chatOnly,
   contextNotes,
@@ -53,6 +54,7 @@ import {
   optionsOpen,
   outputChoice,
   personalSkillsEnabled,
+  pickedTrigger,
   pressEnter,
   projectName,
   put,
@@ -237,9 +239,7 @@ function ContextIcon({ kind }: { kind: string }) {
  * trigger is recognised: confirms it will be preserved on enhance, shows SDD phase or description,
  * and lets the person inspect the defining file or clear the trigger without losing their prompt.
  */
-function ActiveCommandBar({ text, items, onClear }: { text: string; items: readonly ProjectCapability[]; onClear: () => void }) {
-  const lead = activeLead(text, items)
-  if (!lead) return null
+function ActiveCommandBar({ lead, onClear }: { lead: NonNullable<ReturnType<typeof activeLead>>; onClear: () => void }) {
   const kind: CapabilityKind = lead.capability?.kind ?? (lead.command.startsWith('@') ? 'agent' : lead.command.startsWith('$') ? 'skill' : 'command')
   const detail = lead.phase ? t(SDD_PHASE_LABELS[lead.phase]) : (lead.capability?.description ?? t('Preserved on enhance'))
   const tooltip = lead.capability ? `${lead.capability.path}${lead.capability.description ? ` — ${lead.capability.description}` : ''}` : t('Preserved on enhance')
@@ -546,7 +546,8 @@ function Composer({ refresh }: { refresh: () => void }) {
   const rawSuggestions = matchingCapabilities(text, searchable)
   const suggestions = dismissedFor === text ? [] : rawSuggestions
   const safeIndex = suggestions.length > 0 ? Math.min(activeIndex, suggestions.length - 1) : 0
-  const lead = suggestions.length === 0 ? activeLead(text, caps) : null
+  // What a run will keep: a command of the list, one picked here, or with no list read a namespaced one.
+  const lead = suggestions.length === 0 ? activeLead(text, caps, read(capabilitiesKnown), read(pickedTrigger)) : null
   const attachedCount = read(files).length + uploadingNames().length
 
   useEffect(() => {
@@ -644,10 +645,9 @@ function Composer({ refresh }: { refresh: () => void }) {
       }}
       onDrop={onDrop}
     >
-      {suggestions.length === 0 ? (
+      {lead ? (
         <ActiveCommandBar
-          text={text}
-          items={caps}
+          lead={lead}
           onClear={() => {
             clearCapability()
             inputRef.current?.focus()

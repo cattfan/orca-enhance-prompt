@@ -13,7 +13,7 @@ import { ESTIMATED_STEPS, stepPercent, type Step } from '../progress.ts'
 import type { PrivacyKey } from '../privacy.ts'
 import type { CapabilityKind, ProjectCapability } from '../protocol.ts'
 import type { Message } from '../messages.ts'
-import { type Catalog, type FeedbackAsk, type LastRun, type Run, type Target, catalogs, contextShown, defaults, enabledProfiles, effectiveLevel, effectiveStyle, files, lastRun, modelChoice, models, outputChoice, profileChoice, projectName, result, rulesState, sendNote, structureChoice, say, workspaceName } from './state.ts'
+import { type Catalog, type FeedbackAsk, type LastRun, type Run, type Target, catalogs, contextShown, defaults, enabledProfiles, effectiveLevel, effectiveStyle, files, lastRun, modelChoice, models, outputChoice, pickedTrigger, profileChoice, projectName, result, rulesState, sendNote, structureChoice, say, workspaceName } from './state.ts'
 
 /**
  * The names of the panel's sections, on its header icons (the Enhance section shows the brand instead).
@@ -274,12 +274,17 @@ export function sddPhaseOf(command: string): SddPhase | null {
 /**
  * Recognised leading `/command`, `$skill` or `@agent` currently in the composer (once the user has
  * picked it or typed a space after it, or typed a complete trigger), for the active command bar.
+ * It shows what a run will keep, by the same rule (`splitLeadCommand`): a trigger of `items`; with
+ * no list read (`known` false), a name under a namespace; and the command the person `picked`.
  */
 export function activeLead(
   text: string,
-  items: readonly ProjectCapability[]
+  items: readonly ProjectCapability[],
+  known = false,
+  picked: string | null = null
 ): { command: string; capability: ProjectCapability | null; phase: SddPhase | null } | null {
-  const split = splitLeadCommand(text, items.map((item) => item.trigger))
+  const triggers = items.map((item) => item.trigger)
+  const split = splitLeadCommand(text, picked ? [...triggers, picked] : triggers, known)
   if (!split) return null
   const lower = split.command.toLowerCase()
   const norm = normalizeTrigger(split.command)
@@ -292,6 +297,12 @@ export function activeLead(
     }) ??
     null
   return { command: split.command, capability, phase: sddPhaseOf(split.command) }
+}
+
+/** The command the person picked (`pickedTrigger`) while `text` still begins with it, for the run; else null. */
+export function pickedLead(text: string): string | null {
+  const picked = read(pickedTrigger)
+  return picked && splitLeadCommand(text, [picked], true) ? picked : null
 }
 
 /** Removes a leading `/command`, `$skill` or `@agent` trigger while keeping the prompt text intact. */

@@ -129,13 +129,18 @@ test('project files off: skills, ECC rules, Spec Kit specs, MCP names and projec
 
   const worker = await mountWorker(main, { host: hostWith({ allowProjectFiles: false, allowGit: false }, root) })
   const caps = await worker.request('project.capabilities', {})
-  assert.deepEqual(caps, { items: [], toolkits: [], personalEnabled: false })
+  // `known: false`: the project's list was not read, so the panel cannot say what it lacks.
+  assert.deepEqual(caps, { items: [], toolkits: [], personalEnabled: false, known: false })
   const preview = await worker.request('context.preview', { prompt: '/tdd fix auth', level: 'deep' })
   assert.deepEqual(preview.context.map((item) => item.id), ['workspace'])
-  const enhanced = await worker.request('prompt.enhance', { prompt: '/tdd fix auth', level: 'deep' })
+  // With no list to ask, a command under a namespace is still kept in front...
+  const enhanced = await worker.request('prompt.enhance', { prompt: '/speckit.plan fix auth', level: 'deep' })
   assert.deepEqual(enhanced.context.map((item) => item.id), ['workspace'])
-  // Leading slash command is still preserved even when project files are off!
-  assert.equal(enhanced.enhanced, '/tdd ok')
+  assert.equal(enhanced.enhanced, '/speckit.plan ok')
+  // ...and a common word is a word of the request: the skill file that would say otherwise is not read.
+  const word = await worker.request('prompt.enhance', { prompt: '/tdd fix auth', level: 'deep' })
+  assert.deepEqual(word.context.map((item) => item.id), ['workspace'])
+  assert.equal(word.enhanced, 'ok')
   await worker.deactivate()
 })
 
@@ -646,6 +651,89 @@ test("a command of the project stays in front of a run's result at every context
   }
   assert.equal(cachedStatic(unread), null)
   await off.deactivate()
+})
+
+test("a first word the project's list does not have is no command where that list was read; where it was not (project files off, a remote workspace) only a name under a namespace is one; a command picked in the panel is kept either way", async () => {
+  const bodies = capture('rewritten')
+  type Mounted = Awaited<ReturnType<typeof mountWorker>>
+  /** What a run made of a prompt: its answer, the request the model was given, and whether the model was told of a command. */
+  const run = async (worker: Mounted, input: { prompt: string; level: string; picked?: string }) => {
+    const answer = await worker.request('prompt.enhance', input)
+    const body = bodies.at(-1) ?? ''
+    return [answer.enhanced, requestIn(body), /invokes the agent command or skill/.test(body)]
+  }
+  const whole = (prompt: string) => ['rewritten', prompt, false]
+  const kept = (prompt: string) => [`${prompt.split(' ')[0]} rewritten`, prompt.slice(prompt.indexOf(' ') + 1), true]
+  const route = '/tasks returns 500 when the list is empty'
+
+  // The project lists one command, `/shipit`, and its list is read at every level.
+  const worker = await mountWorker(main, { host: hostWith({ allowGit: false }, projectWithCommand('privacy-lead-')) })
+  for (const level of ['off', 'standard']) {
+    for (const prompt of [route, '/review page crashes on phones', '/tdd fix the login', '/speckit.plan add an export', '$scope is undefined after login']) {
+      assert.deepEqual(await run(worker, { prompt, level }), whole(prompt), `${level}: ${prompt}`)
+    }
+    assert.deepEqual(await run(worker, { prompt: '/shipit write the release notes', level }), kept('/shipit write the release notes'), level)
+    // Picked from the "/" menu or the Skills list, which offer starters to a project with none of its own.
+    assert.deepEqual(await run(worker, { prompt: '/tdd fix the login', level, picked: '/tdd' }), kept('/tdd fix the login'), level)
+    // A pick counts for the word that was picked, not for another first word, and only in the shape of a command.
+    assert.deepEqual(await run(worker, { prompt: route, level, picked: '/tdd' }), whole(route), level)
+    assert.deepEqual(await run(worker, { prompt: route, level, picked: '/tasks returns' }), whole(route), level)
+  }
+  await worker.deactivate()
+
+  // No list: "Read project files" is off, or the workspace is on another machine.
+  const elsewhere = mockHost({
+    settings: { allowGit: false },
+    storage: { models: { profiles: [profile] } },
+    secrets: { 'apiKey.oa': 'k' },
+    results: {
+      'workspace.readContext': { branch: 'main', displayName: 'demo', terminals: [] },
+      'workspace.list': { workspaces: [{ id: 'w', kind: 'folder', name: 'demo', path: '/srv/demo', branch: 'main', hostId: 'ssh-build' }], truncated: false },
+      'agents.list': { agents: [] }
+    }
+  })
+  const unread = { 'project files off': hostWith({ allowGit: false, allowProjectFiles: false }, projectWithCommand('privacy-lead-off-')), 'a remote workspace': elsewhere }
+  for (const [where, host] of Object.entries(unread)) {
+    const blind = await mountWorker(main, { host })
+    assert.equal((await blind.request('project.capabilities', {})).known, false, where)
+    for (const level of ['off', 'standard']) {
+      for (const prompt of ['/speckit.plan add an export', '/opsx:apply add-login']) assert.deepEqual(await run(blind, { prompt, level }), kept(prompt), `${where}, ${level}: ${prompt}`)
+      for (const prompt of [route, '/tdd fix the login', '/shipit write the release notes', '$brainstorming redesign onboarding', '/speckit.md is out of date']) {
+        assert.deepEqual(await run(blind, { prompt, level }), whole(prompt), `${where}, ${level}: ${prompt}`)
+      }
+      assert.deepEqual(await run(blind, { prompt: '/tdd fix the login', level, picked: '/tdd' }), kept('/tdd fix the login'), `${where}, ${level}`)
+    }
+    await blind.deactivate()
+  }
+})
+
+test("auto-enhance (AI) goes by the project's list too: a first word it does not have is rewritten with the rest; with no list only a name under a namespace is kept in front", async () => {
+  const root = projectWithCommand('privacy-hook-lead-')
+  const bodies = capture('rewritten')
+  const warm = await mountWorker(main, { host: hostOfProject({ allowGit: false }, root) })
+  await warm.request('prompt.enhance', { prompt: 'warm up', level: 'standard' })
+  await warm.deactivate()
+  assert.notEqual(cachedStatic(root), null)
+  const fire = async (prompt: string, settings: Settings = {}) => {
+    const sentBefore = bodies.length
+    const hook = await mountWorker(main, { host: hostOfProject({ autoEnhanceMode: 'ai', allowGit: false, ...settings }, root) })
+    const decision = await hook.hooks.fire('agent.prompt.before', hookPrompt(prompt))
+    await hook.deactivate()
+    assert.equal(bodies.length, sentBefore + 1, prompt)
+    return [decision.kind === 'continue' ? decision.event.prompt : decision.kind, requestIn(bodies.at(-1))]
+  }
+  // The list was read (it is what the panel's run left): only what it has is a command.
+  assert.deepEqual(await fire('/shipit write the release notes'), ['/shipit rewritten', 'write the release notes'])
+  for (const prompt of ['/tasks returns 500 when the list is empty', '/tdd fix the login', '/speckit.plan add an export', '$scope is undefined after login']) {
+    assert.deepEqual(await fire(prompt), ['rewritten', prompt], prompt)
+  }
+  // No list is asked ("Read project files" off, "add project context" off): a namespace still tells a command.
+  for (const settings of [{ allowProjectFiles: false }, { autoEnhanceContext: false }] as Settings[]) {
+    assert.deepEqual(await fire('/speckit.plan add an export', settings), ['/speckit.plan rewritten', 'add an export'], JSON.stringify(settings))
+    for (const prompt of ['/tasks returns 500 when the list is empty', '/tdd fix the login', '$brainstorming redesign onboarding']) {
+      assert.deepEqual(await fire(prompt, settings), ['rewritten', prompt], `${JSON.stringify(settings)}: ${prompt}`)
+    }
+  }
 })
 
 test('auto-enhance (AI) keeps a command of a project it has not read yet: the prompt waits for the read, or goes out as it came', async () => {

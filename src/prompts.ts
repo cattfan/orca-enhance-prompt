@@ -218,12 +218,16 @@ export function agentHint(agent: string | null | undefined): string | null {
 
 export type ContextBlock = { kind: string; label: string; content: string; note?: string }
 
-/** Common agent slash commands (Claude Code, ECC, Spec Kit, OpenSpec, BMAD, Impeccable, Graphify, Archify) recognised even without a repo scan. */
-const KNOWN_SLASH_COMMAND = /^(?:(?:speckit|openspec|bmad|ecc|impeccable)(?:[._:-][a-z0-9._:-]+)?|plan|tdd|verify|review|code-review|security-review|build-fix|refactor|refactor-clean|e2e|commit|pr|research|specify|clarify|tasks|implement|converge|analyze|constitution|checklist|proposal|apply|archive|brainstorm|debug|ck|handoff|learn|evolve|test-coverage|update-docs|update-codemaps|orchestrate|graphify|archify|audit|polish|harden|critique|clarify|distill|typeset|bolder|quieter)$/i
-/** File extensions so `/foo.ts` is not mistaken for a namespaced slash command. */
+/**
+ * A command under the namespace of a tool the plugin knows (Spec Kit, OpenSpec, BMAD, ECC,
+ * Impeccable): `/speckit.plan`, `/openspec:apply`, `/bmad-help`. Told by its shape alone, where
+ * the project's list could not be read. A bare word (`/tasks`, `/plan`, `/review`) is not.
+ */
+const TOOL_NAMESPACED = /^(?:speckit|openspec|bmad|ecc|impeccable)[._:-][a-z][a-z0-9._:-]*$/i
+/** File extensions so `/foo.ts` or `/speckit.md` is not mistaken for a namespaced slash command. */
 const FILE_EXT = /\.(?:ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|kt|rb|php|cs|vue|svelte|css|scss|html|md|mdx|json|ya?ml|toml|sql|sh|ps1|txt|env|lock)$/i
 
-/** A skill's name as `$skill` writes it: lower-case words joined by hyphens. Not `$HOME`, `$NODE_ENV` or `$scope.user`. */
+/** A listed skill's name as `$skill` writes it: lower-case words joined by hyphens. Not `$HOME`, `$NODE_ENV` or `$scope.user`. */
 const SKILL_NAME = /^[a-z][a-z0-9-]*$/
 /** `plugin:command`: a namespace, a colon, a name that begins with a letter. Not `localhost:3000`. */
 const COLON_NAMESPACED = /^[A-Za-z][A-Za-z0-9_-]*:[A-Za-z][A-Za-z0-9._:-]*$/
@@ -231,15 +235,24 @@ const COLON_NAMESPACED = /^[A-Za-z][A-Za-z0-9_-]*:[A-Za-z][A-Za-z0-9._:-]*$/
 const normalizeCmd = (value: string) => value.replace(/^[/\$@]/, '').toLowerCase().replace(/[-_:]/g, '.')
 
 /**
- * Splits a leading slash command, `$skill` or known `@agent` trigger from the prompt body so the
- * trigger survives rewriting intact. Ordinary route paths (`/login is broken`, `/api/v1/users`)
- * are left alone unless they match a discovered project capability or a known agent command; so
- * are a shell variable or a piece of code after `$`, and a file name or a host after `/`
- * (`/favicon.ico`, `/v1.2`, `/localhost:3000`): a dot names a namespace only for a known one.
+ * Splits a leading slash command, `$skill` or `@agent` trigger from the prompt body so the trigger
+ * survives rewriting intact. `knownTriggers` are the triggers the project lists (with the person's
+ * own skills, and a command picked in the panel); `listRead` says the project's list was read for
+ * this prompt.
+ * - A trigger of the list is a command, however it is written (`/speckit-plan` for
+ *   `/speckit.plan`, `$tdd` for the skill `/tdd`).
+ * - With the list read, nothing else is: a first word the project does not know belongs to the
+ *   request (`/tasks returns 500`, `/review page crashes`, `$scope is undefined`).
+ * - With no list read (a remote workspace, "Read project files" off, a read that failed) a missing
+ *   name proves nothing. A slash command under a namespace still counts (`/speckit.plan`,
+ *   `/opsx:apply`): no route or path has that shape. A bare word (`/tasks`, `/plan`, `/tdd`), a
+ *   `$word` and an `@name` do not, nor does a file's name, a version or a host (`/speckit.md`,
+ *   `/favicon.ico`, `/v1.2`, `/localhost:3000`).
  */
 export function splitLeadCommand(
   prompt: string,
-  knownTriggers?: readonly string[]
+  knownTriggers?: readonly string[],
+  listRead = false
 ): { command: string; rest: string } | null {
   const trimmed = prompt.trim()
   const match = /^([/$@][A-Za-z][A-Za-z0-9._:-]{0,63})(?:(?:\s+)([\s\S]*))?$/.exec(trimmed)
@@ -255,23 +268,24 @@ export function splitLeadCommand(
     if (trigger.toLowerCase() === token.toLowerCase()) return true
     if (prefix === '@' && !trigger.startsWith('@')) return false
     if (prefix !== '@' && trigger.startsWith('@')) return false
+    // `$name` for a trigger listed as `/name` is a skill's name: not `$HOME` where the project has `/home`.
+    if (prefix === '$' && !trigger.startsWith('$') && !SKILL_NAME.test(body)) return false
     return normalizeCmd(trigger) === tokenNorm
   })
 
   if (matchesKnown) return { command: token, rest }
-  if (prefix === '$') return SKILL_NAME.test(body) ? { command: token, rest } : null
-  if (prefix === '@') return null
-  // Slash commands: a known agent command (bare or under its namespace, `/speckit.plan`), or a
-  // `/plugin:command` that is not a file name.
-  const namespaced = COLON_NAMESPACED.test(body) && !FILE_EXT.test(token)
-  if (KNOWN_SLASH_COMMAND.test(body) || namespaced) return { command: token, rest }
-  return null
+  if (listRead || prefix !== '/') return null
+  // No list to ask: a slash command under a namespace (a tool's the plugin knows, or
+  // `/plugin:command`) that is not a file's name.
+  const namespaced = (TOOL_NAMESPACED.test(body) || COLON_NAMESPACED.test(body)) && !FILE_EXT.test(token)
+  return namespaced ? { command: token, rest } : null
 }
 
 /**
  * A prompt that is one command and nothing else (`/speckit.implement`, `/compact`, `$skill`, a
  * known `@agent`): there is no request in it to rewrite, and whatever a model wrote would go out
- * as arguments nobody typed.
+ * as arguments nobody typed. This asks no list: one word in the shape of a command is left as it
+ * is, whether the project knows it or not.
  */
 export function isBareCommand(prompt: string, knownTriggers?: readonly string[]): boolean {
   const trimmed = prompt.trim()

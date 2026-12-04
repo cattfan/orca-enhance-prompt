@@ -249,6 +249,8 @@ const handlers: Record<string, (input: Record<string, unknown>, signal?: AbortSi
     return {
       toolkits: skillsDemo ? ['claude', 'ecc', 'spec-kit', 'skills'] : [],
       items: [...projectItems, ...personalItems],
+      // The sample project is on this machine and "Read project files" is on: its list was read.
+      known: true,
       personalEnabled: personalDemo
     }
   },

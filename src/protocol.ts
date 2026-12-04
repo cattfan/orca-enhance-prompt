@@ -84,6 +84,11 @@ declare module 'orca' {
         /** Attached files of any kind, by the paths attachments.put answered (the worker reads no other path). */
         files?: string[]
         /**
+         * The command the person picked in the panel (the "/" menu, the Skills list), while the prompt
+         * still begins with it: it is kept in front also when the project's own list does not have it.
+         */
+        picked?: string
+        /**
          * The panel keeps waiting (needs `runId`): Orca ends a request after 120 s, so a run that
          * takes longer answers `pending`, and the panel asks again with `resume`, as often as it takes.
          */
@@ -207,10 +212,15 @@ declare module 'orca' {
     'data.clear': { input: { what: 'history' | 'catalogs' | 'all' }; output: { ok: true } }
     /** Agent CLIs found on this machine (usable with the person's subscription). */
     'models.detect': { output: { found: { preset: string; label: string; path: string; added: boolean }[] } }
-    /** Project-local (and opt-in personal) skills, slash commands, subagents and SDD toolkits. */
+    /**
+     * Project-local (and opt-in personal) skills, slash commands, subagents and SDD toolkits.
+     * `known`: the project's own list was read, so a first word it lacks is no command of the
+     * project. False or absent ("Read project files" off, a workspace on another machine, one Orca
+     * cannot tell): only a name under a namespace is then taken for a command.
+     */
     'project.capabilities': {
       input: { workspaceId?: string }
-      output: { items: ProjectCapability[]; toolkits: string[]; personalEnabled?: boolean }
+      output: { items: ProjectCapability[]; toolkits: string[]; personalEnabled?: boolean; known?: boolean }
     }
     /** Turns opt-in personal skills (`~/.claude`, `~/.agents`, `~/.codex`, `~/.gemini`) on or off. */
     'personalSkills.set': {

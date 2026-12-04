@@ -49,6 +49,8 @@ const HOOK_BUDGET_MS = 1700
 const HOOK_READ_WAIT_MS = 600
 /** A first word in the shape of a command, a skill or a subagent: what `splitLeadCommand` looks at. */
 const MAY_BE_COMMAND = /^\s*[/$@][A-Za-z][A-Za-z0-9._:-]{0,63}(?:\s|$)/
+/** That shape alone: what the panel may name as the command the person picked there. */
+const IS_COMMAND = /^[/$@][A-Za-z][A-Za-z0-9._:-]{0,63}$/
 /**
  * How long a panel run may take. Orca ends a panel's request after 120 s, so:
  * - `budgetMs`: a run that must answer within one request (a caller that does not say it keeps
@@ -305,12 +307,15 @@ const PROJECT_FILES_OFF = msg('note.project_files_off')
  * The commands, skills and subagents the panel lists (`project.capabilities`): the project's while
  * "Read project files" is on, whatever the context level, and the person's own with their opt-in.
  * A run asks the same list for the command its prompt begins with, so what the panel shows as kept
- * is kept. `hint` is what the panel knows the workspace as.
+ * is kept. `hint` is what the panel knows the workspace as. `known` says the project's own list
+ * was read: only then does a name it lacks tell that a first word is no command. It is false with
+ * "Read project files" off, for a workspace on another machine and for one Orca cannot tell.
  */
 async function listedCapabilities(orca: OrcaWorkerApi, settings: Settings, hint: string | null, signal?: AbortSignal) {
   const personalEnabled = await personalSkillsEnabled(orca)
   let projectItems: Awaited<ReturnType<typeof staticParts>>['capabilities'] = []
   let toolkits: string[] = []
+  let known = false
   if (settings.privacy.allowProjectFiles) {
     const focused = await orca.host.call('workspace.readContext', {}).catch(() => null)
     const workspace = focused ? await findFocusedWorkspace(orca, focused, hint) : null
@@ -318,10 +323,11 @@ async function listedCapabilities(orca: OrcaWorkerApi, settings: Settings, hint:
       const parts = await staticParts(workspace.path, settings.extraContextFiles, false, settings.privacy.allowGit, signal, undefined, settings.excludePatterns)
       projectItems = parts.capabilities
       toolkits = parts.toolkits
+      known = true
     }
   }
   const personalItems = personalEnabled ? await discoverPersonalCapabilities(PERSONAL_HOME.dir, signal) : []
-  return { items: mergeCapabilities(projectItems, personalItems), toolkits, personalEnabled }
+  return { items: mergeCapabilities(projectItems, personalItems), toolkits, personalEnabled, known }
 }
 
 /** Waits for `work` to end, `ms` at most. */
@@ -352,6 +358,8 @@ export async function enhance(
     files?: string[]
     /** Orca's id of the workspace the panel is in (several can share a name and branch). */
     workspaceId?: string
+    /** The command the person picked in the panel ("/" menu, Skills list), while the prompt begins with it. */
+    picked?: string
   },
   signal?: AbortSignal,
   progress?: (level: ContextLevel, allowProjectFiles: boolean, readsOtherAgents: boolean) => StepReporter,
@@ -411,13 +419,23 @@ export async function enhance(
   const agentItem = gathered.items.find((entry) => entry.kind === 'agent')
   const language = input.language && /^[a-z]{2,4}$/.test(input.language) ? input.language : settings.outputLanguage
   // Preserve a leading `/command`, `$skill` or known `@agent` trigger mechanically around the rewrite.
-  let lead = splitLeadCommand(prompt, gathered.capabilities.map((cap) => cap.trigger))
+  // Which first word is one, the project's list says: from Standard on the gather read it (`root`:
+  // the project's folder, when it could be read).
+  let listed = { triggers: gathered.capabilities.map((cap) => cap.trigger), read: gathered.root !== null }
   // Below Standard the gather reads no project, while the panel lists the project's commands at
-  // every level and shows the one a prompt begins with as kept: the run asks that same list.
-  if (!lead && !atLeast(level, 'standard') && MAY_BE_COMMAND.test(prompt)) {
-    const listed = await listedCapabilities(orca, settings, typeof input.workspaceId === 'string' ? input.workspaceId : null, signal)
-    lead = splitLeadCommand(prompt, listed.items.map((cap) => cap.trigger))
+  // every level and shows the one a prompt begins with as kept: the run asks that same list. A
+  // read that fails leaves no list, like a project that cannot be read.
+  if (!atLeast(level, 'standard') && MAY_BE_COMMAND.test(prompt)) {
+    const list = await listedCapabilities(orca, settings, typeof input.workspaceId === 'string' ? input.workspaceId : null, signal).catch((error: unknown) => {
+      if (signal?.aborted) throw error
+      return null
+    })
+    listed = { triggers: list?.items.map((cap) => cap.trigger) ?? listed.triggers, read: list?.known === true }
   }
+  // A command picked in the panel is one whatever the list says: the menu offers starters to a
+  // project that lists none of its own.
+  const picked = typeof input.picked === 'string' && IS_COMMAND.test(input.picked) ? [input.picked] : []
+  const lead = splitLeadCommand(prompt, [...listed.triggers, ...picked], listed.read)
   // Only a command as well, by a trigger the project's own list knows (`@agent`).
   if (noFiles && lead && !lead.rest) return asItCame()
   const promptForModel = lead?.rest || prompt
@@ -1328,7 +1346,9 @@ function registerAutoEnhance(orca: OrcaWorkerApi): void {
       const items = settings.autoEnhanceContext ? hookContext(place, settings.privacy.allowProjectFiles, settings.excludePatterns) : []
       const rules = rulesFor(parseRulesConfig(await orca.storage.get(RULES_KEY).catch(() => null)), place?.where ?? { workspace: null, project: null })
       const cached = settings.autoEnhanceContext && settings.privacy.allowProjectFiles && place?.workspace && isLocalWorkspace(place.workspace) ? cachedStatic(place.workspace.path, settings.excludePatterns) : null
-      const lead = splitLeadCommand(prompt, cached?.capabilities.map((cap) => cap.trigger))
+      // Which first word is a command, the project's list says when it was read; with no list
+      // only a name under a namespace is one (`splitLeadCommand`).
+      const lead = splitLeadCommand(prompt, cached?.capabilities.map((cap) => cap.trigger), cached !== null)
       // Only a command as well, by a trigger the project's own list knows (`@agent`).
       if (lead && !lead.rest) return
       const system = buildSystemPrompt({
