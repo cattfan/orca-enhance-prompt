@@ -122,23 +122,73 @@ function latinLanguage(words: string[]): string | null {
 }
 
 /**
+ * The request without the labels it names: a word with a mark, written with a capital inside a
+ * sentence ("Lịch sử", "Nhật ký" in "Rename tab Lịch sử to Nhật ký"), and the words with a mark
+ * right after it, three at most. Vietnamese writes its own words in lower case inside a sentence,
+ * so what is left of a Vietnamese request is still Vietnamese.
+ */
+function withoutLabels(text: string): string {
+  const MARKED = /[^\u0000-\u007f]/
+  let out = ''
+  let at = 0
+  let sentenceStart = true
+  let label = 0
+  for (const piece of text.matchAll(/[\p{L}\p{M}]+|[.!?:;\n]/gu)) {
+    const token = piece[0]
+    const start = piece.index ?? 0
+    if (!/[\p{L}\p{M}]/u.test(token)) {
+      sentenceStart = true
+      label = 0
+      continue
+    }
+    const capital = /^\p{Lu}/u.test(token)
+    if (label > 0 && !capital && MARKED.test(token)) label--
+    else label = !sentenceStart && capital && MARKED.test(token) ? 4 : 0
+    if (label > 0) {
+      out += text.slice(at, start) + ' '
+      at = start + token.length
+    }
+    sentenceStart = false
+  }
+  return out + text.slice(at)
+}
+
+/**
+ * Whether the only marked words of a request are labels it names (`withoutLabels`) and the rest
+ * are at least two words without a mark: "Rename tab Lịch sử to Nhật ký". Told only "the language of
+ * the request", a model answered such a request in Vietnamese 20 times in 20; it is English.
+ */
+function namesLabelsOnly(text: string, words: string[]): boolean {
+  if (!words.some((word) => /[^\u0000-\u007f]/.test(word))) return false
+  const own = proseWords(withoutLabels(text))
+  return own.length >= 2 && own.every((word) => /^[A-Za-z]+$/.test(word))
+}
+
+/**
  * The language a request is plainly written in, as a key of `LANGUAGE_NAMES`, or null when its
  * words do not say (English and most Latin-script languages look alike). A model told to
  * answer "in the language of the request" sometimes answers in the language of the project context
  * around it instead; naming the language leaves it no doubt. Code, quoted text and a word or two of
  * another language (a button's label) do not count, and a request whose sentence is English is left
- * to the model: naming a wrong language would be worse than naming none.
+ * to the model: naming a wrong language would be worse than naming none. One English request is
+ * named: one whose only marked words are the labels it names (`namesLabelsOnly`).
  */
 export function detectLanguage(text: string): string | null {
   const words = proseWords(text)
   if (words.length === 0) return null
   const share = (pattern: RegExp) => words.filter((word) => pattern.test(word)).length / words.length
+  if (namesLabelsOnly(text, words)) return 'en'
   if (share(ENGLISH_GLUE) >= 0.1) return null
   if (share(/[\p{Script=Hiragana}\p{Script=Katakana}]/u) > 0 && share(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u) >= 0.3) return 'ja'
   if (share(/\p{Script=Han}/u) >= 0.3) return 'zh'
   if (share(/\p{Script=Hangul}/u) >= 0.3) return 'ko'
   if (share(/\p{Script=Cyrillic}/u) >= 0.3) return 'ru'
-  if (share(VIETNAMESE_ONLY) > 0) return share(new RegExp(`${VIETNAMESE_ONLY.source}|${ACCENTED.source}`, 'i')) >= 0.3 ? 'vi' : null
+  if (share(VIETNAMESE_ONLY) > 0) {
+    // Labels named in another language's sentence do not count.
+    const own = proseWords(withoutLabels(text))
+    const ownShare = (pattern: RegExp) => own.filter((word) => pattern.test(word)).length / Math.max(1, own.length)
+    return ownShare(new RegExp(`${VIETNAMESE_ONLY.source}|${ACCENTED.source}`, 'i')) >= 0.3 ? 'vi' : null
+  }
   return latinLanguage(words)
 }
 

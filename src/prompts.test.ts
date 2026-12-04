@@ -31,7 +31,7 @@ test('a request in a language the plugin cannot name is told to translate every 
     assert.match(buildSystemPrompt({ style: 'balanced', language: 'auto', request }), told, request)
   }
   // English, also terse or with a label of another language, and a request with no accented letter: as before.
-  for (const request of ['add a dark mode toggle to the settings', 'fix login bug', 'rename the tab Lịch sử to Nhật ký', 'rename the Save button to "Lưu lại" in the vi translation', 'aggiungi un pulsante per esportare la cronologia', '']) {
+  for (const request of ['add a dark mode toggle to the settings', 'fix login bug', 'rename the Save button to "Lưu lại" in the vi translation', 'aggiungi un pulsante per esportare la cronologia', '']) {
     assert.equal(plainlyNotEnglish(request), false, request)
     assert.match(buildSystemPrompt({ style: 'balanced', language: 'auto', request }), kept, request)
   }
@@ -66,13 +66,21 @@ test('Auto names the request\'s language when its letters show it', async () => 
   assert.equal(detectLanguage('Los Angeles Las Vegas latency high'), null)
   assert.equal(detectLanguage('em sua lai cai ao, com chua xong'), null)
   assert.equal(detectLanguage('đã sua xong, não bo chay cham'), null)
-  // A label of another language, quoted or not, code and a pasted error do not make a request Vietnamese.
+  // A label of another language, quoted or not, code and a pasted error do not make a request
+  // Vietnamese. English that names labels written as they appear (a capital inside the sentence)
+  // is named English: told only "the language of the request", the model wrote Vietnamese 20
+  // times in 20. A quoted label is left out before anything is counted, so it changes nothing.
   assert.equal(detectLanguage('rename the Save button to "Lưu lại" in the vi translation'), null)
-  assert.equal(detectLanguage('rename the Save button to Lưu lại in the vi translation'), null)
+  assert.equal(detectLanguage('rename the Save button to Lưu lại in the vi translation'), 'en')
   assert.equal(detectLanguage("don't rename 'Lưu lại', it's fine"), null)
-  // Neither does a longer one in an English sentence, of any script; a pasted English error in a
-  // Vietnamese request leaves it Vietnamese.
-  assert.equal(detectLanguage('rename the tab Lịch sử to Nhật ký'), null)
+  assert.equal(detectLanguage('rename the tab Lịch sử to Nhật ký'), 'en')
+  assert.equal(detectLanguage('Rename tab Lịch sử to Nhật ký'), 'en')
+  assert.equal(detectLanguage('Move button Xuất CSV under tab Lịch sử'), 'en')
+  assert.equal(detectLanguage('Đổi tên tab Lịch sử thành Nhật ký'), 'vi')
+  assert.equal(detectLanguage('thêm nút Xuất CSV vào tab Lịch sử'), 'vi')
+  assert.equal(detectLanguage('Mở Lịch sử thì thấy lỗi đăng nhập'), 'vi')
+  // A label of a script without capitals, a name at the start, and a pasted English error in a
+  // Vietnamese request change nothing.
   assert.equal(detectLanguage('rename the button to 保存设置'), null)
   assert.equal(detectLanguage('Nguyễn Văn An reported that the panel freezes'), null)
   assert.equal(detectLanguage('sửa lỗi Cannot read properties of undefined khi mở tab Lịch sử'), 'vi')
