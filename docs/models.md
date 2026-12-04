@@ -51,9 +51,11 @@ You don't type model ids. The **Model** field lists what each source offers toda
 | Source | Where the list comes from |
 | --- | --- |
 | Claude Code | Every model by name (Opus 5.5, Sonnet 5.5, Fable 5.1, Haiku 5.5, then older ones such as Opus 4.8 or Sonnet 4.6), read from the model table built into the installed Claude Code, the list its `/model` menu shows. Then the aliases (`haiku`, `sonnet`, `opus`, `fable`…), which always point at the newest model, from `claude --help` and the [Claude Code settings schema](https://www.schemastore.org/claude-code-settings.json). Limited to your `availableModels` if you set one, with your default marked. |
-| Codex CLI | `codex debug models`: the same catalog Codex shows, with your `config.toml` model marked. |
-| Gemini CLI | Known models plus the one in `~/.gemini/settings.json`. |
+| Codex CLI | `codex debug models`: the same catalog Codex shows, which it refreshes online, with your `config.toml` model marked. |
+| Gemini CLI | `gemini models list` (Gemini CLI 0.67 and later), else known models; plus the one in `~/.gemini/settings.json`. |
 | API presets | The provider's `GET /models` (Anthropic: `/v1/models`), newest first. |
+
+With **Fetch model lists online** off (gear icon → Privacy) nothing is asked over the network: an API preset lists nothing, Claude Code's list leaves out the schema, Codex is asked for the list shipped with it (`codex debug models --bundled`), and Gemini CLI is not started (known models). A Codex too old to know `--bundled` is not asked the other way: its list is then **CLI default** and the model in your `config.toml`.
 
 Lists are cached for a day. Click **Refresh model list** (↻) next to the field to fetch them now. **Other (type the id)…** takes any id that is not listed. On each card, the model menu switches models in place.
 

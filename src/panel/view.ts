@@ -765,7 +765,7 @@ export const PRIVACY_ROWS: SwitchRow<PrivacyKey>[] = [
     key: 'allowOnlineModelLists',
     group: 'keeps',
     label: 'Fetch model lists online',
-    hint: "GET /models from your API providers and the public Claude Code settings schema, to keep model menus current. CLI lists are always local.",
+    hint: "GET /models from your API providers and the public Claude Code settings schema, to keep model menus current. Codex and Gemini CLI refresh their own lists only while this is on.",
     risk: 'Network requests go to your API providers (with your key) and to schemastore.org. No prompt and nothing of your project is in them.',
     when: 'On to see new models without updating the plugin. Off for no network traffic besides the model calls.'
   }

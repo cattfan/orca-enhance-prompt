@@ -59,6 +59,7 @@ The answer stopped at the model's **Max tokens**. Models that think before they 
 
 - API presets need a key before they can list models: paste it in the form, or save it and reopen.
 - Click **Refresh model list** (↻). Lists are cached for a day.
+- With **Fetch model lists online** off, Codex shows the list shipped with the installed Codex, which can be older than what your account offers, and Gemini CLI shows the known models. A Codex that does not know `codex debug models --bundled` shows only **CLI default** and the model in your `config.toml`: update Codex, or turn the switch on.
 - You can always pick **Other (type the id)…**.
 
 ## The prompt names the wrong files

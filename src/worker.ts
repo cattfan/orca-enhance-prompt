@@ -728,7 +728,7 @@ async function fetchCatalog(
   const { privacy } = await readSettings(orca)
   const online = privacy.allowOnlineModelLists
   if (source.presetId === 'claude-code') return claudeCatalog(source.command, online)
-  if (source.presetId === 'codex') return codexCatalog(source.command)
+  if (source.presetId === 'codex') return codexCatalog(source.command, online)
   if (source.presetId === 'gemini-cli') return geminiCatalog(source.command, online)
   if (source.provider === 'cli') return { models: [], source: 'custom CLI', fetchedAt: Date.now() }
   if (!online) return { models: [], source: 'GET /models', fetchedAt: Date.now(), error: english(msg('error.lists_off')), errorText: msg('error.lists_off') }

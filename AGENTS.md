@@ -38,6 +38,9 @@ The test suite usually finishes in seconds, but some tests start real processes 
 - **Every new read checks its Privacy switch** (`settings.privacy.*` in the worker: project files,
   git, terminal output, environment keys, online model lists, history). The Preview, the run and
   the auto-enhance hook must all go through the same check. Add a test in `src/privacy.test.ts`.
+  A CLI's own listing that goes online is an online model list too: with that switch off Codex is
+  asked with `--bundled` only, never again without it, and Gemini CLI is not started
+  (`src/catalog.ts`).
   A read of the project also holds back what the person's exclude patterns name: `staticParts`
   takes the patterns (`compileExcludes` in `src/context/files.ts`) and `cachedStatic` is asked with
   them, so nothing read under other patterns is handed out.

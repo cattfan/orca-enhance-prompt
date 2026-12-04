@@ -1266,6 +1266,81 @@ test('online lists off: the Claude Code list asks no web address and Gemini CLI 
   assert.ok(on.webAddresses >= 1 && on.geminiStarted >= 1, JSON.stringify(on))
 })
 
+test('online lists off: Codex is asked for the list shipped with it (--bundled) and never for the one it refreshes online; a Codex that does not know the flag gives what the plugin knows by itself (on: the refreshed list, as before)', async () => {
+  const dir = tempDir('privacy-codex-')
+  // The list also reads ~/.codex/config.toml for the person's own model: a home of the test's own.
+  const home = join(dir, 'home')
+  mkdirSync(join(home, '.codex'), { recursive: true })
+  writeFileSync(join(home, '.codex', 'config.toml'), 'model = "zz-configured"\n')
+  const names = ['USERPROFILE', 'HOME']
+  const before = names.map((name) => process.env[name])
+  for (const name of names) process.env[name] = home
+  // A stand-in for Codex that notes the arguments of every run; nothing real is started. With
+  // --bundled it answers as a current Codex ("knows"), as an older one whose argument parser
+  // refuses the flag ("refuses": a usage error and exit 2), or with words in place of a catalog
+  // ("talks"). Without the flag it gives the list a real Codex refreshes online first.
+  const standIn = (answer: 'knows' | 'refuses' | 'talks') => {
+    const folder = join(dir, answer)
+    mkdirSync(folder)
+    const runs = join(folder, 'runs.txt').replace(/\\/g, '/')
+    const script = join(folder, 'codex.mjs').replace(/\\/g, '/')
+    const list = (slug: string) => JSON.stringify({ models: [{ slug, display_name: slug, visibility: 'list', priority: 1 }] })
+    writeFileSync(runs, '')
+    writeFileSync(
+      script,
+      [
+        "import { appendFileSync } from 'node:fs'",
+        'const args = process.argv.slice(2)',
+        'appendFileSync(' + JSON.stringify(runs) + ", args.join(' ') + '\\n')",
+        "const bundled = args.includes('--bundled')",
+        'const answer = ' + JSON.stringify(answer),
+        "if (bundled && answer === 'refuses') {",
+        '  process.stderr.write("error: unexpected argument \'--bundled\' found\\n\\nUsage: codex debug models [OPTIONS]\\n")',
+        '  process.exit(2)',
+        '}',
+        "if (bundled && answer === 'talks') process.stdout.write('Usage: codex debug models [OPTIONS]\\n')",
+        'else process.stdout.write(bundled ? ' + JSON.stringify(list('zz-bundled')) + ' : ' + JSON.stringify(list('zz-refreshed')) + ')'
+      ].join('\n') + '\n'
+    )
+    const program = join(folder, process.platform === 'win32' ? 'codex.cmd' : 'codex')
+    writeFileSync(program, process.platform === 'win32' ? '@"' + process.execPath + '" "' + script + '" %*\r\n' : '#!/bin/sh\n"' + process.execPath + '" "' + script + '" "$@"\n', { mode: 0o755 })
+    return { program, runs: () => readFileSync(runs, 'utf8').split('\n').filter(Boolean) }
+  }
+  const ask = async (settings: Settings, codex: ReturnType<typeof standIn>) => {
+    const started = codex.runs().length
+    const worker = await mountWorker(main, { host: mockHost({ settings }) })
+    const list = await worker.request('models.catalog', { preset: 'codex', command: codex.program, refresh: true })
+    await worker.deactivate()
+    return { ran: codex.runs().slice(started), models: list.models.map((model) => model.id), error: list.error ?? null, source: list.source }
+  }
+  try {
+    const OFF = { allowOnlineModelLists: false }
+    const current = standIn('knows')
+    // Off: one run, with the flag. The list is the one shipped with the program, the person's model first.
+    const shipped = await ask(OFF, current)
+    assert.deepEqual(shipped.ran, ['debug models --bundled'])
+    assert.deepEqual([shipped.models, shipped.error], [['zz-configured', 'zz-bundled'], null])
+    // Off, a Codex that refuses the flag or answers with no catalog: it is not asked a second time
+    // without the flag. The list is what the plugin knows by itself (the person's own model), and
+    // it is no failure.
+    for (const answer of ['refuses', 'talks'] as const) {
+      const own = await ask(OFF, standIn(answer))
+      assert.deepEqual(own.ran, ['debug models --bundled'], answer)
+      assert.deepEqual([own.models, own.error], [['zz-configured'], null], answer)
+      assert.match(own.source, /^built-in/, answer)
+    }
+    // On: as before, the list Codex itself keeps current.
+    const refreshed = await ask({}, current)
+    assert.deepEqual(refreshed.ran, ['debug models'])
+    assert.deepEqual(refreshed.models, ['zz-configured', 'zz-refreshed'])
+  } finally {
+    names.forEach((name, index) => {
+      if (before[index] === undefined) delete process.env[name]
+      else process.env[name] = before[index]
+    })
+  }
+})
+
 test('history keeps both entries when two runs finish at the same time', async () => {
   globalThis.fetch = (async () => {
     await new Promise((resolve) => setTimeout(resolve, 5))

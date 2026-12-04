@@ -1,7 +1,8 @@
 // Model catalogs that keep themselves current:
 //   Claude Code  aliases from `claude --help` and the Claude Code settings schema (schemastore.org),
 //                which always point at the newest model; restricted by your `availableModels`.
-//   Codex CLI    `codex debug models`: the catalog Codex itself shows (visibility "list").
+//   Codex CLI    `codex debug models`: the catalog Codex itself shows (visibility "list"); with
+//                online model lists off, `--bundled`: the one shipped with the program.
 //   Gemini CLI   `gemini models list --output-format json` (Gemini CLI 0.67 and later), else known
 //                models; plus the one in ~/.gemini/settings.json.
 //   APIs         GET /models (OpenAI-compatible) or /v1/models (Anthropic) with the profile's key.
@@ -289,10 +290,18 @@ export async function claudeCatalog(command: string, online = true): Promise<Cat
   }
 }
 
-export async function codexCatalog(command: string): Promise<Catalog> {
+/**
+ * Codex's models. `codex debug models` refreshes its catalog online before it prints it, so it is
+ * run like that only while online model lists are allowed in Privacy. Otherwise `--bundled` asks
+ * for the catalog shipped with the program, which asks nobody. A Codex that does not know the flag
+ * (it refuses it, or answers with something that is no catalog) is never asked again without it:
+ * the list is then what the plugin knows by itself, the model named in ~/.codex/config.toml, next
+ * to "CLI default", which the panel always offers.
+ */
+export async function codexCatalog(command: string, online = true): Promise<Catalog> {
   const binary = resolveBinary(command || CLI_BINARIES.codex)
   if (!binary) return { models: [], source: 'codex', fetchedAt: Date.now(), error: 'codex not found' }
-  const out = await readCommand(binary, ['debug', 'models'], 20_000)
+  const out = await readCommand(binary, online ? ['debug', 'models'] : ['debug', 'models', '--bundled'], 20_000)
   const config = await readFile(join(homedir(), '.codex', 'config.toml'), 'utf8').catch(() => '')
   const current = /^\s*model\s*=\s*"([^"]+)"/m.exec(config)?.[1] ?? null
   let models: CatalogModel[] = []
@@ -311,10 +320,11 @@ export async function codexCatalog(command: string): Promise<Catalog> {
         return [entry]
       })
   } catch {
+    if (!online) return { models: current ? [{ id: current, label: current, isDefault: true }] : [], source: 'built-in + ~/.codex/config.toml', fetchedAt: Date.now() }
     return { models: [], source: 'codex debug models', fetchedAt: Date.now(), error: 'could not read the Codex model catalog' }
   }
   if (current && !models.some((model) => model.id === current)) models.unshift({ id: current, label: current, isDefault: true })
-  return { models, source: 'codex debug models', fetchedAt: Date.now() }
+  return { models, source: online ? 'codex debug models' : 'codex debug models --bundled', fetchedAt: Date.now() }
 }
 
 /** Models from `gemini models list --output-format json`; null when the CLI cannot list them. Exported for tests. */

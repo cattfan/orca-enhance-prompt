@@ -21,7 +21,7 @@ Orca approves a plugin's access as a whole: it shows everything the plugin may d
 | Open files in Orca | No open button on files in the context list |
 | Save history | Nothing is added to History |
 | Use API keys from environment variables | Only keys you saved in the Models tab |
-| Fetch model lists online | No `GET /models` or schema download; CLI lists still come from your machine |
+| Fetch model lists online | No `GET /models` or schema download; CLI lists still come from your machine: Codex is asked only for the list shipped with it (`codex debug models --bundled`, never the list it refreshes online), and Gemini CLI is not started |
 
 ### What each switch risks
 
@@ -42,7 +42,7 @@ The panel says this under every switch (**Risk and when to use it**). In short:
 | Open files in Orca | An editor tab opens; nothing is read or changed. | You check what was read. |
 | Save history | Prompts, enhanced prompts, drafts and results are kept as plain text on this machine. | You reuse prompts. Off on a shared machine. |
 | Use API keys from environment variables | The key goes to that provider, and its account pays. | Your keys already live in the environment. |
-| Fetch model lists online | Requests go to your API providers and to schemastore.org, with no prompt and no project data. | You want new models without updating the plugin. |
+| Fetch model lists online | Requests go to your API providers and to schemastore.org, with no prompt and no project data. Codex and Gemini CLI, asked for their lists, may refresh them from their own service with your sign-in. | You want new models without updating the plugin. |
 
 ### Switches that ask to confirm
 
