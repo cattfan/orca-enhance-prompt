@@ -234,9 +234,9 @@ Gemini CLI) in one click, or an API with its key. Models are tried top to bottom
 - **History** keeps your enhanced prompts: search them, copy one, open one again. Click an entry to
   read its enhanced prompt in place. With several projects, the switch above the list narrows it to
   the project you are in (entries made before this was kept show under **Every project** only).
-  Removing an entry offers **Undo** for a minute; clearing the whole history takes a second press
-  (the button then reads **Press again to clear history**), in this tab and under **Stored on this
-  machine** in the gear section alike.
+  Removing an entry offers **Undo** for a few seconds; clearing the whole history takes a second
+  press (the button then reads **Press again to clear history**), in this tab and under **Stored on
+  this machine** in the gear section alike.
   **Save as a file** under the list writes what the list shows (the search and the project switch
   apply) as one Markdown file: each entry with its date, project, style and model, your request
   and the enhanced prompt.
