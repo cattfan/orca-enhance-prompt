@@ -9,7 +9,7 @@ import { assert, mockHost, test } from 'orca/testing'
 import { loadFiles, putChunk, TEXT_MAX } from './attachments.ts'
 import { dictionaries, t } from './i18n.ts'
 import { attachmentItemId } from './image-limits.ts'
-import { addDetected, applyCapability, applyPreset, clearCapability, closeFeedback, enhanceNow, formCatalogInput, loadCatalog, openForm, patchForm, pickLevel, pickQuickMode, previewContext, refreshCapabilities, removeFile, saveForm, send, sendFeedback, setFeedbackNotes, setPersonalSkills, stopFeedback, testProfile, toggleItem, toggleProfile, useCapability } from './panel/actions.ts'
+import { addDetected, applyCapability, applyPreset, clearCapability, closeFeedback, copyContext, enhanceNow, formCatalogInput, loadCatalog, openForm, patchForm, pickLevel, pickQuickMode, previewContext, refreshCapabilities, removeFile, saveForm, send, sendFeedback, setFeedbackNotes, setPersonalSkills, stopFeedback, testProfile, toggleItem, toggleProfile, useCapability } from './panel/actions.ts'
 import { busy, capabilities, capabilitiesKnown, capabilitiesOpen, contextNotes, contextShown, draft, enabledProfiles, excluded, feedbackAsk, feedbackOff, feedbackShown, files, form, lastRun, notice, personalSkillsEnabled, pickedTrigger, put, result, structureChoice, style, tab, toolkits } from './panel/state.ts'
 import { mountPanel } from './panel/testing.ts'
 import { activeLead, activeLevelLabel, activeModeLabel, attachedTextChars, cliName, compactChars, currentModelValue, FEEDBACK_EVERY_DAYS, FEEDBACK_FIRST_RUNS, feedbackDue, filterCapabilities, isQuickModeActive, ISSUES_URL, KEY_LABEL, listedContext, matchingCapabilities, modelWarning, openablePath, optionsSummary, pickModel, QUICK_MODES, resultNotes, SECTION_LABELS, statusSummaryLabel, stripLeadTrigger, withTrigger, writtenBy } from './panel/view.ts'
@@ -1080,6 +1080,45 @@ test('changing the context level reads the list again, so it stays what the next
   assert.equal(asked.at(-1), 'basic')
   assert.deepEqual(shown(), ['workspace'])
   assert.equal(read(busy), null)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('"Copy what will be sent" asks the Preview for the text a run sends, with what is unticked and the attached files, copies that text and lists what it copied', async () => {
+  const TEXT = '<project_context>\n<item kind="workspace" label="Workspace">\nshop (branch main)\n</item>\n</project_context>'
+  const asked: Record<string, unknown>[] = []
+  const copied: string[] = []
+  const host = mockHost({
+    requests: {
+      'models.get': modelsView([gpt]),
+      'targets.list': { targets: [] },
+      'context.preview': async (input) => {
+        asked.push({ ...input })
+        return { context: [{ id: 'workspace', kind: 'workspace', label: 'Workspace', chars: 18 }], notes: [], chars: 18, ...(input.text ? { text: TEXT } : {}) }
+      },
+      'prompt.copy': (input) => {
+        copied.push(input.text)
+        return { copied: true }
+      }
+    }
+  })
+  const view = await mountPanel(host)
+  put(draft, 'fix the login page')
+  put(excluded, ['tree'])
+  put(files, [{ path: 'C:/attachments/att-1/console.log', name: 'console.log', bytes: 40, type: 'text/plain', chars: 40 }])
+  await copyContext()
+  const last = asked.at(-1) ?? {}
+  assert.deepEqual([last.prompt, last.exclude, last.files, last.text], ['fix the login page', ['tree'], ['C:/attachments/att-1/console.log'], true])
+  // The worker's text, as it is: nothing of it is put together in the panel.
+  assert.deepEqual(copied, [TEXT])
+  assert.deepEqual(read(notice), { tone: 'success', text: 'Copied to clipboard.' })
+  // The list shows what was copied.
+  assert.deepEqual(read(contextShown).map((entry) => entry.id), ['workspace'])
+  assert.equal(read(busy), null)
+  // The list's own refresh asks for no text.
+  await previewContext()
+  assert.equal(asked.at(-1)?.text, undefined)
+  assert.equal(copied.length, 1)
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })

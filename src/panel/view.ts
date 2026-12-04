@@ -66,8 +66,8 @@ export function attachedTextChars(bytes: Uint8Array): number | null {
 
 /**
  * The context list as it is drawn: what the worker last listed and, before it, a row for each
- * attached text file it has not listed (a preview takes no files, and a run lists one only when it
- * is ticked). So the file can be unticked from the moment it is attached, not after its text went
+ * attached text file it has not listed (the list's own refresh takes no files, and a run, or "Copy
+ * what will be sent", lists one only when it is ticked). So the file can be unticked from the moment it is attached, not after its text went
  * out once. The row has the id the worker gives the file, which is what a run is told to leave out.
  */
 export function listedContext(): ContextItemView[] {

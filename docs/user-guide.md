@@ -227,6 +227,12 @@ still unticked when the panel opens again. What a run could not read or do (a re
 git repository, a skipped file pick, a model that cannot see the pictures) is said in the list
 and, in a muted line, under its result.
 
+The copy icon at the top of the list, beside its refresh, is **Copy what will be sent**: it copies
+the context exactly as a run sends it to the model, the ticked items only (attached text files
+included), masked and cut as they will go, so you can paste it anywhere and check that it holds no
+key or customer data before you enhance. The list is read again as it copies. At the Max level the
+files the AI file picker would add are not in it, since the copy asks no model.
+
 ## 5. Your rules and prompt structures
 
 ![The Rules tab: a rule for every project, a rule for this project only, the built-in structures and one of your own](assets/guide/6-rules-and-structures.png)

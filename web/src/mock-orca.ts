@@ -5,6 +5,7 @@
 // a Next.js storefront on its first checkout, asked to fix its login page on phones. It has the
 // shapes the real worker answers with (src/worker.ts), so a picture shows what a person will see.
 import { english, msg, raw, withMessage, type Message } from '../../src/messages.ts'
+import { contextBlock } from '../../src/prompts.ts'
 
 type Handler = (payload: unknown) => void
 
@@ -290,10 +291,14 @@ const handlers: Record<string, (input: Record<string, unknown>, signal?: AbortSi
   'rules.save': (input) => (input as { config: unknown }).config,
   'prompt.enhance': (input, signal) => enhance(input, signal),
   // The same list a run sends, without a run.
-  'context.preview': async () => {
+  'context.preview': async (input) => {
     await wait(300)
     const list = skillsDemo ? SAMPLE_CONTEXT_SKILLS : SAMPLE_CONTEXT
-    return { context: list, notes: [], chars: list.reduce((sum, entry) => sum + entry.chars, 0) }
+    const ask = input as { exclude?: string[]; text?: boolean }
+    const ticked = list.filter((entry) => !(ask.exclude ?? []).includes(entry.id))
+    // "Copy what will be sent": the real worker writes the masked text; the sample has names only.
+    const text = ask.text === true ? contextBlock(ticked.map((entry) => ({ ...entry, content: `(${entry.chars} characters of sample text)` }))) : null
+    return { context: list, notes: [], chars: list.reduce((sum, entry) => sum + entry.chars, 0), ...(text ? { text } : {}) }
   },
   'prompt.send': (input) => {
     if (blockedDemo && input.terminalId === 't1' && input.force !== true) {

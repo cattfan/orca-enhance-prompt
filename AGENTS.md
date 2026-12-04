@@ -45,6 +45,9 @@ The test suite usually finishes in seconds, but some tests start real processes 
 - **Every new read checks its Privacy switch** (`settings.privacy.*` in the worker: project files,
   git, terminal output, environment keys, online model lists, history). The Preview, the run and
   the auto-enhance hook must all go through the same check. Add a test in `src/privacy.test.ts`.
+  "Copy what will be sent" is the Preview's own answer (`context.preview` with `text`): the same
+  gather, the attached texts read as a run reads them (`readAttached`), written by `contextBlock`
+  (`src/prompts.ts`) as a run writes it for the model. It is never put together another way.
   The context level says what is sent to a model, the switch what is read: while "Read project
   files" is on the project is read at every level for the panel's list of skills and commands and
   to keep a command in front (`listedCapabilities` in `src/worker.ts`), and nothing of it is sent

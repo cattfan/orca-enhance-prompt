@@ -32,7 +32,7 @@ import {
   type ChainOptions
 } from './models.ts'
 import { isContextLevel, newProfileId, normalizeProfile, presetById, PRESETS, type ContextLevel, type ModelProfile, type ModelsConfig } from './presets.ts'
-import { buildSystemPrompt, buildUserMessage, cleanOutput, isBareCommand, isStyle, PASTE_END, PASTE_START, restoreLeadCommand, splitLeadCommand, terminalChunks, terminalSafe, type Style } from './prompts.ts'
+import { buildSystemPrompt, buildUserMessage, cleanOutput, contextBlock, isBareCommand, isStyle, PASTE_END, PASTE_START, restoreLeadCommand, splitLeadCommand, terminalChunks, terminalSafe, type Style } from './prompts.ts'
 import { needsPerson, PANEL_REQUEST_LIMIT_MS, type HookRecord, type ModelsView } from './protocol.ts'
 import { CONSENTS_KEY, NEEDS_CONSENT, parseConsents, parseOtherAgentsLimits, parsePrivacy, type OtherAgentsLimits, type Privacy, type PrivacyKey } from './privacy.ts'
 import { createProgress, planSteps, type StepReporter } from './progress.ts'
@@ -452,17 +452,8 @@ export async function enhance(
   })
   // Attached files, read before any model is called: images are shown to models that read images,
   // text goes in the context, and the user message lists every file by its path.
-  const files = await loadFiles((input.files ?? []).filter((path) => typeof path === 'string' && path.trim())).catch((error: unknown) => {
-    if (error instanceof LlmError) throw hostError(error.text, error.code)
-    throw error
-  })
+  const { files, texts: attachedTexts } = await readAttached(input.files, input.exclude)
   const images = files.images
-  // An attached text is a context item like the others: unticked in the panel, its text is left out
-  // (the file stays listed by its path); a long one is an excerpt, marked as trimmed.
-  const excluded = new Set(input.exclude ?? [])
-  const attachedTexts = files.texts
-    .map((file) => contextItem(attachmentItemId(file.path), 'file', raw(file.name), file.content, file.cut > 0 ? msg('why.trimmed') : undefined))
-    .filter((entry) => !excluded.has(entry.id))
   if (attachedTexts.length > 0) gathered.items = [...attachedTexts, ...gathered.items]
   const otherFiles = files.paths.filter((path) => !images.some((image) => image.path === path))
   const user = [buildUserMessage(promptForModel, gathered.items), imagesBlock(images), otherFiles.length > 0 ? `<attached_files>\n${otherFiles.map((path, index) => `${index + 1}. ${path}`).join('\n')}\n</attached_files>` : '']
@@ -511,6 +502,24 @@ export async function enhance(
     }
     throw error
   }
+}
+
+/**
+ * The files the panel attached, read only from the attachments folder (`loadFiles`), and their texts
+ * as context items. An attached text is a context item like the others: unticked in the panel, its
+ * text is left out (the file stays listed by its path); a long one is an excerpt, marked as trimmed.
+ * A run and "Copy what will be sent" both read them here.
+ */
+async function readAttached(paths: readonly unknown[] | undefined, exclude: readonly string[] | undefined) {
+  const files = await loadFiles((paths ?? []).filter((path): path is string => typeof path === 'string' && path.trim() !== '')).catch((error: unknown) => {
+    if (error instanceof LlmError) throw hostError(error.text, error.code)
+    throw error
+  })
+  const excluded = new Set(exclude ?? [])
+  const texts = files.texts
+    .map((file) => contextItem(attachmentItemId(file.path), 'file', raw(file.name), file.content, file.cut > 0 ? msg('why.trimmed') : undefined))
+    .filter((entry) => !excluded.has(entry.id))
+  return { files, texts }
 }
 
 const view = (items: ContextItem[]) => items.map(({ content: _content, ...rest }) => rest)
@@ -901,7 +910,7 @@ function registerRunHandlers(orca: OrcaWorkerApi): void {
   orca.panels.handle('prompt.enhance', async (input, { signal, panel }) => enhanceRequest(orca, input, signal, panel.id))
   orca.panels.handle('enhance.progress.get', async ({ runId }) => progressOf(runId))
 
-  orca.panels.handle('context.preview', async ({ prompt, terminalId, level, exclude, workspaceId }, { signal }) => {
+  orca.panels.handle('context.preview', async ({ prompt, terminalId, level, exclude, workspaceId, files, text }, { signal }) => {
     const settings = await readSettings(orca)
     const requested: ContextLevel = isContextLevel(level) ? level : settings.contextLevel
     // Preview reads exactly what a run would: the same Privacy switches apply.
@@ -924,7 +933,13 @@ function registerRunHandlers(orca: OrcaWorkerApi): void {
     const notes = [...gathered.notes]
     if (allowed !== requested) notes.push(PROJECT_FILES_OFF)
     if (allowed === 'max') notes.push(msg('note.preview_no_picker'))
-    return { context: view(gathered.items), notes, chars: gathered.items.reduce((sum, entry) => sum + entry.chars, 0) }
+    // The attached texts, read and put first as a run does (only when the panel names the files).
+    const attached = files ? (await readAttached(files, exclude)).texts : []
+    const items = [...attached, ...gathered.items]
+    // "Copy what will be sent": this same list, as a run writes it for the model.
+    const block = text === true ? contextBlock(items) : null
+    if (block === '') throw hostError(msg('error.nothing_to_send'), 'invalid_params')
+    return { context: view(items), notes, chars: items.reduce((sum, entry) => sum + entry.chars, 0), ...(block ? { text: block } : {}) }
   })
 
   orca.panels.handle('prompt.send', async ({ terminalId, text, enter, force }) => {

@@ -108,10 +108,15 @@ declare module 'orca' {
         notes: Message[]
       }
     }
-    /** What context would be sent, without calling a model (no AI file picking). */
+    /**
+     * What context would be sent, without calling a model (no AI file picking). With `files` (the
+     * attached files, as a run gets them) their texts are in it, first, as in a run. With `text`
+     * ("Copy what will be sent") the answer also carries the context as a run writes it for the
+     * model, masked and cut, the unticked items left out; with nothing to send it is refused.
+     */
     'context.preview': {
-      input: { prompt: string; terminalId?: string | null; level?: string; exclude?: string[]; workspaceId?: string }
-      output: { context: ContextItemView[]; notes: Message[]; chars: number }
+      input: { prompt: string; terminalId?: string | null; level?: string; exclude?: string[]; workspaceId?: string; files?: string[]; text?: boolean }
+      output: { context: ContextItemView[]; notes: Message[]; chars: number; text?: string }
     }
     /** Types `text` into an agent terminal. */
     'prompt.send': {

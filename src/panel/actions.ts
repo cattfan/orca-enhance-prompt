@@ -560,6 +560,38 @@ export async function previewContext(): Promise<void> {
 }
 
 /**
+ * "Copy what will be sent", beside the list's refresh: the context exactly as a run sends it to the
+ * model (masked, cut to the level, only the ticked items, the attached texts in, every Privacy
+ * switch kept), read by the Preview's own path and written by the worker as a run writes it, so the
+ * person can read what masking left before it goes. The list then shows what was copied.
+ */
+export async function copyContext(): Promise<void> {
+  if (read(busy)) return
+  set(busy, 'preview')
+  try {
+    const answer = await plugin.request(
+      'context.preview',
+      {
+        prompt: read(draft),
+        level: read(effectiveLevel),
+        terminalId: read(target),
+        exclude: read(excluded),
+        files: read(files).map((file) => file.path),
+        text: true,
+        ...knownWorkspaceId()
+      },
+      { timeoutMs: 60_000 }
+    )
+    showContext(answer.context, answer.notes)
+    await copy(answer.text ?? '')
+  } catch (error) {
+    set(notice, { tone: 'danger', text: message(error) })
+  } finally {
+    set(busy, null)
+  }
+}
+
+/**
  * The context level picked in the options. The list under it was read for the level before, and it
  * says what will be sent: it is read again for the new level. Not during a run, whose own list
  * replaces it when the run ends.

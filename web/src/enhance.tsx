@@ -83,6 +83,7 @@ import {
   cancel,
   closeFeedback,
   copy,
+  copyContext,
   enhanceAndSend,
   enhanceNow,
   enhanceOrSend,
@@ -933,9 +934,15 @@ function ContextList() {
           <span className="text-muted-foreground truncate text-xs tabular-nums">
             {t('{active} of {total} · {chars} chars', { active: activeItems.length, total: shown.length, chars: compactChars(activeChars) })}
           </span>
-          <IconAction label={t('Refresh context')} className="size-5 shrink-0" disabled={working !== null} onClick={() => void previewContext()}>
-            {working === 'preview' ? <Spinner className="size-3" /> : <RefreshCwIcon className="size-3" />}
-          </IconAction>
+          <div className="flex shrink-0 items-center gap-0.5">
+            {/* The text a run sends for the ticked items, masked and cut, to read before it goes. */}
+            <IconAction label={t('Copy what will be sent')} className="size-5" disabled={working !== null || activeItems.length === 0} onClick={() => void copyContext()}>
+              <CopyIcon className="size-3" />
+            </IconAction>
+            <IconAction label={t('Refresh context')} className="size-5" disabled={working !== null} onClick={() => void previewContext()}>
+              {working === 'preview' ? <Spinner className="size-3" /> : <RefreshCwIcon className="size-3" />}
+            </IconAction>
+          </div>
         </div>
       ) : null}
       <div className="flex flex-col gap-1.5 pr-0.5">

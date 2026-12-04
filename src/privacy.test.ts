@@ -9,6 +9,7 @@ import { agentActivity, forgetActivity, savedFiles } from './context/activity.ts
 import { clearPersonalCache } from './context/ecosystem.ts'
 import { readText } from './context/files.ts'
 import { cachedStatic, staticParts } from './context/index.ts'
+import { attachmentItemId } from './image-limits.ts'
 import { forgetTerminals } from './context/terminals.ts'
 import * as main from './worker.ts'
 
@@ -434,6 +435,65 @@ test('a key in a rule file is masked in what a run sends; the rules around it st
   const sent = await sentAbout('privacy-rules-mask-', { 'AGENTS.md': `# Rules\nUse pnpm.\nThe deploy script signs in with ${key} for now.\nRun the tests before a commit.\n` }, 'fix the checkout')
   assert.ok(sent.includes('The deploy script signs in with [redacted] for now.\nRun the tests before a commit.'), 'AGENTS.md is not in the request, or not masked')
   assert.ok(!sent.includes(key.slice(0, 12)), 'a key in a rule file reached the model')
+})
+
+/** The project context of the request a run sent the model (the body the stub kept), as the run wrote it. */
+function contextSent(body: string | undefined): string {
+  const messages = (JSON.parse(body ?? '{}') as { messages?: { role?: string; content: unknown }[] }).messages ?? []
+  const user = messages
+    .filter((message) => message.role === 'user')
+    .map((message) => (typeof message.content === 'string' ? message.content : JSON.stringify(message.content)))
+    .join('\n')
+  return /<project_context>[\s\S]*<\/project_context>/.exec(user)?.[0] ?? ''
+}
+
+test('"Copy what will be sent" is the context a run sends the model, as the run writes it: masked, cut, only the ticked items, the attached texts in, nothing a switch keeps out', async () => {
+  const root = tempDir('privacy-copy-sent-')
+  const key = fakeKey('copysent')
+  writeFileSync(join(root, 'AGENTS.md'), `# Rules\nUse pnpm.\nThe deploy script signs in with ${key} for now.\n${'Keep the checkout page fast on phones. '.repeat(200)}\n`)
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'shop', scripts: { test: 'vitest' } }))
+  const bodies = capture()
+  const hostOf = (settings: Settings = {}) =>
+    mockHost({
+      settings: { allowGit: false, ...settings },
+      storage: { models: { profiles: [profile] } },
+      secrets: { 'apiKey.oa': 'k' },
+      results: {
+        'workspace.readContext': { branch: 'main', displayName: 'demo', terminals: [] },
+        'workspace.list': { workspaces: [{ id: 'w', kind: 'folder', name: 'demo', path: root, branch: 'main', hostId: null }], truncated: false },
+        'agents.list': { agents: [] }
+      }
+    })
+  const worker = await mountWorker(main, { host: hostOf() })
+  const logKey = fakeKey('attachedlog')
+  const log = await worker.request('attachments.put', { id: 'att-copy-sent', name: 'console.log', index: 0, total: 1, data: Buffer.from(`TypeError in checkout\nexport STRIPE_KEY=${logKey}\n`).toString('base64') })
+  assert.ok('path' in log)
+  const ask = { prompt: 'fix the checkout page', level: 'standard', exclude: ['tree'], files: [log.path] }
+  const run = await worker.request('prompt.enhance', ask)
+  const sent = contextSent(bodies.at(-1))
+  const copy = await worker.request('context.preview', { ...ask, text: true })
+  // Character for character what the run sent, and the list that comes with it is the run's.
+  assert.ok(sent.includes('<item kind="rules"'), sent.slice(0, 300))
+  assert.equal(copy.text, sent)
+  assert.deepEqual(copy.context.map((item) => item.id), run.context.map((item) => item.id))
+  // Masked (the project's file and the attached log), cut, and without the unticked tree.
+  const text = copy.text ?? ''
+  assert.ok(text.includes('signs in with [redacted] for now') && !text.includes(key.slice(0, 12)), 'a key of the project is in the copy')
+  assert.ok(text.includes('TypeError in checkout') && !text.includes(logKey.slice(0, 12)), 'the attached log is not in the copy, or not masked')
+  assert.ok(text.includes('…(truncated)'), 'the rule file is not cut as a run cuts it')
+  assert.ok(!text.includes('kind="tree"'))
+  // An unticked attachment's text is left out; the plain Preview carries no text at all.
+  const without = await worker.request('context.preview', { ...ask, exclude: ['tree', attachmentItemId(log.path)], text: true })
+  assert.ok(!(without.text ?? '').includes('TypeError in checkout'))
+  assert.equal((await worker.request('context.preview', ask)).text, undefined)
+  await worker.deactivate()
+  // With "Read project files" off nothing of the project is in it, as nothing of it is in a run;
+  // with nothing at all to send the worker says so, and nothing is copied.
+  const off = await mountWorker(main, { host: hostOf({ allowProjectFiles: false }) })
+  const offText = (await off.request('context.preview', { prompt: 'fix the checkout page', level: 'standard', text: true })).text ?? ''
+  assert.ok(offText.includes('<item kind="workspace"') && !offText.includes('Use pnpm') && !offText.includes('vitest'), offText)
+  await assert.rejects(off.request('context.preview', { prompt: 'fix the checkout page', level: 'off', text: true }), /Nothing to send/)
+  await off.deactivate()
 })
 
 test('a key in a modular rule is masked in what a run sends, in a rule for every file and in one for some paths', async () => {

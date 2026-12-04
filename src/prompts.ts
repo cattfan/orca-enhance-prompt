@@ -459,14 +459,21 @@ const escapeAttr = (value: string) => value.replace(/["<>&]/g, (c) => ({ '"': '&
  */
 const asMaterial = (content: string) => content.replace(/<(?=\/?(?:item|project_context|request)\b)/gi, '&lt;')
 
-export function buildUserMessage(prompt: string, context: ContextBlock[] = []): string {
+/**
+ * The context as the model reads it, ahead of the request in the user message: what "Copy what will
+ * be sent" copies, so that it is this text and no other. Empty when there is no context.
+ */
+export function contextBlock(context: ContextBlock[] = []): string {
   const sections = context.map((block) => {
     const note = block.note ? ` note="${escapeAttr(block.note)}"` : ''
     return `<item kind="${block.kind}" label="${escapeAttr(block.label)}"${note}>\n${asMaterial(block.content)}\n</item>`
   })
-  const contextBlock =
-    sections.length > 0 ? `<project_context>\n${sections.join('\n\n')}\n</project_context>\n\n` : ''
-  return `${contextBlock}<request>\n${prompt.trim()}\n</request>\n\nRewrite the request above into the final prompt.`
+  return sections.length > 0 ? `<project_context>\n${sections.join('\n\n')}\n</project_context>` : ''
+}
+
+export function buildUserMessage(prompt: string, context: ContextBlock[] = []): string {
+  const block = contextBlock(context)
+  return `${block ? `${block}\n\n` : ''}<request>\n${prompt.trim()}\n</request>\n\nRewrite the request above into the final prompt.`
 }
 
 /** Removes a wrapping code fence or a "Here is the prompt:" line some models add anyway. */
