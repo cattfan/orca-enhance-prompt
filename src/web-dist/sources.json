@@ -1,10 +1,10 @@
 {
  "algorithm": "sha256",
  "files": {
-  "CHANGELOG.md": "12e385aad1535da464e0f493c86253e40259ca248f8cda2f9edb91a04b5df6e3",
+  "CHANGELOG.md": "f308304de3dd6d8dc6b96eddb0c4a243a702dc7bf44f4254f6818e5f4aa051fc",
   "assets/art/logo-64.png": "24e40d2680731c7f3788e7b651f94b0c328dd01a6e77cf1b0c1237a93f1e28a2",
-  "docs/changelog/CHANGELOG.vi.md": "b68cf27fae71825b7bd9ab88ab03a3c6563e8488b2fc21b581a1a7d229a6aafb",
-  "docs/changelog/CHANGELOG.zh-CN.md": "deed1eb10b7da13bff7d5c5e5a698ce936a18e63bbcc22b4a75c34ecb9f65ba4",
+  "docs/changelog/CHANGELOG.vi.md": "492c582da2ef3beeca672c21fc396edef1624dad365a90ca9eedda0901b65575",
+  "docs/changelog/CHANGELOG.zh-CN.md": "145c72c90acfbb8995aa55a38c7f8c64149977ca762bb7b66ca5dd708344e425",
   "src/brand.ts": "263195b1d4b23431e58f65510ab9769110d16a6837eeef0a984226ea892bd9fb",
   "src/history.ts": "2764ab0a53b492fc6344379f006faea413b904203bbd094f141d8912b79ce705",
   "src/i18n-dict.ts": "7b140cb68a508433adb1c66e2ddfc686576f3a420b84cc666d6a212b2d2bece6",
@@ -22,7 +22,7 @@
   "src/prompts.ts": "fbb3e0f8f09ffd09b93f71c3036e5693bbaa9dfe5acc877d3f003c2bdae83dff",
   "src/protocol.ts": "37034b329c5ba2c0c66b81cb24e112345ea959fa5500bcf01a225be71fe28ae8",
   "src/rules.ts": "b765464908b4333916305537a42950ba8e8bf90ab28d324b0fc3e05183fddde5",
-  "src/version.ts": "e6b12b242c0b67755b9794ac7310e13ed77f84deee410c1f51270abb10c9d66e",
+  "src/version.ts": "438495c8ad2fcc10924ca838ec68ac13788ceba0bdb8f86b12e5fdbfce49210c",
   "src/workspaces.ts": "8311b790c20039952024593fd007d9b4fe94e3769273aceeba1bc43189479e59",
   "web/index.html": "adfc2772e4b7a13b7844e90a279adac9a37e21a8fe6d451cf3e07349369ace1a",
   "web/src/attach.ts": "16f56ab040d9190ef93f6497a6c0cae6bed235568cc7699455fc45ef721a9521",

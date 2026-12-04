@@ -3,6 +3,51 @@
 Bản tiếng Việt của [CHANGELOG.md](../../CHANGELOG.md), hiện trong mục **Có gì mới** của panel khi
 panel dùng tiếng Việt. Định dạng theo [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/).
 
+## [2.9.0] - 2026-12-04
+
+### Thêm mới
+
+- **Skill & lệnh**: panel tìm các Agent Skill, lệnh slash, subagent và luật theo module của dự án (trong `.claude/`, `.agents/`, `.codex/`, `.gemini/` và `.cursor/rules`), các spec Spec Kit và OpenSpec cùng tên các MCP server, rồi đưa vào menu **/**. Lệnh đứng đầu prompt được giữ ở đầu bản viết lại.
+- Các chip chế độ nhanh dưới khung prompt đặt phong cách chỉ với một lần bấm; **Spec tính năng (SDD)** đặt cấu trúc của một spec tính năng.
+- **Đọc skill cá nhân**, tắt cho tới khi bạn bật, thêm các skill và lệnh trong thư mục home của bạn (`~/.claude`, `~/.agents`, `~/.codex`, `~/.gemini`).
+- Cây bút trên dòng của một quy tắc trong tab **Quy tắc** cho sửa lời quy tắc ngay tại chỗ; quy tắc giữ nguyên vị trí, dự án và công tắc.
+- **Sao chép những gì sẽ được gửi**, cạnh nút làm mới của danh sách ngữ cảnh, sao chép ngữ cảnh đúng như một lần chạy sẽ gửi, đã che và đã cắt, để bạn kiểm tra trước khi chạy.
+- Khi tự cải thiện đang bật, chú thích của mục trên thanh trạng thái cho biết nó đã làm gì với prompt gần nhất, và lúc nào.
+
+### Thay đổi
+
+- **Đọc file dự án** nói rõ việc nó làm: file của dự án được đọc trên máy này ở mọi mức ngữ cảnh, cho danh sách **Skill & lệnh**, và chỉ gửi tới model từ mức Chuẩn trở lên.
+- Tự cải thiện gửi nguyên văn một prompt bắt đầu bằng lệnh không có trong danh sách của dự án (`/review …`, lệnh của riêng bạn), thay vì viết lại nó.
+- Sau một prompt mà chế độ AI để nguyên, mục trên thanh trạng thái hiện cảnh báo cho tới prompt kế tiếp được cải thiện.
+- Hộp xác nhận của một công tắc bắt đầu bằng **Rủi ro**, và khung hay danh sách còn nội dung bên dưới mép hiện **Còn nữa bên dưới**.
+- Danh sách chọn dùng chiều cao của cửa sổ, nên menu phong cách hiện đủ chín phong cách.
+- **Báo khi một lần cải thiện lâu chạy xong** cũng báo một lần chạy lâu bị lỗi, chỉ kèm thời gian.
+- Khi bật **Cải thiện xong gửi luôn**, Ctrl+Enter trên một kết quả đã gửi tới chính agent đó sẽ hỏi trước khi gửi lại.
+- **Xoá lịch sử**, **Xoá toàn bộ** và xoá một quy tắc cần bấm thêm lần thứ hai.
+- Yêu cầu bằng tiếng Tây Ban Nha, Bồ Đào Nha, Pháp hoặc Đức được nêu tên ngôn ngữ cho model, nên tiêu đề các mục giữ đúng ngôn ngữ đó; yêu cầu tiếng Anh có nhắc nhãn tiếng Việt nhận prompt tiếng Anh.
+
+### Sửa lỗi
+
+- **Gửi** không còn gõ vào agent đang hỏi bạn một câu hoặc xin quyền (Orca báo là đang chờ): nó đợi tới khi bạn bấm **Gõ vào, không nhấn Enter**, và gửi một bước cũng dừng lại.
+- Khi agent ở khung chat của Orca và có một shell đang mở, shell không còn tự được chọn làm nơi **Gửi** gõ vào.
+- Các dự án có workspace trùng tên, như "main", không còn dùng chung khung soạn, quy tắc dự án hay lịch sử.
+- Khi Orca không cho biết agent đang làm gì, **Gửi** gõ prompt vào mà không nhấn Enter.
+- Prompt khởi chạy dài hơn 4.096 ký tự bị từ chối kèm lời giải thích.
+- Ở mức Tối đa, file được chọn bởi chính model của lần chạy, và model đã tắt được bỏ qua.
+- Tự cải thiện ở chế độ AI mà không có model API nào để dùng sẽ báo điều đó trên thanh trạng thái.
+- Trong thanh bên rộng 219 px, thông báo agent đang chờ, bộ chọn **Gửi tới**, các bộ chọn trong Tuỳ chọn và hộp xác nhận đều hiện vừa, và không chữ nào nhỏ hơn 11 px.
+- Khi tắt **Tải danh sách model qua mạng**, danh sách model của Codex không còn cập nhật qua mạng.
+- Các câu tiếng Việt, tiếng Trung và tiếng Tây Ban Nha gọi mỗi thứ bằng một tên.
+
+### Bảo mật
+
+- API key đã lưu chỉ được gửi tới đúng địa chỉ nó được lưu cho.
+- **Exclude from code search** áp dụng cho mọi lần đọc dự án, kể cả tự cải thiện: file luật, README, spec hay manifest khớp mẫu không còn được đọc hay gửi.
+- File mà `.gitignore` liệt kê cũng bị loại khi tắt **Chạy git** hoặc khi thư mục không phải repository.
+- Thêm nhiều file bí mật không bao giờ được đọc (`.env` với mọi cách viết, khoá SSH, `.npmrc`, `.netrc`, kubeconfig, `*.tfvars`), kể cả khi bị đổi tên trong diff.
+- Bí mật không có dấu nháy trong file cấu hình, script và Dockerfile (`POSTGRES_PASSWORD: …`, `export API_TOKEN=…`) được che, cũng như file văn bản đính kèm và mục **Stack và lệnh**.
+- Ở mức Tối đa khi bỏ tick cây thư mục, không danh sách tên file nào được gửi tới model.
+
 ## [2.8.1] - 2026-11-15
 
 ### Sửa lỗi

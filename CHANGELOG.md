@@ -7,6 +7,51 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 2.0.0). Each version has a `vX.Y.Z` tag and a [GitHub release](https://github.com/cattfan/orca-enhance-prompt/releases).
 Translations: [Tiếng Việt](docs/changelog/CHANGELOG.vi.md), [中文](docs/changelog/CHANGELOG.zh-CN.md).
 
+## [2.9.0] - 2026-12-04
+
+### Added
+
+- **Skills & commands**: the panel finds the project's Agent Skills, slash commands, subagents and modular rules (under `.claude/`, `.agents/`, `.codex/`, `.gemini/` and `.cursor/rules`), its Spec Kit and OpenSpec specs and the names of its MCP servers, and offers them in a **/** menu. A command a prompt begins with stays in front of the rewritten text.
+- Quick-mode chips under the prompt box set the style in one press; **Feature spec (SDD)** sets the structure of a feature spec.
+- **Read personal skills**, off until you turn it on, adds the skills and commands of your home folder (`~/.claude`, `~/.agents`, `~/.codex`, `~/.gemini`).
+- A pencil on a rule's row in **Rules** rewords the rule in place; it keeps its place, its project and its switch.
+- **Copy what will be sent**, beside the context list's refresh button, copies the context exactly as a run sends it, masked and cut, so you can check it before a run.
+- While auto-enhance is on, the status bar item's tooltip says what it did with the last prompt, and when.
+
+### Changed
+
+- **Read project files** says what it does: the project's files are read on this machine at every context level, for **Skills & commands**, and sent to a model only from the Standard level up.
+- Auto-enhance sends a prompt that begins with a command it cannot find in the project's list (`/review …`, a command of your own) as you typed it, instead of rewriting it.
+- After a prompt that AI mode left unchanged, the status bar item shows a warning until the next prompt it enhances.
+- A switch's confirmation begins with **What can go wrong**, and a box or list with more below its edge says **More below**.
+- Pick lists take the window's height, so the style menu shows all nine styles.
+- **Notify when a long enhance finishes** also announces a long run that failed, with its time only.
+- With **Send right after enhancing** on, Ctrl+Enter on a result that already went to the same agent asks before sending it again.
+- **Clear history**, **Delete everything** and deleting a rule ask for a second press.
+- A request in Spanish, Portuguese, French or German is named to the model, so its section headings stay in that language; an English request that names Vietnamese labels gets an English prompt.
+
+### Fixed
+
+- Send no longer types into an agent that is asking you a question or for a permission (Orca reports it as waiting): it waits until you press **Type it without Enter**, and a one-step send holds back.
+- With an agent in Orca's chat view and a shell open, the shell is no longer picked by itself as the place Send types into.
+- Projects whose workspaces share a name, such as "main", no longer share a composer, project rules or history.
+- When Orca cannot say what an agent is doing, Send types the prompt without pressing Enter.
+- A launch prompt over 4,096 characters is refused with a message.
+- At the Max level, files are picked by the run's own model, and a switched-off model is passed over.
+- Auto-enhance in AI mode with no API model to use says so on the status bar.
+- In a 219 px sidebar, the notice for a waiting agent, the **Send to** picker, the Options pickers and the confirmations fit, and no text is smaller than 11 px.
+- With **Fetch model lists online** off, the Codex model list no longer refreshes online.
+- The Vietnamese, Chinese and Spanish texts call each thing by one name.
+
+### Security
+
+- A saved API key is sent only to the address it was saved for.
+- **Exclude from code search** applies to every read of a project, auto-enhance included: a rule file, README, spec or manifest it matches is no longer read or sent.
+- Files that `.gitignore` names stay out also with **Run git** off or outside a repository.
+- More secret files are never read (`.env` in every spelling, SSH keys, `.npmrc`, `.netrc`, kubeconfig, `*.tfvars`), also after a rename in the diff.
+- Unquoted secrets in configuration files, scripts and Dockerfiles (`POSTGRES_PASSWORD: …`, `export API_TOKEN=…`) are masked, and so are attached text files and the **Stack & commands** item.
+- At the Max level with the repository tree unticked, no list of file names goes to a model.
+
 ## [2.8.1] - 2026-11-15
 
 ### Fixed
@@ -649,6 +694,7 @@ Translations: [Tiếng Việt](docs/changelog/CHANGELOG.vi.md), [中文](docs/ch
 - Auto-enhance hook for prompts Orca sends to agents (rules or AI), toggled from the status bar.
 - Bracketed paste for multi-line prompts.
 
+[2.9.0]: https://github.com/cattfan/orca-enhance-prompt/releases/tag/v2.9.0
 [2.8.1]: https://github.com/cattfan/orca-enhance-prompt/releases/tag/v2.8.1
 [2.8.0]: https://github.com/cattfan/orca-enhance-prompt/releases/tag/v2.8.0
 [2.7.0]: https://github.com/cattfan/orca-enhance-prompt/releases/tag/v2.7.0
