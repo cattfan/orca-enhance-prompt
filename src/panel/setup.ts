@@ -28,7 +28,8 @@ import { notice, restoreSaved, say, tab } from './state.ts'
 export function wirePanel(): () => void {
   restoreSaved()
   const subscriptions = [
-    settings.onDidChange(() => void refreshDefaults()),
+    // A switch turned off elsewhere (Orca's Settings) loses its confirmation in the worker: read both again.
+    settings.onDidChange(() => void refreshDefaults().then(() => refreshConsents())),
     on('workspace.changed', () => void refreshTargets()),
     on('workspace.removed', ({ workspaceId, path }) => workspaceRemoved(workspaceId, path)),
     on('agent.status.changed', ({ terminalId, workspaceId }) => {

@@ -148,6 +148,68 @@ test('Claude Code list: cached per program version, fetched again after Claude C
   }
 })
 
+test('a saved key goes only to the address it was saved for when a model list is asked for', async () => {
+  const seen: { url: string; key: string }[] = []
+  globalThis.fetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
+    const headers = (init?.headers ?? {}) as Record<string, string>
+    seen.push({ url: String(url), key: headers.authorization ?? headers['x-api-key'] ?? '' })
+    return new Response(JSON.stringify({ data: [{ id: 'm1', created: 1 }] }), { status: 200 })
+  }) as typeof fetch
+  const host = mockHost({
+    settings: { allowEnvKeys: false },
+    storage: { models: { profiles: [{ id: 'oa', name: 'OpenAI', preset: 'openai', provider: 'openai', baseUrl: '', model: 'gpt-4.1-mini', maxTokens: 2000, enabled: true, command: '', args: '' }] } },
+    secrets: { 'apiKey.oa': 'crafted-saved-key' }
+  })
+  const worker = await mountWorker(main, { host })
+  // The edit form of the saved model: another provider is picked, then another address is typed and
+  // "Refresh model list" is pressed. Nothing was saved in either case.
+  await worker.request('models.catalog', { preset: 'deepseek', profileId: 'oa', baseUrl: 'https://api.deepseek.com/v1', provider: 'openai' })
+  await worker.request('models.catalog', { preset: 'custom', profileId: 'oa', baseUrl: 'https://llm.example.net/v1', provider: 'openai', refresh: true })
+  // A key typed in the form is the form's own, for the address the form holds.
+  await worker.request('models.catalog', { preset: 'custom', profileId: 'oa', baseUrl: 'https://llm.example.net/v1', apiKey: 'crafted-typed-key', refresh: true })
+  // The model's own address, written another way, still gets its key.
+  await worker.request('models.catalog', { preset: 'openai', profileId: 'oa', baseUrl: 'https://API.openai.com/v1/', refresh: true })
+  await worker.deactivate()
+  assert.deepEqual(seen, [
+    { url: 'https://api.deepseek.com/v1/models', key: '' },
+    { url: 'https://llm.example.net/v1/models', key: '' },
+    { url: 'https://llm.example.net/v1/models', key: 'Bearer crafted-typed-key' },
+    { url: 'https://api.openai.com/v1/models', key: 'Bearer crafted-saved-key' }
+  ])
+})
+
+test('an environment key of a saved model goes to no other address; a newly picked provider gets its own', async () => {
+  const previous = { openai: process.env.OPENAI_API_KEY, deepseek: process.env.DEEPSEEK_API_KEY }
+  process.env.OPENAI_API_KEY = 'crafted-env-openai'
+  process.env.DEEPSEEK_API_KEY = 'crafted-env-deepseek'
+  const seen: { url: string; key: string }[] = []
+  globalThis.fetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
+    seen.push({ url: String(url), key: ((init?.headers ?? {}) as Record<string, string>).authorization ?? '' })
+    return new Response(JSON.stringify({ data: [{ id: 'm1', created: 1 }] }), { status: 200 })
+  }) as typeof fetch
+  try {
+    const host = mockHost({
+      storage: { models: { profiles: [{ id: 'oa', name: 'OpenAI', preset: 'openai', provider: 'openai', baseUrl: '', model: 'gpt-4.1-mini', maxTokens: 2000, enabled: true, command: '', args: '' }] } }
+    })
+    const worker = await mountWorker(main, { host })
+    await worker.request('models.catalog', { preset: 'deepseek', profileId: 'oa', baseUrl: 'https://api.deepseek.com/v1' })
+    // The form still says OpenAI, with an address typed over it: the variable is the saved model's.
+    await worker.request('models.catalog', { preset: 'openai', profileId: 'oa', baseUrl: 'https://llm.example.net/v1', refresh: true })
+    await worker.request('models.catalog', { preset: 'openai', profileId: 'oa' })
+    await worker.deactivate()
+    assert.deepEqual(seen, [
+      { url: 'https://api.deepseek.com/v1/models', key: 'Bearer crafted-env-deepseek' },
+      { url: 'https://llm.example.net/v1/models', key: '' },
+      { url: 'https://api.openai.com/v1/models', key: 'Bearer crafted-env-openai' }
+    ])
+  } finally {
+    for (const [name, value] of [['OPENAI_API_KEY', previous.openai], ['DEEPSEEK_API_KEY', previous.deepseek]] as const) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  }
+})
+
 // Claude Code knows a new model (provider id table) before its /model menu table lists it.
 test('a model newer than the menu table (Fable 5.2) is listed first; older or restricted ids are not', async () => {
   const { newerThanMenu, parseProviderIds } = await import('./catalog.ts')

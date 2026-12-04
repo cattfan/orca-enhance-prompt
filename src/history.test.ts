@@ -101,10 +101,10 @@ test('the History tab: edits go through the worker, the search filters, and long
   // write from the panel; the second press of Clear ends the "press again" state.
   await removeEntry('h7')
   assert.deepEqual(requests, ['remove:h7'])
-  set(confirmClearHistory, true)
+  set(confirmClearHistory, 'history')
   await clearHistory()
   assert.deepEqual(requests, ['remove:h7', 'clear'])
-  assert.equal(read(confirmClearHistory), false)
+  assert.equal(read(confirmClearHistory), null)
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })

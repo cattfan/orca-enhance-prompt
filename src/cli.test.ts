@@ -1,8 +1,8 @@
 // The CLI provider with a stand-in CLI: a small Node script that reads stdin like `claude -p` does.
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { after } from 'node:test'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterEach, assert, mockHost, mountWorker, test } from 'orca/testing'
 import { cliArgs, NOT_THE_PROJECT, runCli } from './cli.ts'
 import * as main from './worker.ts'
@@ -62,6 +62,19 @@ test('a CLI is told that the folder it runs in is not the project (its model kno
   // input"): measured live, that sentence made one prompt in four say "no project files were provided".
   assert.match(NOT_THE_PROJECT, /The agent that receives your prompt works inside the user's project and can read all of it\.$/)
   assert.ok(!/all you know/i.test(NOT_THE_PROJECT))
+})
+
+test("a CLI model is started in an empty temporary folder of its own, not in the folder the worker runs in", async () => {
+  // A stand-in that answers with the folder it runs in and what that folder holds.
+  const where = join(dir, 'where.mjs').replace(/\\/g, '/')
+  writeFileSync(where, "import { readdirSync } from 'node:fs'\nprocess.stdin.resume()\nprocess.stdin.on('end', () => process.stdout.write(JSON.stringify({ cwd: process.cwd(), files: readdirSync(process.cwd()) })))\n")
+  const answer = JSON.parse(await runCli({ kind: 'custom-cli', command: node, model: '', customArgs: where }, 's', 'u')) as { cwd: string; files: string[] }
+  assert.match(basename(answer.cwd), /^enhance-prompt-/)
+  const key = (path: string) => path.replace(/\\/g, '/').toLowerCase()
+  assert.ok(!key(answer.cwd).startsWith(key(process.cwd())), answer.cwd + ' is inside the folder the tests run in')
+  assert.deepEqual(answer.files, [])
+  // The run is over: its folder is gone.
+  assert.ok(!existsSync(answer.cwd), answer.cwd + ' is still there')
 })
 
 test('runCli reports a sign-in failure and a missing binary', async () => {
@@ -129,11 +142,18 @@ test('a Claude Code profile on "CLI default" runs claude without --model', async
   await worker.deactivate()
 })
 
-/** A CLI that starts a grandchild node (like an npm .cmd shim does) and runs for 8 s. */
+/**
+ * A CLI that starts a grandchild node (like an npm .cmd shim does) and runs for 8 s. As it starts
+ * it writes down the folder it runs in (`<pid file>.cwd`) and its pid; if nothing stops it, it
+ * leaves `<pid file>.done` at its end.
+ */
 function slowCli(): { command: string; customArgs: string; pidFile: string } {
   const pidFile = join(dir, `pid-${Math.random().toString(36).slice(2)}.txt`).replace(/\\/g, '/')
   const slow = join(dir, 'slow.mjs').replace(/\\/g, '/')
-  writeFileSync(slow, `import { writeFileSync } from 'node:fs'\nwriteFileSync(process.argv[2], String(process.pid))\nsetTimeout(() => process.stdout.write('done'), 8000)\n`)
+  writeFileSync(
+    slow,
+    "import { writeFileSync } from 'node:fs'\nwriteFileSync(process.argv[2] + '.cwd', process.cwd())\nwriteFileSync(process.argv[2], String(process.pid))\nsetTimeout(() => {\n  writeFileSync(process.argv[2] + '.done', '')\n  process.stdout.write('done')\n}, 8000)\n"
+  )
   if (process.platform === 'win32') {
     const shim = join(dir, 'slow.cmd')
     writeFileSync(shim, `@"${node}" "${slow}" %*\r\n`)
@@ -142,6 +162,22 @@ function slowCli(): { command: string; customArgs: string; pidFile: string } {
   const shim = join(dir, 'slow.sh')
   writeFileSync(shim, `#!/bin/sh\n"${node}" "${slow}" "$@"\n`, { mode: 0o755 })
   return { command: shim, customArgs: pidFile, pidFile }
+}
+/** Whether the stand-in runs: its pid is written down. */
+const running = (pidFile: string) => existsSync(pidFile) && readFileSync(pidFile, 'utf8').length > 0
+/** Whether the stand-in got to its own end, 8 s after it started: a run that was stopped never does. */
+const ranToItsEnd = (pidFile: string) => existsSync(pidFile + '.done')
+/**
+ * A cancel that comes once the stand-in runs, however long this machine takes to start it (a fixed
+ * wait is too short on a busy one), and after 20 s whatever happened.
+ */
+function cancelOnceRunning(pidFile: string): AbortSignal {
+  const controller = new AbortController()
+  void (async () => {
+    for (let i = 0; i < 800 && !running(pidFile); i++) await new Promise((resolve) => setTimeout(resolve, 25))
+    controller.abort()
+  })()
+  return controller.signal
 }
 const alive = (pid: number) => {
   try {
@@ -156,35 +192,35 @@ async function gone(pid: number): Promise<boolean> {
   return !alive(pid)
 }
 async function pidFrom(file: string): Promise<number> {
-  const { readFileSync, existsSync } = await import('node:fs')
-  for (let i = 0; i < 50 && !existsSync(file); i++) await new Promise((resolve) => setTimeout(resolve, 50))
+  for (let i = 0; i < 50 && !running(file); i++) await new Promise((resolve) => setTimeout(resolve, 50))
   return Number(readFileSync(file, 'utf8'))
 }
 
+/** The stand-in was stopped: its process is gone, and not because it got to its own end. */
+async function stopped(pidFile: string): Promise<boolean> {
+  return (await gone(await pidFrom(pidFile))) && !ranToItsEnd(pidFile)
+}
+const answeredLate = 'the run was answered only when the CLI had ended by itself'
+
 test('cancelling runCli stops the whole CLI tree at once (shim .cmd/.sh launching node)', async () => {
   const cli = slowCli()
-  const controller = new AbortController()
-  setTimeout(() => controller.abort(), 600)
-  const started = Date.now()
-  await assert.rejects(runCli({ kind: 'custom-cli', model: '', ...cli }, 's', 'u', controller.signal), /cancelled or timed out/)
-  assert.ok(Date.now() - started < 3000, `settled after ${Date.now() - started} ms`)
-  assert.ok(await gone(await pidFrom(cli.pidFile)), 'the grandchild node is still running')
+  await assert.rejects(runCli({ kind: 'custom-cli', model: '', ...cli }, 's', 'u', cancelOnceRunning(cli.pidFile)), /cancelled or timed out/)
+  // "At once": the answer does not wait for the CLI's own end, however quick or slow the machine is.
+  assert.ok(!ranToItsEnd(cli.pidFile), answeredLate)
+  assert.ok(await stopped(cli.pidFile), 'the grandchild node is still running, or ran to its end')
 })
 
 test('cancelling runCli of an .exe (node itself) stops it too; a cancel before start starts nothing', async () => {
   const slow = join(dir, 'slow.mjs').replace(/\\/g, '/')
   slowCli()
   const pidFile = join(dir, 'exe-pid.txt').replace(/\\/g, '/')
-  const controller = new AbortController()
-  setTimeout(() => controller.abort(), 600)
-  const started = Date.now()
-  await assert.rejects(runCli({ kind: 'custom-cli', command: node, model: '', customArgs: `${slow} ${pidFile}` }, 's', 'u', controller.signal))
-  assert.ok(Date.now() - started < 3000)
-  assert.ok(await gone(await pidFrom(pidFile)))
+  await assert.rejects(runCli({ kind: 'custom-cli', command: node, model: '', customArgs: `${slow} ${pidFile}` }, 's', 'u', cancelOnceRunning(pidFile)))
+  assert.ok(!ranToItsEnd(pidFile), answeredLate)
+  assert.ok(await stopped(pidFile))
 
-  const { existsSync } = await import('node:fs')
   const never = join(dir, 'never-pid.txt').replace(/\\/g, '/')
   await assert.rejects(runCli({ kind: 'custom-cli', command: node, model: '', customArgs: `${slow} ${never}` }, 's', 'u', AbortSignal.abort()), /cancelled/)
+  // Nothing to wait for here: the check is that nothing comes.
   await new Promise((resolve) => setTimeout(resolve, 300))
   assert.ok(!existsSync(never), 'a process was started after the cancel')
 })
@@ -197,25 +233,19 @@ test('a cancel after the CLI already finished changes nothing; readCommand times
 
   const { readCommand } = await import('./cli.ts')
   const cli = slowCli()
-  const started = Date.now()
-  assert.equal(await readCommand(cli.command, [cli.pidFile], 600), null)
-  assert.ok(Date.now() - started < 3000, `settled after ${Date.now() - started} ms`)
-  assert.ok(await gone(await pidFrom(cli.pidFile)))
+  // 2 s: time for the stand-in to start on a busy machine, and well before its own end.
+  assert.equal(await readCommand(cli.command, [cli.pidFile], 2000), null)
+  assert.ok(!ranToItsEnd(cli.pidFile), answeredLate)
+  assert.ok(await stopped(cli.pidFile))
 })
 
 test('a cancelled CLI run leaves no working folder behind', async () => {
-  const { readdirSync } = await import('node:fs')
-  const folders = () => new Set(readdirSync(tmpdir()).filter((name) => name.startsWith('enhance-prompt-')))
-  const before = folders()
   const cli = slowCli()
-  const controller = new AbortController()
-  setTimeout(() => controller.abort(), 600)
-  await assert.rejects(runCli({ kind: 'custom-cli', model: '', ...cli }, 's', 'u', controller.signal))
-  let left: string[] = []
-  for (let i = 0; i < 40; i++) {
-    left = [...folders()].filter((name) => !before.has(name))
-    if (left.length === 0) break
-    await new Promise((resolve) => setTimeout(resolve, 100))
-  }
-  assert.deepEqual(left, [])
+  await assert.rejects(runCli({ kind: 'custom-cli', model: '', ...cli }, 's', 'u', cancelOnceRunning(cli.pidFile)))
+  // The stand-in wrote down the folder it ran in: this run's own, whatever other runs on this
+  // machine (another test file, a second suite, the installed plugin) are making beside it.
+  const folder = readFileSync(cli.pidFile + '.cwd', 'utf8')
+  assert.match(basename(folder), /^enhance-prompt-/)
+  for (let i = 0; i < 200 && existsSync(folder); i++) await new Promise((resolve) => setTimeout(resolve, 100))
+  assert.ok(!existsSync(folder), folder + ' is still there')
 })

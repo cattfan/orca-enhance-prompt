@@ -3,10 +3,15 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { after } from 'node:test'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { PluginPanelEvents } from 'orca'
 import { afterEach, assert, mockHost, mountWorker, test } from 'orca/testing'
 import { findFocusedWorkspace } from './context/index.ts'
 import { forgetTerminals, terminalsSaved } from './context/terminals.ts'
+import { PANEL_REQUEST_LIMIT_MS } from './protocol.ts'
 import * as main from './worker.ts'
+
+// The run limits as they ship, read before any test below puts its own short ones in.
+const SHIPPED_LIMITS = { ...main.RUN_LIMITS }
 
 // Every temporary folder a test makes is removed when the file's tests are done.
 const tempDirs: string[] = []
@@ -149,6 +154,59 @@ test('max level adds terminal output and AI-picked files', async () => {
   await worker.deactivate()
 })
 
+test('max level: the file picker asks the model picked for the run, or the "File picker model" when one is set', async () => {
+  const root = project()
+  const calls = stubFetch((call) => {
+    const system = (call.body.messages as { content: string }[])[0].content
+    return openaiAnswer(system.startsWith('You pick source files') ? '["src/index.ts"]' : 'done')
+  })
+  const profiles = [profile('cloud', 'openai'), profile('local', 'ollama', { baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5-coder' }), profile('picker', 'groq')]
+  const secrets = { 'apiKey.cloud': 'k', 'apiKey.picker': 'g' }
+  const run = async (selectorProfileId: string | null) => {
+    calls.length = 0
+    const host = mockHost({ storage: { models: { profiles, selectorProfileId } }, secrets, settings: { fallbackEnabled: false }, results: hostFor(root) })
+    const worker = await mountWorker(main, { host })
+    await worker.request('prompt.enhance', { prompt: 'make the tests pass', level: 'max', profileId: 'local', model: 'crafted-model' })
+    await worker.deactivate()
+    return calls.map((call) => `${new URL(call.url).host} ${String(call.body.model)}`)
+  }
+  // One model picked in the composer, fallback off: the prompt and the file list go to that model only.
+  assert.deepEqual(await run(null), ['localhost:11434 crafted-model', 'localhost:11434 crafted-model'])
+  // A "File picker model" in the Models tab is the person's own choice of another model for that step.
+  assert.deepEqual(await run('picker'), ['api.groq.com llama-3.3-70b-versatile', 'localhost:11434 crafted-model'])
+})
+
+test('max level: the step of the file picker names the model that is asked for the files, while it waits and when it is done', async () => {
+  const root = project()
+  let pickerFails = false
+  stubFetch((call) => {
+    const system = (call.body.messages as { content: string }[])[0].content
+    if (!system.startsWith('You pick source files')) return openaiAnswer('done')
+    return pickerFails ? httpError(500, 'down') : openaiAnswer('["src/index.ts"]')
+  })
+  const profiles = [profile('local', 'ollama', { baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5-coder' }), profile('picker', 'groq')]
+  /** The lines the picker's step went through in a run, each once: its status and what stands after its label. */
+  const pickLines = async (selectorProfileId: string | null) => {
+    const host = mockHost({ storage: { models: { profiles, selectorProfileId } }, secrets: { 'apiKey.picker': 'g' }, settings: { fallbackEnabled: false }, results: hostFor(root) })
+    const worker = await mountWorker(main, { host })
+    const answer = await worker.request('prompt.enhance', { prompt: 'make the tests pass', level: 'max', profileId: 'local', runId: 'r-pick' })
+    await worker.deactivate()
+    const steps = worker.posts.filter((post) => post.event === 'enhance.progress').map((post) => (post.payload as PluginPanelEvents['enhance.progress']).steps.find((step) => step.key === 'pick'))
+    return { lines: [...new Set(steps.map((step) => `${step?.status} ${step?.detail ?? ''}`.trim()))], notes: answer.notes.map((note) => note.code) }
+  }
+  // The "File picker model" of the Models tab gets the prompt and the file list: its step says so,
+  // from the moment it is asked.
+  const named = 'picker · llama-3.3-70b-versatile'
+  assert.deepEqual((await pickLines('picker')).lines, ['pending', 'running', `running ${named}`, `done ${named}`])
+  // None set: the model of the run is asked, and named.
+  assert.deepEqual((await pickLines(null)).lines, ['pending', 'running', 'running local · qwen2.5-coder', 'done local · qwen2.5-coder'])
+  // A picker that fails was asked all the same: the skipped step keeps its name.
+  pickerFails = true
+  const failed = await pickLines('picker')
+  assert.deepEqual(failed.lines, ['pending', 'running', `running ${named}`, `skipped ${named}`])
+  assert.ok(failed.notes.includes('note.picker_skipped'), failed.notes.join(','))
+})
+
 test('falls back to the next model and reports attempts', async () => {
   const calls = stubFetch((call) => (call.url.includes('openai.com') ? httpError(429, 'Rate limit') : { content: [{ type: 'text', text: 'From Claude.' }] }))
   const host = mockHost({
@@ -199,6 +257,27 @@ test('skips a model without a key and uses a chosen profile first', async () => 
   } finally {
     if (previous !== undefined) process.env.OPENAI_API_KEY = previous
   }
+})
+
+test('a model switched off in the Models tab is not called, also when the composer still holds it as the picked one', async () => {
+  const calls = stubFetch(() => openaiAnswer('fine'))
+  const off = { enabled: false }
+  const host = mockHost({
+    storage: { models: { profiles: [profile('paid', 'openai', off), profile('free', 'groq'), profile('picker', 'anthropic', off)], selectorProfileId: 'picker' } },
+    secrets: { 'apiKey.paid': 'p', 'apiKey.free': 'f', 'apiKey.picker': 'a' },
+    results: hostFor(project())
+  })
+  const worker = await mountWorker(main, { host })
+  // The composer still names the switched-off model (its picker shows "Auto" for it).
+  const answer = await worker.request('prompt.enhance', { prompt: 'abc def', level: 'off', profileId: 'paid', model: 'crafted-model' })
+  assert.equal(answer.profileName, 'free')
+  // Nor does a switched-off "File picker model" pick files at Max.
+  await worker.request('prompt.enhance', { prompt: 'make the tests pass', level: 'max', profileId: 'paid' })
+  assert.deepEqual([...new Set(calls.map((call) => `${new URL(call.url).host} ${String(call.body.model)}`))], ['api.groq.com llama-3.3-70b-versatile'])
+  // "Test" in the Models tab still asks the model it is pressed on, switched off or not.
+  assert.equal((await worker.request('models.test', { id: 'paid' })).ok, true)
+  assert.ok(calls.at(-1)!.url.startsWith('https://api.openai.com'))
+  await worker.deactivate()
 })
 
 test('model profiles: add with key, reorder, roles, delete', async () => {
@@ -273,10 +352,37 @@ test('auto-enhance hook: off passes, rules appends, AI rewrites with the hook mo
   await ai.deactivate()
 })
 
+test('a prompt that is only a command goes out as it came: no model is asked, in a run or by auto-enhance', async () => {
+  const calls = stubFetch(() => openaiAnswer('Implement every open task, then run the whole suite.'))
+  const host = mockHost({
+    settings: { autoEnhanceMode: 'ai' },
+    storage: { models: { profiles: [profile('main', 'openai')] } },
+    secrets: { 'apiKey.main': 'k' },
+    results: hostFor(null)
+  })
+  const worker = await mountWorker(main, { host })
+  // A command the plugin knows, one it does not, and a skill.
+  for (const prompt of ['/speckit.implement', '/compact', '$deploy-preview']) {
+    const run = await worker.request('prompt.enhance', { prompt: ` ${prompt} `, level: 'off' })
+    assert.deepEqual([run.enhanced, run.attempts, run.notes], [prompt, [], [{ code: 'note.command_only' }]])
+    const event = { agent: 'claude', terminalId: 't1', prompt, inputKind: 'launch' as const }
+    assert.deepEqual(await worker.hooks.fire('agent.prompt.before', event), { kind: 'continue', event })
+  }
+  assert.equal(calls.length, 0, 'a model was asked to write the arguments of a command that had none')
+  // Nothing was enhanced, so nothing is kept.
+  assert.equal(host.data().storage.history, undefined)
+  // A command with a request after it is rewritten as before, the command kept in front.
+  const withRequest = await worker.request('prompt.enhance', { prompt: '/speckit.implement the login tasks only', level: 'off' })
+  assert.equal(withRequest.enhanced, '/speckit.implement Implement every open task, then run the whole suite.')
+  assert.equal(calls.length, 1)
+  await worker.deactivate()
+})
+
 test('the status bar says Enhance: On or Off under the plugin\'s lightbulb; which kind of auto-enhance is on is in the tooltip', async () => {
   type Shown = { id: string; text: string; icon: string; tone: string; tooltip: string; visible: boolean }
   const settled = () => new Promise((resolve) => setTimeout(resolve, 30))
-  const host = mockHost({ settings: { uiLanguage: 'vi' }, results: { 'statusBar.update': { ok: true } } })
+  const models = { models: { profiles: [profile('main', 'openai')] } }
+  const host = mockHost({ settings: { uiLanguage: 'vi' }, storage: models, results: { 'statusBar.update': { ok: true } } })
   const shown = () => host.callsOf('statusBar.update').at(-1) as Shown
   const worker = await mountWorker(main, { host })
   await settled()
@@ -300,7 +406,7 @@ test('the status bar says Enhance: On or Off under the plugin\'s lightbulb; whic
   await worker.deactivate()
 
   // Icon only: no text. An English panel: the same words, an English tooltip.
-  const iconOnly = mockHost({ settings: { statusBarItem: 'icon', autoEnhanceMode: 'ai' }, results: { 'statusBar.update': { ok: true } } })
+  const iconOnly = mockHost({ settings: { statusBarItem: 'icon', autoEnhanceMode: 'ai' }, storage: models, results: { 'statusBar.update': { ok: true } } })
   const second = await mountWorker(main, { host: iconOnly })
   await settled()
   const last = iconOnly.callsOf('statusBar.update').at(-1) as Shown
@@ -320,11 +426,61 @@ test('cycle command switches auto-enhance mode', async () => {
   assert.equal(await worker.command('auto-enhance.off'), 'Auto-enhance is off.')
   await worker.deactivate()
   // Orca shows a command's answer: it is in the panel's language, like the status bar's tooltip.
-  const vietnamese = await mountWorker(main, { host: mockHost({ settings: { uiLanguage: 'vi' }, results: { 'statusBar.update': { ok: true } } }) })
+  const vietnamese = await mountWorker(main, { host: mockHost({ settings: { uiLanguage: 'vi' }, storage: { models: { profiles: [profile('main', 'openai')] } }, results: { 'statusBar.update': { ok: true } } }) })
   assert.equal(await vietnamese.command('auto-enhance.ai'), 'Tự cải thiện đang bật (AI).')
   assert.equal(await vietnamese.command('status-bar.toggle'), 'Đã ẩn mục trên thanh trạng thái.')
   assert.equal(await vietnamese.command('status-bar.toggle'), 'Đã hiện mục trên thanh trạng thái.')
   await vietnamese.deactivate()
+})
+
+test('"Auto-enhance with AI" with no model it can ask says so: the command\'s answer, the tooltip and the tone of the status bar item', async () => {
+  type Shown = { text: string; tone: string; tooltip: string }
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 30))
+  // A first set-up: the subscription CLI the plugin found by itself, which is too slow for the hook's 2 s.
+  const host = mockHost({
+    settings: { allowEnvKeys: false },
+    storage: { models: { profiles: [profile('claude', 'claude-code', { provider: 'cli' })] } },
+    results: { 'statusBar.update': { ok: true } }
+  })
+  const shown = () => host.callsOf('statusBar.update').at(-1) as Shown
+  const worker = await mountWorker(main, { host })
+  const sentence = 'Auto-enhance (AI) is on, but has no API model to use: add one in the Models tab, or use Rules.'
+  assert.equal(await worker.command('auto-enhance.ai'), sentence)
+  assert.deepEqual([shown().text, shown().tone], ['Enhance: On', 'warning'])
+  assert.ok(shown().tooltip.includes(`\n${sentence} Change it under the panel's gear icon or in the command palette.\n`), shown().tooltip)
+  // Rules need no model.
+  assert.equal(await worker.command('auto-enhance.rules'), 'Auto-enhance is on (rules).')
+  assert.equal(shown().tone, 'accent')
+  assert.equal(await worker.command('auto-enhance.cycle'), sentence)
+  // An API model is added in the Models tab: the item follows without another command.
+  await worker.request('models.save', { name: 'Groq', preset: 'groq', provider: 'openai', baseUrl: '', model: '', maxTokens: 2000, enabled: true, apiKey: 'crafted' })
+  await settled()
+  assert.equal(shown().tone, 'accent')
+  assert.match(shown().tooltip, /\nAuto-enhance is on \(AI\)\. Change it under/)
+  await worker.deactivate()
+
+  // In the panel's language, like the other answers.
+  const vietnamese = await mountWorker(main, { host: mockHost({ settings: { uiLanguage: 'vi', allowEnvKeys: false }, results: { 'statusBar.update': { ok: true } } }) })
+  assert.equal(await vietnamese.command('auto-enhance.ai'), 'Tự cải thiện (AI) đang bật nhưng không có model API nào để dùng: thêm một model trong tab Model, hoặc dùng Luật.')
+  await vietnamese.deactivate()
+})
+
+test("the worker's own words take the plugin's name from BRAND: it is typed by hand nowhere in the worker", async () => {
+  const { readFileSync } = await import('node:fs')
+  const { BRAND } = await import('./brand.ts')
+  const typed = readFileSync(new URL('./worker.ts', import.meta.url), 'utf8')
+    .split('\n')
+    .filter((line) => line.includes(BRAND))
+  assert.deepEqual(typed, [])
+  // The tooltip of the status bar item names it twice in every language: the tab to open, and where the settings are.
+  for (const uiLanguage of ['en', 'es', 'vi', 'zh']) {
+    const host = mockHost({ settings: { uiLanguage }, results: { 'statusBar.update': { ok: true } } })
+    const worker = await mountWorker(main, { host })
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    const { tooltip } = host.callsOf('statusBar.update').at(-1) as { tooltip: string }
+    assert.equal(tooltip.split(BRAND).length - 1, 2, `${uiLanguage}: ${tooltip}`)
+    await worker.deactivate()
+  }
 })
 
 test('with the panel\'s language on Auto, the worker speaks Orca\'s language once a panel has told it which', async () => {
@@ -422,6 +578,25 @@ test('editing a profile from its card keeps "follow the preset" (no preset value
   await worker.deactivate()
 })
 
+test('the progress event is declared with everything the worker sends in it', () => {
+  // Checked when the types are (npx tsc -p .): a step's counted share and the time it started are
+  // part of the event as src/protocol.ts declares it. The worker sends both and the panel reads both.
+  const event: PluginPanelEvents['enhance.progress'] = { runId: 'r1', startedAt: 1, steps: [{ key: 'model', status: 'running', fraction: 0.5, startedAt: 1 }] }
+  assert.deepEqual(Object.keys(event.steps[0]), ['key', 'status', 'fraction', 'startedAt'])
+})
+
+test('the run limits that ship fit inside the time a panel request may wait', () => {
+  // Orca ends a panel's request at this limit, and an answer that comes after it is lost. So a run
+  // that must answer in one request, and one wait for a run the panel keeps asking about, both end
+  // before it: with a longer one, every long run would end in a time-out instead of going on.
+  assert.ok(SHIPPED_LIMITS.budgetMs < PANEL_REQUEST_LIMIT_MS, `budgetMs ${SHIPPED_LIMITS.budgetMs} against ${PANEL_REQUEST_LIMIT_MS}`)
+  assert.ok(SHIPPED_LIMITS.sliceMs < PANEL_REQUEST_LIMIT_MS, `sliceMs ${SHIPPED_LIMITS.sliceMs} against ${PANEL_REQUEST_LIMIT_MS}`)
+  // A run the panel keeps asking about may take longer than one wait, or asking again would be for nothing.
+  assert.ok(SHIPPED_LIMITS.totalMs > SHIPPED_LIMITS.sliceMs)
+  // The tests that shorten the limits put them back.
+  assert.deepEqual({ ...main.RUN_LIMITS }, SHIPPED_LIMITS)
+})
+
 test('a panel run answers within its budget even when every model of the chain hangs', async () => {
   const saved = main.RUN_LIMITS.budgetMs
   main.RUN_LIMITS.budgetMs = 400
@@ -440,6 +615,37 @@ test('a panel run answers within its budget even when every model of the chain h
     await assert.rejects(worker.request('prompt.enhance', { prompt: 'fix it', level: 'off' }))
     assert.ok(Date.now() - started < 3000, `took ${Date.now() - started} ms`)
     assert.equal(host.data().storage.history, undefined)
+  } finally {
+    main.RUN_LIMITS.budgetMs = saved
+    await worker.deactivate()
+  }
+})
+
+test('the last model that can run may use the rest of the run, also when a profile without a key comes after it', async () => {
+  const saved = main.RUN_LIMITS.budgetMs
+  main.RUN_LIMITS.budgetMs = 3000
+  let stopped = 0
+  // The model needs 0.5 s, one model gets 0.2 s, and the run has 3 s.
+  globalThis.fetch = ((_url: RequestInfo | URL, init?: RequestInit) =>
+    new Promise((resolve, reject) => {
+      const timer = setTimeout(() => resolve(new Response(JSON.stringify(openaiAnswer('a slow answer')), { status: 200 })), 500)
+      init?.signal?.addEventListener('abort', () => {
+        clearTimeout(timer)
+        stopped += 1
+        reject(new DOMException('aborted', 'AbortError'))
+      })
+    })) as typeof fetch
+  const host = mockHost({
+    // "nokey" is enabled and can never run: it is no model to keep time for.
+    storage: { models: { profiles: [profile('slow', 'openai'), profile('nokey', 'groq')] } },
+    secrets: { 'apiKey.slow': 'k1' },
+    // No key from the environment of the machine the test runs on.
+    settings: { timeoutSeconds: 0.2, fallbackEnabled: true, allowEnvKeys: false }
+  })
+  const worker = await mountWorker(main, { host })
+  try {
+    const answer = await worker.request('prompt.enhance', { prompt: 'fix it', level: 'off' })
+    assert.deepEqual([answer.enhanced, stopped], ['a slow answer', 0])
   } finally {
     main.RUN_LIMITS.budgetMs = saved
     await worker.deactivate()
@@ -759,6 +965,53 @@ test('several projects named "main": a newer Orca names the focused workspace it
   assert.equal(await findFocusedWorkspace(orca, focus('identity:wt2:local:9999')), null)
   await terminalsSaved()
   await forgetTerminals(orca)
+})
+
+test('a workspace list that Orca cut short, or that lacks the workspace Orca names as the focus, is not searched by name: the one listed "main" is not taken for the focused one', async () => {
+  const shop = project()
+  writeFileSync(join(shop, 'AGENTS.md'), '# Rules\nSHOP-ONLY: deploy by hand.')
+  const calls = stubFetch(() => openaiAnswer('ok'))
+  // The focused "main" is another project. `named`: the id a newer Orca gives the focus.
+  const look = async (list: { truncated: boolean }, named: string | null, known: Record<string, string> = {}, event?: string) => {
+    const host = mockHost({
+      storage: { models: { profiles: [profile('one', 'openai')] } },
+      secrets: { 'apiKey.one': 'k' },
+      results: {
+        'workspace.readContext': { ...(named ? { workspaceId: named } : {}), branch: 'main', displayName: 'main', terminals: [{ id: 'term_other', title: 'Claude' }] },
+        'workspace.list': { workspaces: [{ id: 'identity:wt2:local:1111', kind: 'worktree', name: 'main', project: 'Shop', path: listedPath(shop), branch: 'main', hostId: 'local' }], ...list },
+        'agents.list': { agents: [] }
+      }
+    })
+    const worker = await mountWorker(main, { host })
+    if (event) await worker.emit('agent.status.changed', { workspaceId: event, paneKey: 'p', terminalId: 'term_other', state: 'waiting', receivedAt: Date.now() })
+    const answer = await worker.request('targets.list', { known })
+    // A run names the workspace as the panel knows it by then, as the panel does.
+    const run = await worker.request('prompt.enhance', { prompt: 'fix it', level: 'standard', ...(answer.workspaceId ? { workspaceId: answer.workspaceId } : {}) })
+    await worker.deactivate()
+    await terminalsSaved()
+    await forgetTerminals()
+    return {
+      workspaceId: answer.workspaceId ?? null,
+      project: answer.project ?? null,
+      readShop: /SHOP-ONLY/.test(JSON.stringify(calls.at(-1)?.body)),
+      unknown: run.notes.some((note: { code: string }) => note.code === 'note.workspace_unknown')
+    }
+  }
+  const nothing = { workspaceId: null, project: null, readShop: false, unknown: true }
+  const theShop = { workspaceId: 'identity:wt2:local:1111', project: 'Shop', readShop: true, unknown: false }
+  // A whole list with one "main" on "main" and nothing else to go by: that one it is, as before.
+  assert.deepEqual(await look({ truncated: false }, null), theShop)
+  // A list cut short need not hold the focused workspace: its only "main" proves nothing.
+  assert.deepEqual(await look({ truncated: true }, null), nothing)
+  // Orca names the focus by an id no listed workspace has: it is none of them, in a whole list too.
+  assert.deepEqual(await look({ truncated: true }, 'identity:wt2:local:9999'), nothing)
+  assert.deepEqual(await look({ truncated: false }, 'identity:wt2:local:9999'), nothing)
+  assert.deepEqual(await look({ truncated: false }, 'repo-other::C:/work/another'), nothing)
+  // What says which workspace it is still does in a list cut short: Orca's id for the focus, its
+  // word on the terminal (an agent event), and the folder the person picked.
+  assert.deepEqual(await look({ truncated: true }, 'identity:wt2:local:1111'), theShop)
+  assert.deepEqual(await look({ truncated: true }, null, {}, `repo-shop::${shop}`), theShop)
+  assert.deepEqual(await look({ truncated: true }, null, { term_other: 'identity:wt2:local:1111' }), theShop)
 })
 
 test('auto-enhance takes the rules and the name of the project its prompt goes to, not of the one in focus', async () => {

@@ -3,11 +3,12 @@
 // into an agent, so what matters most here is every case in which it must not.
 import { Button, read, set } from 'orca'
 import { assert, mockHost, mount, test, type MockHost } from 'orca/testing'
-import { clearData, enhanceAndSend, enhanceOrSend, exportHistory, savePrompt, sendsAfterEnhance, setSendAfterEnhance } from './panel/actions.ts'
-import { draft, historyFilter, notice, put, result, sendAfterEnhance, target, type Target } from './panel/state.ts'
+import { cancel, clearData, enhanceAndSend, enhanceNow, enhanceOrSend, exportHistory, savePrompt, sendsAfterEnhance, setSendAfterEnhance } from './panel/actions.ts'
+import { draft, historyFilter, notice, put, result, run, sendAfterEnhance, target, type Target } from './panel/state.ts'
 import { closePanel, wirePanel } from './panel/setup.ts'
+import { dictionaries } from './i18n.ts'
 import { mountPanel } from './panel/testing.ts'
-import { DISCLOSURES, exportName, fenced, historyMarkdown, SEND_AFTER_ROW, stamp, switchRow } from './panel/view.ts'
+import { DISCLOSURES, exportName, fenced, historyMarkdown, runSendLine, SEND_AFTER_ROW, sendLine, stamp, switchRow } from './panel/view.ts'
 import { PRESETS } from './presets.ts'
 import type { HistoryEntry } from './history.ts'
 
@@ -215,7 +216,7 @@ test('the one-step send needs "Send to terminals", sends nothing after a failed 
 test('the one-step send stops when the person stops it after the model has answered, and with no project at all', async () => {
   const { view, sent, world } = await panel()
   setSendAfterEnhance(true)
-  const { cancel, refreshTargets } = await import('./panel/actions.ts')
+  const { refreshTargets } = await import('./panel/actions.ts')
 
   // The switch is turned off while the model writes: the run ends as a plain enhance, with no note.
   world.during = () => setSendAfterEnhance(false)
@@ -260,6 +261,122 @@ test('the one-step send stops when the person stops it after the model has answe
   await view.unmount()
 })
 
+test('a second Ctrl+Enter while the model writes leaves the one-step run its cancel: stopped after the answer, nothing goes out', async () => {
+  const sent: { terminalId: string; text: string }[] = []
+  const place = { targets: [agent('waiting')], workspace: 'main', project: 'Shop', workspaceId: 'w1' }
+  let release: (() => void) | null = null
+  let answered = false
+  let listedAfter = 0
+  let releaseList: () => void = () => undefined
+  const host = mockHost({
+    requests: {
+      'models.get': models,
+      // After the model's answer the terminals are read again: that read waits here, so the cancel falls in it.
+      'targets.list': async () => {
+        if (answered) {
+          listedAfter += 1
+          await new Promise<void>((resolve) => (releaseList = resolve))
+        }
+        return place
+      },
+      'prompt.enhance': (input) =>
+        new Promise((resolve) => {
+          release = () => {
+            answered = true
+            resolve(answer(`Better: ${input.prompt}`))
+          }
+        }),
+      'prompt.send': (input) => {
+        sent.push({ terminalId: input.terminalId, text: input.text })
+        return { accepted: true }
+      }
+    }
+  })
+  const view = await mountPanel(host)
+  const until = async (check: () => boolean) => {
+    for (let i = 0; i < 200 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 5))
+    assert.ok(check(), 'timed out waiting')
+  }
+  setSendAfterEnhance(true)
+  put(draft, 'fix the login page')
+  put(result, '')
+  const first = enhanceAndSend()
+  await until(() => release !== null)
+  // The key repeats, or is pressed twice: Ctrl+Enter again while the model writes. It starts nothing.
+  await enhanceOrSend()
+  release!()
+  await until(() => listedAfter > 0)
+  // Cancel, or the panel closing (closePanel calls cancel): nothing may go out now.
+  cancel()
+  releaseList()
+  await first
+  assert.deepEqual(sent, [], 'the second press dropped the cancel flag of the run, and the unread prompt went out after Cancel')
+  assert.equal(read(result), 'Better: fix the login page')
+  assert.deepEqual(view.errors, [])
+  set(sendAfterEnhance, false)
+  await view.unmount()
+})
+
+test('what became of the result stays on its card once the notice is gone: sent and where, or held back and why, until the text changes or the next run', async () => {
+  const { view, sent, world } = await panel()
+  setSendAfterEnhance(true)
+  // Sent by the one-step run. The notice is shown once and emptied (web/src/common.tsx); the line stays.
+  await enhanceAndSend()
+  assert.equal(sent.length, 1)
+  set(notice, null)
+  assert.deepEqual([sendLine()?.tone, sendLine()?.text.replace(/^\d\d:\d\d · /, '')], ['success', 'Sent to Claude · waiting.'])
+  assert.match(sendLine()?.text ?? '', /^\d\d:\d\d · /)
+  // Held back: the same picture a moment later, were it not for the line, which gives the reason.
+  world.during = () => {
+    // A new run speaks for itself: the line of the result before it is gone while it writes.
+    assert.equal(sendLine(), null)
+    world.place = { ...world.place, targets: [agent('blocked')] }
+  }
+  put(draft, 'fix the signup page')
+  await enhanceAndSend()
+  assert.equal(sent.length, 1)
+  set(notice, null)
+  assert.deepEqual([sendLine()?.tone, sendLine()?.text.replace(/^\d\d:\d\d · /, '')], ['warning', 'Not sent by itself. Claude is waiting for an answer from you.'])
+  // The box is edited: it holds another text now, about which nothing is known.
+  put(result, `${read(result)} (edited)`)
+  assert.equal(sendLine(), null)
+  // Sent by hand, as it reads now.
+  world.place = { ...world.place, targets: [agent('waiting')] }
+  world.during = () => undefined
+  const { refreshTargets, send } = await import('./panel/actions.ts')
+  await refreshTargets()
+  await send(read(result))
+  assert.equal(sent.at(-1)?.text, 'Better: fix the signup page (edited)')
+  set(notice, null)
+  assert.equal(sendLine()?.tone, 'success')
+  assert.deepEqual(view.errors, [])
+  set(sendAfterEnhance, false)
+  await view.unmount()
+})
+
+test('a one-step run says on its card that the answer goes to the agent unread, and to which one; a plain run says nothing', async () => {
+  const { view, sent, world } = await panel()
+  const seen: (string | null)[] = []
+  world.during = () => {
+    const current = read(run)
+    seen.push(current ? runSendLine(current) : 'no run')
+  }
+  // A plain run (Enter): its card is about the writing only.
+  await enhanceNow()
+  // The same press with "Send right after enhancing" on: the card says what the end of this run does.
+  setSendAfterEnhance(true)
+  put(draft, 'fix the signup page')
+  await enhanceAndSend()
+  assert.deepEqual(seen, [null, 'When it is done, it goes to Claude unread.'], 'the card of a one-step run is the card of a plain run')
+  assert.equal(sent.length, 1)
+  // Over: the line was about the run in flight (what became of the result is on the result card).
+  const ended = read(run)
+  assert.equal(ended ? runSendLine(ended) : 'no run', null)
+  assert.deepEqual(view.errors, [])
+  set(sendAfterEnhance, false)
+  await view.unmount()
+})
+
 test('the one-step send goes to an idle agent Orca lists without its kind, and never to a row that is no agent', async () => {
   const { view, sent, world } = await panel()
   setSendAfterEnhance(true)
@@ -290,8 +407,81 @@ test("the one-step send holds back where only Orca's chat runs, and says why", a
   await refreshTargets()
   await enhanceAndSend()
   assert.deepEqual(sent, [])
-  assert.equal(read(notice)?.text, 'Not sent by itself. Orca does not let plugins type into its chat. Read the prompt and send it yourself.')
+  assert.equal(read(notice)?.text, "Not sent by itself. Orca does not let plugins type into its chat. Read the prompt, then copy it into Orca's chat.")
   assert.equal(read(result), 'Better: fix the login page')
+  assert.deepEqual(view.errors, [])
+  set(sendAfterEnhance, false)
+  await view.unmount()
+})
+
+test('with no terminal picked when the run began, the one-step run says so, and what can be done then: copy, or send once one is picked', async () => {
+  const { view, sent, world } = await panel()
+  setSendAfterEnhance(true)
+  const { refreshTargets } = await import('./panel/actions.ts')
+  // A workspace with no terminal: nothing is picked, and Send under the result is grey.
+  world.place = { ...world.place, targets: [] }
+  await refreshTargets()
+  assert.equal(read(target), null)
+  await enhanceAndSend()
+  assert.deepEqual(sent, [])
+  assert.equal(read(notice)?.tone, 'warning')
+  // Not "the terminal picked when you started is closed": none was. Not "send it yourself" alone: Send is grey.
+  assert.equal(read(notice)?.text, 'Not sent by itself. No terminal was picked when you started. Read the prompt, then copy it, or send it once a terminal is picked.')
+  assert.match(sendLine()?.text ?? '', /Not sent by itself\. No terminal was picked when you started\.$/)
+  assert.equal(read(result), 'Better: fix the login page')
+
+  // A terminal that opens while the model writes was not picked at the start either: nothing goes to it unread.
+  world.during = () => {
+    world.place = { ...world.place, targets: [agent('waiting', 't5')] }
+  }
+  put(draft, 'fix it (a terminal opened)')
+  await enhanceAndSend()
+  assert.deepEqual(sent, [])
+  assert.match(read(notice)?.text ?? '', /No terminal was picked when you started\./)
+  assert.deepEqual(view.errors, [])
+  set(sendAfterEnhance, false)
+  await view.unmount()
+})
+
+test('the one-step send holds back when the result box was edited after the answer came: what would go out is no longer what the box shows', async () => {
+  const { view, sent, world } = await panel()
+  setSendAfterEnhance(true)
+  // The answer is in the box, and the terminals are being read again before the send: in that
+  // moment the person changes the result. The request in the composer stays as it was.
+  world.listed = () => {
+    if (read(result) === 'Better: fix the login page') put(result, 'Better: fix the login page, and nothing else')
+  }
+  await enhanceAndSend()
+  assert.equal(world.runs, 1)
+  assert.equal(read(draft), 'fix the login page')
+  // Neither text goes out: not the run's answer, which the box no longer shows, nor the edited one, which is not the run's.
+  assert.deepEqual(sent, [])
+  assert.equal(read(notice)?.tone, 'warning')
+  assert.equal(read(notice)?.text, 'Not sent by itself. The text changed while it ran. Read the prompt and send it yourself.')
+  // The edit is kept: the box is not put back to the answer.
+  assert.equal(read(result), 'Better: fix the login page, and nothing else')
+  assert.deepEqual(view.errors, [])
+  set(sendAfterEnhance, false)
+  await view.unmount()
+})
+
+test("held back where only Orca's chat runs, the notice says to copy the prompt into the chat: nothing there can send it", async () => {
+  const { view, world } = await panel()
+  setSendAfterEnhance(true)
+  const { refreshTargets } = await import('./panel/actions.ts')
+  world.place = { ...world.place, targets: [], chats: [{ agent: 'claude', state: 'waiting' }] }
+  await refreshTargets()
+  await enhanceAndSend()
+  // The result's own row offers Copy here, not Send (web/src/enhance.tsx).
+  const advice = "Read the prompt, then copy it into Orca's chat."
+  assert.equal(read(notice)?.text, `Not sent by itself. Orca does not let plugins type into its chat. ${advice}`)
+  for (const [lang, dict] of Object.entries(dictionaries)) assert.ok((dict as Record<string, string>)[advice], `${lang} has no words for it`)
+  // Held back for another reason, with a terminal to send to: the advice is to send it.
+  world.place = { ...world.place, targets: [agent('working')], chats: [] }
+  await refreshTargets()
+  put(draft, 'fix the signup page')
+  await enhanceAndSend()
+  assert.match(read(notice)?.text ?? '', /is still working\. Read the prompt and send it yourself\.$/)
   assert.deepEqual(view.errors, [])
   set(sendAfterEnhance, false)
   await view.unmount()

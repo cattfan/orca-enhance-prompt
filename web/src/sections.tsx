@@ -1,6 +1,6 @@
 // History, Models, Rules and Settings (privacy) sections of the web panel: the panel's state and
 // actions (src/panel/*), drawn with shadcn/ReUI.
-import { Fragment, useState } from 'react'
+import { Fragment, useState, type ReactNode } from 'react'
 import { read, set, update } from 'orca'
 import { ArrowDownIcon, ArrowUpIcon, ChevronRightIcon, RotateCcwIcon, CheckIcon, CopyIcon, DownloadIcon, EllipsisVerticalIcon, ExternalLinkIcon, PencilIcon, PlugZapIcon, PlusIcon, RefreshCwIcon, Settings2Icon, Trash2Icon } from 'lucide-react'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -10,7 +10,6 @@ import type { HookRecord } from '../../src/protocol.ts'
 import { isStyle, STYLE_LABELS } from '../../src/prompts.ts'
 import { allStructures, BUILT_IN_STRUCTURES, MAX_RULES, MAX_STRUCTURES } from '../../src/rules.ts'
 import {
-  busy,
   capabilities,
   catalogLoading,
   catalogs,
@@ -35,6 +34,7 @@ import {
   HISTORY_PAGE,
   historyShown,
   models,
+  modelsBusy,
   personalSkillsEnabled,
   privacy,
   projectName,
@@ -57,7 +57,9 @@ import {
   clearData,
   confirmSwitch,
   turnSwitchOff,
-  clearHistory,
+  pressClearHistory,
+  deleteArmed,
+  pressDelete,
   copy,
   exportHistory,
   formCatalogInput,
@@ -82,7 +84,7 @@ import {
   toggleProfile,
   useCapability
 } from '../../src/panel/actions.ts'
-import { AUTO_MODE_HINTS, DISCLOSURES, FEEDBACK_EVERY_DAYS, hookChoice, hookModels, KEY_LABEL, maxTokenChoices, modelOptions, newRuleLabel, PERSONAL_SKILLS_ROW, PRIVACY_GROUPS, PRIVACY_ROWS, rulesConfig, rulesHere, ruleScopeLabel, SEND_AFTER_ROW, switchRow, TOOLKIT_LABELS } from '../../src/panel/view.ts'
+import { AUTO_MODE_HINTS, cliName, DISCLOSURES, FEEDBACK_EVERY_DAYS, hookChoice, hookModels, KEY_LABEL, maxTokenChoices, modelOptions, newRuleLabel, PERSONAL_SKILLS_ROW, PRIVACY_GROUPS, PRIVACY_ROWS, rulesConfig, rulesHere, ruleScopeLabel, SEND_AFTER_ROW, switchRow, TOOLKIT_LABELS } from '../../src/panel/view.ts'
 import { NEEDS_CONSENT, OTHER_AGENTS_LIMITS } from '../../src/privacy.ts'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Alert, AlertDescription, AlertTitle } from '@/components/reui/alert'
@@ -191,11 +193,11 @@ export function HistorySection() {
           </Button>
           <Button
             size="sm"
-            variant={read(confirmClearHistory) ? 'destructive' : 'ghost'}
-            onClick={() => (read(confirmClearHistory) ? void clearHistory() : set(confirmClearHistory, true))}
+            variant={read(confirmClearHistory) === 'history' ? 'destructive' : 'ghost'}
+            onClick={() => void pressClearHistory('history')}
           >
             <Trash2Icon />
-            {read(confirmClearHistory) ? t('Press again to clear history') : t('Clear history')}
+            {read(confirmClearHistory) === 'history' ? t('Press again to clear history') : t('Clear history')}
           </Button>
         </div>
       </div>
@@ -318,7 +320,7 @@ function ProfileForm() {
         </>
       )}
       <div className="flex gap-1.5">
-        <Button size="sm" onClick={() => void saveForm()} disabled={invalid || read(busy) === 'save'}>
+        <Button size="sm" onClick={() => void saveForm()} disabled={invalid || read(modelsBusy) === 'save'}>
           <CheckIcon />
           {t('Save')}
         </Button>
@@ -331,10 +333,10 @@ function ProfileForm() {
 }
 
 function ProfileCard({ profile, index, count, fromEnv }: { profile: ProfileView; index: number; count: number; fromEnv: boolean }) {
-  const where = profile.provider === 'cli' ? `${presetById(profile.preset).label.replace(/ \(.*\)$/, '')} CLI` : profile.effectiveBaseUrl
+  const where = profile.provider === 'cli' ? cliName(presetById(profile.preset).label) : profile.effectiveBaseUrl
   const listed = modelOptions(read(catalogs)[profile.id], profile.effectiveModel)
   const options = [...(profile.provider === 'cli' ? [{ value: CLI_DEFAULT, label: t('CLI default') }] : []), ...listed]
-  const testing = read(busy) === 'test'
+  const testing = read(modelsBusy) === 'test'
   return (
     <div className={cn('bg-card flex flex-col gap-2 rounded-xl border p-2.5', !profile.enabled && 'bg-muted/40')}>
       <div className="flex items-center gap-2">
@@ -423,7 +425,7 @@ export function ModelsSection() {
         {view.profiles.length === 0 && !read(form) ? (
           <div className="text-muted-foreground rounded-xl border border-dashed p-4 text-center text-sm">
             <p className="text-foreground font-medium">{t('No models yet')}</p>
-            <p>{t('Use a subscription CLI above, or add OpenAI, Anthropic, OpenRouter, Gemini, Groq, DeepSeek, Mistral, Ollama, LM Studio or any OpenAI-compatible endpoint.')}</p>
+            <p>{t('Use a subscription CLI below, or add OpenAI, Anthropic, OpenRouter, Gemini, Groq, DeepSeek, Mistral, Ollama, LM Studio or any OpenAI-compatible endpoint.')}</p>
           </div>
         ) : null}
         <div className="flex flex-col gap-1.5">
@@ -560,6 +562,25 @@ function StructureForm({ id, onDone }: { id?: string; onDone: () => void }) {
   )
 }
 
+/** A row's trash, which asks twice: pressed once it turns red and its row says "Press again to delete". */
+function DeleteButton({ armed, onClick }: { armed: boolean; onClick: () => void }) {
+  return (
+    <IconAction label={armed ? t('Press again to delete') : t('Delete')} variant={armed ? 'destructive' : 'ghost'} onClick={onClick}>
+      <Trash2Icon />
+    </IconAction>
+  )
+}
+
+/** A row's muted line, and under it what its trash asks once it was pressed. */
+function DeleteAsks({ armed, children }: { armed: boolean; children: ReactNode }) {
+  return (
+    <>
+      {children}
+      {armed ? <span className="text-destructive block">{t('Press again to delete')}</span> : null}
+    </>
+  )
+}
+
 export function RulesSection() {
   const config = rulesConfig()
   const project = read(projectName)
@@ -588,7 +609,7 @@ export function RulesSection() {
             key={rule.id}
             className={cn(!rule.enabled && 'opacity-60')}
             title={<span className="font-normal break-words">{rule.text}</span>}
-            description={ruleScopeLabel(rule)}
+            description={<DeleteAsks armed={deleteArmed('rule', rule.id)}>{ruleScopeLabel(rule)}</DeleteAsks>}
             control={
               <div className="flex items-center gap-1">
                 <Switch
@@ -596,9 +617,7 @@ export function RulesSection() {
                   aria-label={rule.enabled ? t('Disable') : t('Enable')}
                   onCheckedChange={(enabled) => saveRules((current) => ({ ...current, rules: current.rules.map((entry) => (entry.id === rule.id ? { ...entry, enabled } : entry)) }))}
                 />
-                <IconAction label={t('Delete')} onClick={() => saveRules((current) => ({ ...current, rules: current.rules.filter((entry) => entry.id !== rule.id) }))}>
-                  <Trash2Icon />
-                </IconAction>
+                <DeleteButton armed={deleteArmed('rule', rule.id)} onClick={() => pressDelete('rule', rule.id)} />
               </div>
             }
           />
@@ -633,7 +652,7 @@ export function RulesSection() {
                   {builtIn ? <Badge variant="outline">{edited ? t('edited') : t('built-in')}</Badge> : null}
                 </span>
               }
-              description={sections.join(' · ')}
+              description={<DeleteAsks armed={deleteArmed('structure', structure.id)}>{sections.join(' · ')}</DeleteAsks>}
               control={
                 <div className="flex">
                   <IconAction
@@ -652,9 +671,7 @@ export function RulesSection() {
                       </IconAction>
                     ) : null
                   ) : (
-                    <IconAction label={t('Delete')} onClick={() => removeStructure(structure.id)}>
-                      <Trash2Icon />
-                    </IconAction>
+                    <DeleteButton armed={deleteArmed('structure', structure.id)} onClick={() => pressDelete('structure', structure.id)} />
                   )}
                 </div>
               }
@@ -741,8 +758,10 @@ const withValue = (choices: number[], value: number) => [...new Set([...choices,
 function OtherAgentsAmounts({ active }: { active: boolean }) {
   const { agents, lines } = read(defaults).otherAgents
   return (
-    <span className="mt-2 flex flex-col gap-1.5">
-      <span className="grid grid-cols-2 gap-2">
+    // Side by side where each picker has room for its value, one under the other in a narrow
+    // sidebar (the width asked about is this box's own: `@container`).
+    <span className="@container mt-2 flex flex-col gap-1.5">
+      <span className="grid grid-cols-2 gap-2 @max-[200px]:grid-cols-1">
         <Field label={t('Agents read')}>
           <Pick
             label={t('Agents read')}
@@ -859,7 +878,9 @@ function SwitchDialog({ keyName, confirm, onClose }: { keyName: string | null; c
           </div>
         </div>
         {confirm ? <p className="text-muted-foreground text-xs">{t('You can turn it off at any time here; turning it off also withdraws this confirmation.')}</p> : null}
-        <div className="flex justify-end gap-1.5">
+        {/* In a narrow sidebar Cancel is on the first line and the confirming button under it: on
+            one line the two were wider than the dialog, and Cancel began left of the window (219 px). */}
+        <div className="flex flex-wrap justify-end gap-1.5">
           {confirm ? (
             <>
               <Button size="sm" variant="ghost" onClick={onClose}>
@@ -906,6 +927,7 @@ export function SettingsSection() {
   const last = read(hookLast)
   const flags = read(privacy)
   const data = read(dataSummary)
+  const clearingHistory = read(confirmClearHistory) === 'settings'
   const prefs = read(defaults)
   const view = read(models)
   const hookOptions = hookModels()
@@ -1027,19 +1049,21 @@ export function SettingsSection() {
       <Group title={t('Stored on this machine')} hint={t('Nothing is sent anywhere except your prompt and the context you allow, to the model you run. No tracking or analytics.')}>
         {data ? (
           [
-            [t('History'), data.history, () => void clearData('history'), t('Clear history')],
-            [t('Saved models'), data.profiles, null, ''],
-            [t('API keys (encrypted by Orca)'), data.keys, null, ''],
-            [t('Cached model lists'), data.catalogs, () => void clearData('catalogs'), t('Clear model lists')]
-          ].map(([label, value, clear, clearLabel]) => (
+            // The history asks twice here as in its own tab: once pressed, the row says so and the trash turns red.
+            [t('History'), data.history, () => void pressClearHistory('settings'), clearingHistory ? t('Press again to clear history') : t('Clear history'), clearingHistory],
+            [t('Saved models'), data.profiles, null, '', false],
+            [t('API keys (encrypted by Orca)'), data.keys, null, '', false],
+            [t('Cached model lists'), data.catalogs, () => void clearData('catalogs'), t('Clear model lists'), false]
+          ].map(([label, value, clear, clearLabel, asking]) => (
             <Row
               key={String(label)}
               title={<span className="font-normal">{String(label)}</span>}
+              description={asking === true ? <span className="text-destructive">{String(clearLabel)}</span> : undefined}
               control={
                 <div className="flex items-center gap-1">
                   <span className="text-muted-foreground text-sm tabular-nums">{String(value)}</span>
                   {typeof clear === 'function' ? (
-                    <IconAction label={String(clearLabel)} onClick={clear}>
+                    <IconAction label={String(clearLabel)} variant={asking === true ? 'destructive' : 'ghost'} onClick={clear}>
                       <Trash2Icon />
                     </IconAction>
                   ) : null}
@@ -1058,7 +1082,10 @@ export function SettingsSection() {
               {read(confirmWipe) ? t('Press again to delete everything') : t('Delete everything')}
             </Button>
           }
-        />
+        >
+          {/* The rows above count four kinds of data; this button takes more than those. */}
+          <p className="text-muted-foreground text-xs">{t('Also deletes your rules and structures, the confirmations, saved drafts and results, and attached files.')}</p>
+        </Row>
       </Group>
       <Group title={t('Feedback')}>
         <Row

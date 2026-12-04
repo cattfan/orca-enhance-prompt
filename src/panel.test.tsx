@@ -1,13 +1,19 @@
 // `orca plugin test .` runs this in Node with the same runtime and checks Orca uses. The panel's
 // state and actions run here without anything drawn (src/panel/testing.ts): what the web panel's
 // buttons call is called directly, and what it shows is read from the state.
+import { readFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
+import { dirname } from 'node:path'
 import { read, set } from 'orca'
 import { assert, mockHost, test } from 'orca/testing'
+import { loadFiles, putChunk, TEXT_MAX } from './attachments.ts'
+import { dictionaries, t } from './i18n.ts'
 import { attachmentItemId } from './image-limits.ts'
-import { applyCapability, applyPreset, clearCapability, closeFeedback, enhanceNow, openForm, patchForm, pickQuickMode, removeFile, saveForm, send, sendFeedback, setFeedbackNotes, setPersonalSkills, stopFeedback, toggleItem, useCapability } from './panel/actions.ts'
-import { capabilities, capabilitiesOpen, contextShown, draft, enabledProfiles, excluded, feedbackAsk, feedbackOff, feedbackShown, files, form, lastRun, notice, personalSkillsEnabled, put, result, structureChoice, style, tab, toolkits } from './panel/state.ts'
+import { addDetected, applyCapability, applyPreset, clearCapability, closeFeedback, enhanceNow, formCatalogInput, loadCatalog, openForm, patchForm, pickLevel, pickQuickMode, previewContext, removeFile, saveForm, send, sendFeedback, setFeedbackNotes, setPersonalSkills, stopFeedback, testProfile, toggleItem, toggleProfile, useCapability } from './panel/actions.ts'
+import { busy, capabilities, capabilitiesOpen, contextNotes, contextShown, draft, enabledProfiles, excluded, feedbackAsk, feedbackOff, feedbackShown, files, form, lastRun, notice, personalSkillsEnabled, put, result, structureChoice, style, tab, toolkits } from './panel/state.ts'
 import { mountPanel } from './panel/testing.ts'
-import { activeLead, activeLevelLabel, activeModeLabel, compactChars, FEEDBACK_EVERY_DAYS, FEEDBACK_FIRST_RUNS, feedbackDue, filterCapabilities, isQuickModeActive, ISSUES_URL, matchingCapabilities, modelWarning, openablePath, optionsSummary, QUICK_MODES, statusSummaryLabel, stripLeadTrigger, withTrigger } from './panel/view.ts'
+import { activeLead, activeLevelLabel, activeModeLabel, attachedTextChars, cliName, compactChars, currentModelValue, FEEDBACK_EVERY_DAYS, FEEDBACK_FIRST_RUNS, feedbackDue, filterCapabilities, isQuickModeActive, ISSUES_URL, KEY_LABEL, listedContext, matchingCapabilities, modelWarning, openablePath, optionsSummary, pickModel, QUICK_MODES, resultNotes, SECTION_LABELS, statusSummaryLabel, stripLeadTrigger, withTrigger, writtenBy } from './panel/view.ts'
+import type { Message } from './messages.ts'
 import { PRESETS, type ProfileView } from './presets.ts'
 import type { ModelsView, ProfileInput } from './protocol.ts'
 
@@ -400,4 +406,509 @@ test('panel loads project skills and commands, completes triggers, and opens rul
   assert.deepEqual(read(capabilities).map((c) => c.trigger), ['/rust'])
   assert.deepEqual(view2.errors, [])
   await view2.unmount()
+})
+
+test('a notice with a button stays readable in a narrow sidebar: the button goes under the text when the two do not fit', () => {
+  // The notices are sonner's toasts, which keep the button beside the text at its full width: in a
+  // 219 px panel that left the sentence 0 to 8 px. Layout cannot be measured here, so this holds the
+  // stylesheet to the three things the fix is made of.
+  const css = readFileSync(new URL('../web/src/index.css', import.meta.url), 'utf8')
+  const rule = (selector: string) => css.split('}').find((block) => block.trim().replace(/\/\*[\s\S]*?\*\//g, '').trim().startsWith(`${selector} {`)) ?? ''
+  const toast = "[data-sonner-toaster] [data-sonner-toast][data-styled='true']"
+  assert.match(rule(toast), /flex-wrap:\s*wrap/, 'the notice keeps its button on the row of its text')
+  // The text's own least width: what makes the button wrap instead of squeezing the sentence.
+  const basis = Number(/flex:\s*1\s+1\s+(\d+)px/.exec(rule(`${toast} [data-content]`))?.[1] ?? 0)
+  assert.ok(basis >= 100, `the text of a notice may shrink to ${basis} px`)
+  assert.match(rule(`${toast} [data-button]`), /max-width:\s*100%/, 'a long label can leave the notice')
+})
+
+/**
+ * The classes of a row of the web panel, read from its source: of the last <div> opened before
+ * `marker`, or of the first one opened after it. Nothing is drawn here, so layout cannot be
+ * measured: the tests below hold a row to the classes its fix is made of, and the widths themselves
+ * were measured in a browser, in a panel 219 px wide.
+ */
+function rowClasses(file: string, marker: string, where: 'before' | 'after' = 'before', tag = 'div'): string[] {
+  const source = readFileSync(new URL(`../web/src/${file}`, import.meta.url), 'utf8')
+  const at = source.indexOf(marker)
+  assert.ok(at >= 0, `${file} no longer holds ${marker}`)
+  const opened = [...(where === 'after' ? source.slice(at) : source.slice(0, at)).matchAll(new RegExp(`<${tag} className="([^"]*)"`, 'g'))]
+  return (where === 'after' ? opened[0] : opened.at(-1))?.[1].split(/\s+/) ?? []
+}
+/** The least width, in px, a class list gives its element before its row wraps (`basis-[180px]`). */
+const basisOf = (classes: string[]): number => Number(/^basis-\[(\d+)px\]$/.exec(classes.find((name) => name.startsWith('basis-')) ?? '')?.[1] ?? 0)
+
+test('the "Send to" picker has a line of its own in a narrow sidebar: its row wraps, and the picker keeps the width of a name and its state', () => {
+  // Beside the Enter switch and Send, which do not shrink, the picker had 46 to 61 px of a 219 px
+  // panel: 5 to 20 px of "Claude Code · waiting", and never the state after the dot.
+  const row = rowClasses('enhance.tsx', '<TargetPicker />')
+  assert.ok(row.includes('flex-wrap'), `the row of the picker, the Enter switch and Send does not wrap: "${row.join(' ')}"`)
+  const picker = rowClasses('enhance.tsx', "label={t('Send to')}")
+  // "Claude Code · esperando" is 138 px, and the picker's own padding and arrow 41 px.
+  assert.ok(basisOf(picker) >= 160, `the picker may shrink to ${basisOf(picker)} px before the row wraps: "${picker.join(' ')}"`)
+  assert.ok(picker.includes('grow'), 'the picker does not take the whole line once it has one')
+})
+
+test('"Or start a new agent" stays inside a narrow sidebar: its words go over the agent picker and Start, which stay together', () => {
+  // The words, the picker and the button on one row that could not wrap needed 16 to 34 px more
+  // than a 219 px panel has: the picker shrank to an empty box and Start ran off the panel's edge.
+  const row = rowClasses('enhance.tsx', "{t('Or start a new agent')}")
+  assert.ok(row.includes('flex-wrap'), `the row of the words, the picker and Start does not wrap: "${row.join(' ')}"`)
+  // The picker and its button wrap as one piece: a picker on the words' line and Start alone under it reads as two things.
+  const pair = rowClasses('enhance.tsx', "label={t('Agent')}")
+  assert.notDeepEqual(pair, row, 'the agent picker and Start are not kept together')
+  assert.ok(pair.includes('flex') && !pair.includes('flex-wrap'), `the agent picker and Start may part: "${pair.join(' ')}"`)
+})
+
+test('the four pickers under Options are one under the other in a narrow sidebar: each has the width of the panel for its value', () => {
+  // Two columns at every width left each picker 48 px for its value in a 219 px panel: "Đầu ra:" and
+  // "Resultad" whichever output language was set, "Sâu: + g" and "Profund" for the context level.
+  const grid = rowClasses('enhance.tsx', "<Field label={t('Style')}>")
+  const narrow = grid.find((name) => /^@max-\[\d+px\]:grid-cols-1$/.test(name))
+  assert.ok(narrow, `the pickers are in two columns however narrow the panel is: "${grid.join(' ')}"`)
+  // Two columns only where each picker has about 100 px for its value (its padding and arrow take 41 px).
+  const below = Number(/\[(\d+)px\]/.exec(narrow)?.[1])
+  assert.ok(below >= 260 && below <= 320, `one column below ${below} px: the widest panel (380 px, a box of 346 px) keeps two`)
+  // The width asked about is that of the options' own box, so the preview's narrow column (a wide
+  // window) and a real sidebar draw the same thing.
+  const box = rowClasses('enhance.tsx', `<div className="${grid.join(' ')}">`)
+  assert.ok(box.includes('@container'), `the box the pickers are in is not the one whose width is asked: "${box.join(' ')}"`)
+})
+
+test('the two buttons of a confirmation dialog stay inside it in a narrow sidebar: Cancel goes over the button that confirms', () => {
+  // On one row that could not wrap, the two needed 214 px of the 167 px a dialog has inside in a
+  // 219 px panel: "Cancel" began 20 px left of the window and read "ancel".
+  const footer = rowClasses('sections.tsx', "{t('I understand, turn it on')}")
+  assert.ok(footer.includes('flex-wrap'), `the row of Cancel and the confirming button does not wrap: "${footer.join(' ')}"`)
+  assert.ok(footer.includes('justify-end'), 'the buttons left the side of the dialog they were on')
+  // The same two buttons end the confirmation drawn inside the composer ("Read personal skills",
+  // asked from the picker of skills and commands): there "Cancel" began at the window's own edge.
+  const inline = rowClasses('enhance.tsx', "{t('I understand, turn it on')}")
+  assert.ok(inline.includes('flex-wrap') && inline.includes('justify-end'), `the two buttons of the confirmation inside the composer do not wrap: "${inline.join(' ')}"`)
+})
+
+test('the list of what will be sent is drawn whole: no box of its own that scrolls while the panel shows no scrollbar', () => {
+  // The list was cut to a box 234 px high (`max-h-72`, scrolling inside): with ten sources, five
+  // were whole, the sixth cut through and four out of sight, and nothing showed that the box goes
+  // on, since the stylesheet hides every scrollbar. The panel itself scrolls.
+  const css = readFileSync(new URL('../web/src/index.css', import.meta.url), 'utf8')
+  const hidesScrollbars = /scrollbar-width:\s*none/.test(css)
+  const source = readFileSync(new URL('../web/src/enhance.tsx', import.meta.url), 'utf8')
+  const start = source.indexOf('function ContextList()')
+  assert.ok(start >= 0, 'enhance.tsx no longer holds the context list')
+  const list = source.slice(start, source.indexOf('\nfunction ', start + 1))
+  // Its rows are drawn in it: the right function was read.
+  assert.match(list, /toggleItem\(item\.id/)
+  const capped = /\bmax-h-|overflow-y-(auto|scroll)|overflow-(auto|scroll)/.exec(list)?.[0]
+  assert.ok(!(hidesScrollbars && capped), `the context list is cut to a box that scrolls (${capped}) and no scrollbar says so`)
+})
+
+test('a group\'s heading and its button stay inside a narrow sidebar: the button goes under the heading when the two do not fit', () => {
+  // "Prompt structures" and "Add structure" on one row that could not wrap: with 12 px type the
+  // Spanish button ended 27 px past a 219 px panel, and the whole Rules tab could be dragged sideways.
+  const row = rowClasses('common.tsx', '{title ? (', 'after')
+  assert.ok(row.includes('flex-wrap'), `the row of a group's heading and its button does not wrap: "${row.join(' ')}"`)
+  const action = rowClasses('common.tsx', '{action}')
+  assert.ok(action.includes('ml-auto'), 'under the heading, the button is no longer at the right')
+})
+
+test('the two amounts of "Read other agents\' sessions" are one under the other in a narrow sidebar', () => {
+  // Side by side each picker had 27 px for its value in a 219 px panel: "4 age" and "80 lir".
+  const grid = rowClasses('sections.tsx', "<Field label={t('Agents read')}>", 'before', 'span')
+  assert.ok(grid.some((name) => /^@max-\[\d+px\]:grid-cols-1$/.test(name)), `the two pickers are side by side however narrow the panel is: "${grid.join(' ')}"`)
+  const box = rowClasses('sections.tsx', `<span className="${grid.join(' ')}">`, 'before', 'span')
+  assert.ok(box.includes('@container'), `the box the two pickers are in is not the one whose width is asked: "${box.join(' ')}"`)
+})
+
+test('Test on a model that answers names the key as the model\'s card does, in the panel\'s language: "key saved", never the bare word "secret"', async () => {
+  // The worker says where the key came from by a bare word (`secret`, `env`, `not-needed`,
+  // `subscription`), and the notice showed it as it came: "answered (key: secret)", which reads as
+  // if "secret" were the key, on a card that says "key saved"; the word stayed English in every language.
+  const literal: Record<string, string> = { en: 'OpenAI · gpt-4.1-mini answered (key saved). (5 ms)', zh: 'OpenAI · gpt-4.1-mini 已回复（已保存 key）。 (5 ms)' }
+  for (const language of ['en', 'vi', 'zh', 'es']) {
+    const host = mockHost({
+      settings: { uiLanguage: language },
+      requests: {
+        'models.get': modelsView([gpt]),
+        'targets.list': { targets: [] },
+        'models.test': { ok: true, message: 'ok', text: { code: 'result.test_ok', params: { name: 'OpenAI', model: 'gpt-4.1-mini', key: 'secret' } }, ms: 5 }
+      }
+    })
+    const view = await mountPanel(host)
+    await testProfile('gpt')
+    const shown = read(notice)?.text ?? ''
+    // What the card of this model says about its key (web/src/sections.tsx draws t(KEY_LABEL[keySource])).
+    const onCard = t(KEY_LABEL[gpt.keySource])
+    assert.ok(shown.includes(onCard), `${language}: the notice does not name the key as the card does ("${onCard}"): "${shown}"`)
+    assert.ok(!/secret/.test(shown), `${language}: the notice shows the worker's own word for the key: "${shown}"`)
+    if (literal[language]) assert.equal(shown, literal[language])
+    assert.deepEqual(view.errors, [])
+    await view.unmount()
+  }
+})
+
+test('the edit form of a saved model asks for another provider\'s list, or another address\'s, without the saved model\'s id: the id stands for its saved key', async () => {
+  const asked: Record<string, unknown>[] = []
+  const host = mockHost({
+    requests: {
+      'models.get': modelsView([gpt]),
+      'targets.list': { targets: [] },
+      'models.catalog': (input: Record<string, unknown>) => {
+        asked.push(input)
+        return { models: [], source: 'test', fetchedAt: 1 }
+      }
+    }
+  })
+  const view = await mountPanel(host)
+  const lists = async (act: () => unknown): Promise<[unknown, unknown][]> => {
+    asked.length = 0
+    await act()
+    await view.settled()
+    return asked.map((input) => [input.profileId ?? null, input.baseUrl ?? null])
+  }
+  // Opening the form asks for the saved model's own list, under its id: its key was saved for that address.
+  assert.deepEqual(await lists(() => openForm(gpt)), [['gpt', 'https://api.openai.com/v1']])
+  // Another provider picked: its list is asked at once, before anything is saved, and not as the saved model.
+  const deepseek = PRESETS.find((preset) => preset.id === 'deepseek')!
+  assert.deepEqual(await lists(() => applyPreset('deepseek')), [[null, deepseek.baseUrl]])
+  // Back on the model's own provider and address, it is the saved model again.
+  assert.deepEqual(await lists(() => applyPreset('openai')), [['gpt', 'https://api.openai.com/v1']])
+  // Another address typed, then "Refresh model list" (what its button calls).
+  patchForm({ baseUrl: 'https://llm.example.net/v1' })
+  assert.deepEqual(await lists(() => loadCatalog('form', formCatalogInput(read(form)!), true)), [[null, 'https://llm.example.net/v1']])
+  // The model's own address written with a slash at its end is still its own.
+  patchForm({ baseUrl: 'https://api.openai.com/v1/' })
+  assert.deepEqual(await lists(() => loadCatalog('form', formCatalogInput(read(form)!), true)), [['gpt', 'https://api.openai.com/v1/']])
+  // The form of a new model never had an id to send.
+  assert.deepEqual(await lists(() => openForm()), [[null, 'https://api.openai.com/v1']])
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('a model switched off in the Models tab is no longer asked for by the composer that had it picked: the picker shows Auto and the run names no profile', async () => {
+  const profile = (id: string, enabled: boolean): ProfileView => ({ ...gpt, id, name: id, preset: 'custom', baseUrl: `https://${id}.example.com/v1`, effectiveBaseUrl: `https://${id}.example.com/v1`, model: 'm', effectiveModel: 'm', enabled })
+  const asked: { profileId?: string | null; model?: string }[] = []
+  const host = mockHost({
+    requests: {
+      'models.get': modelsView([profile('paid', true), profile('free', true)]),
+      'models.save': (input: ProfileInput) => modelsView([profile('paid', input.enabled !== false), profile('free', true)]),
+      'models.catalog': { models: [], source: 'test', fetchedAt: 1 },
+      'targets.list': { targets: [] },
+      'prompt.enhance': (input: { prompt: string; profileId?: string | null; model?: string }) => {
+        asked.push({ profileId: input.profileId, ...(input.model ? { model: input.model } : {}) })
+        return { enhanced: `Better: ${input.prompt}`, model: 'm', profileName: 'x', ms: 1, attempts: [], context: [], notes: [] }
+      }
+    }
+  })
+  const view = await mountPanel(host)
+  const run = async (prompt: string) => {
+    put(draft, prompt)
+    await enhanceNow()
+    return asked.at(-1)
+  }
+  // Picked in the composer, with a model of its list: the run asks for both.
+  pickModel('paid|big')
+  assert.equal(currentModelValue(), 'paid|big')
+  assert.deepEqual(await run('first'), { profileId: 'paid', model: 'big' })
+  // Switched off in the Models tab: the picker shows Auto, and so the run asks for no profile and no model of it.
+  await toggleProfile(profile('paid', true), false)
+  assert.equal(currentModelValue(), 'auto')
+  assert.deepEqual(await run('second'), { profileId: null }, 'the composer shows Auto and the request still names the switched-off model')
+  // Switched on again, it is the picked model again, as the picker says.
+  await toggleProfile(profile('paid', false), true)
+  assert.equal(currentModelValue(), 'paid|big')
+  assert.deepEqual(await run('third'), { profileId: 'paid', model: 'big' })
+  assert.deepEqual(view.errors, [])
+  pickModel('auto')
+  await view.unmount()
+})
+
+test('a model test, a save or a context preview while a prompt is being enhanced leaves the run in charge of the composer', async () => {
+  const started: string[] = []
+  const releases: (() => void)[] = []
+  const host = mockHost({
+    requests: {
+      'models.get': modelsView([gpt]),
+      'models.catalog': { models: [], source: '', fetchedAt: 1 },
+      'targets.list': { targets: [{ terminalId: 't1', label: 'Claude · waiting', agent: 'claude' }] },
+      'models.test': { ok: true, message: 'ok', ms: 5 },
+      'models.save': modelsView([gpt]),
+      'context.preview': { context: [], notes: [], chars: 0 },
+      'prompt.enhance': (input) =>
+        new Promise((resolve) => {
+          started.push(input.prompt)
+          releases.push(() => resolve({ enhanced: `Better: ${input.prompt}`, model: 'gpt-4.1-mini', profileName: 'OpenAI', ms: 5, attempts: [], context: [], notes: [] }))
+        })
+    }
+  })
+  const view = await mountPanel(host)
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 30))
+  try {
+    put(draft, 'first request')
+    const first = enhanceNow()
+    for (let i = 0; i < 100 && started.length === 0; i++) await pause()
+    assert.equal(read(busy), 'enhance')
+    // Models tab: Test on a card, then Save in its form. Each ends while the run still waits.
+    await testProfile('gpt')
+    assert.equal(read(busy), 'enhance', 'the test took the run for finished: Cancel is gone and Enhance is live')
+    openForm(gpt)
+    await saveForm()
+    assert.equal(read(busy), 'enhance', 'the save took the run for finished')
+    // Options: the context list is not read again under a run either.
+    await previewContext()
+    assert.equal(read(busy), 'enhance', 'the preview took the run for finished')
+    // Enter again: no second run beside the first.
+    put(draft, 'second request')
+    const second = enhanceNow()
+    await pause()
+    assert.deepEqual(started, ['first request'], 'a second run started beside the first')
+    for (const release of releases.splice(0)) release()
+    await Promise.all([first, second])
+    assert.equal(read(busy), null)
+    assert.deepEqual(view.errors, [])
+  } finally {
+    for (const release of releases.splice(0)) release()
+    await view.unmount()
+  }
+})
+
+test('an item unticked in the context list stays unticked when the panel is opened again, and the next run leaves it out', async () => {
+  const inputs: { exclude?: string[] }[] = []
+  const items = [
+    { id: 'rules:AGENTS.md', kind: 'rules', label: 'AGENTS.md', chars: 120 },
+    { id: 'git:diff', kind: 'git', label: 'Uncommitted changes', chars: 800 }
+  ]
+  const requests = {
+    'models.get': modelsView([gpt]),
+    'targets.list': { targets: [] },
+    'prompt.enhance': (input: { prompt: string; exclude?: string[] }) => {
+      inputs.push(input)
+      return { enhanced: 'Better', model: 'gpt-4.1-mini', profileName: 'OpenAI', ms: 5, attempts: [], context: items.filter((item) => !(input.exclude ?? []).includes(item.id)), notes: [] }
+    }
+  }
+  const first = await mountPanel(mockHost({ requests }))
+  put(draft, 'add tests')
+  await enhanceNow()
+  toggleItem('git:diff', false)
+  await first.settled()
+  const before = { shown: read(contextShown).map((item) => item.id), excluded: read(excluded) }
+  assert.deepEqual(before, { shown: ['rules:AGENTS.md', 'git:diff'], excluded: ['git:diff'] })
+  // What Orca keeps for the panel, as the next panel run gets it (the sidebar closed, or Orca restarted).
+  const saved = JSON.parse(JSON.stringify(first.persisted.plugin)) as Record<string, never>
+  await first.unmount()
+  const second = await mountPanel(mockHost({ requests }), { persisted: { plugin: saved } })
+  assert.deepEqual({ shown: read(contextShown).map((item) => item.id), excluded: read(excluded) }, before, 'the list came back with the unticked item ticked again')
+  await enhanceNow()
+  assert.deepEqual(inputs.at(-1)?.exclude, ['git:diff'], 'the next run sends the item that was unticked')
+  assert.deepEqual(second.errors, [])
+  await second.unmount()
+  // With "Save history" off nothing of it stays on disk.
+  const third = await mountPanel(mockHost({ settings: { saveHistory: false }, requests }))
+  put(draft, 'add tests')
+  await enhanceNow()
+  toggleItem('git:diff', false)
+  await third.settled()
+  assert.deepEqual(third.persisted.plugin.excluded ?? [], [])
+  await third.unmount()
+})
+
+test('an attached text file is a row of the context list from the moment it is attached: unticked there, the first run leaves its text out', async () => {
+  const inputs: { exclude?: string[]; files?: string[] }[] = []
+  const rules = { id: 'rules:AGENTS.md', kind: 'rules', label: 'AGENTS.md', chars: 120 }
+  const host = mockHost({
+    requests: {
+      'models.get': modelsView([gpt]),
+      'targets.list': { targets: [] },
+      // A preview takes no files: its answer never lists an attached one.
+      'context.preview': { context: [rules], notes: [], chars: 120 },
+      // A run lists an attached text itself, unless it was unticked (src/worker.ts).
+      'prompt.enhance': (input: { prompt: string; exclude?: string[]; files?: string[] }) => {
+        inputs.push(input)
+        const attached = (input.files ?? []).filter((path) => path.endsWith('.log')).map((path) => ({ id: attachmentItemId(path), kind: 'file', label: 'console.log', chars: 18 }))
+        return { enhanced: 'Better', model: 'gpt-4.1-mini', profileName: 'OpenAI', ms: 5, attempts: [], context: [...attached.filter((item) => !(input.exclude ?? []).includes(item.id)), rules], notes: [] }
+      }
+    }
+  })
+  const view = await mountPanel(host)
+  // What the panel measures when a file is attached (web/src/attach.ts): a text has a length; a
+  // picture, or any file with a NUL byte, has none and goes by its path only.
+  const log = new TextEncoder().encode('line one\nline two\n')
+  const long = new TextEncoder().encode('0123456789abcde\n'.repeat(2000))
+  const picture = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3])
+  const binary = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x00, 0x01])
+  assert.deepEqual([attachedTextChars(log), attachedTextChars(long), attachedTextChars(picture), attachedTextChars(binary)], [18, TEXT_MAX, null, null])
+  // The worker tells them apart the same way, and counts the same (src/attachments.ts).
+  const stored: string[] = []
+  for (const [name, bytes] of [['console.log', log], ['long.log', long], ['shot.png', picture], ['report.pdf', binary]] as const) {
+    const done = await putChunk({ id: `att-row-${stored.length}`, name, index: 0, total: 1, data: Buffer.from(bytes).toString('base64') })
+    stored.push('path' in done ? done.path : '')
+  }
+  const loaded = await loadFiles(stored)
+  await Promise.all(stored.map((path) => rm(dirname(path), { recursive: true, force: true })))
+  assert.deepEqual(loaded.texts.map((text) => [text.name, text.cut > 0 ? TEXT_MAX : text.content.length]), [['console.log', 18], ['long.log', TEXT_MAX]])
+
+  const path = stored[0]
+  const id = attachmentItemId(path)
+  put(files, [
+    { path, name: 'console.log', bytes: log.length, type: 'text/plain', chars: 18 },
+    { path: stored[2], name: 'shot.png', bytes: picture.length, type: 'image/png' }
+  ])
+  put(draft, 'fix the login error')
+  // Before anything was read, and after the options read the list:
+  assert.deepEqual(listedContext().map((item) => [item.id, item.kind, item.label, item.chars]), [[id, 'file', 'console.log', 18]], 'no row for the attached log before a run')
+  await previewContext()
+  assert.deepEqual(listedContext().map((item) => item.id), [id, 'rules:AGENTS.md'])
+  // Unticked before the first run: that run is told to leave its text out, and the row stays, unticked.
+  toggleItem(id, false)
+  await enhanceNow()
+  assert.deepEqual([inputs.at(-1)?.files, inputs.at(-1)?.exclude], [[path, stored[2]], [id]])
+  assert.deepEqual([listedContext().map((item) => item.id), read(excluded)], [[id, 'rules:AGENTS.md'], [id]])
+  // Ticked again: the run lists it, and it is one row, the run's own.
+  toggleItem(id, true)
+  await enhanceNow()
+  assert.deepEqual(read(contextShown).map((item) => item.id), [id, 'rules:AGENTS.md'])
+  assert.deepEqual(listedContext().map((item) => item.id), [id, 'rules:AGENTS.md'])
+  // Taken off the prompt: its row goes with it.
+  removeFile(path)
+  assert.deepEqual(listedContext().map((item) => item.id), ['rules:AGENTS.md'])
+  assert.deepEqual(view.errors, [])
+  put(files, [])
+  await view.unmount()
+})
+
+test('what a run could not do is said on the card of its result, and stays there when the context list is read again', async () => {
+  const quiet = { enhanced: 'Better', model: 'gpt-4.1-mini', profileName: 'OpenAI', ms: 5, attempts: [], context: [], notes: [] }
+  let notes: Message[] = [{ code: 'note.images_paths_only' }, { code: 'note.picker_skipped', params: { reason: 'no API model' } }]
+  const host = mockHost({
+    requests: {
+      'models.get': modelsView([gpt]),
+      'targets.list': { targets: [] },
+      'context.preview': { context: [], notes: [{ code: 'note.preview_no_picker' }], chars: 0 },
+      'prompt.enhance': () => ({ ...quiet, notes })
+    }
+  })
+  const view = await mountPanel(host)
+  assert.deepEqual(resultNotes(), [])
+  put(draft, 'match the screenshot')
+  await enhanceNow()
+  const told = ['This model cannot see images: it got their paths only, and the prompt lists them for the agent.', 'AI file picker skipped: no API model']
+  assert.deepEqual(resultNotes(), told, 'the run said what it could not do, and the result does not')
+  // The options read the list again (opened, a new level, Refresh): the list has that reading's notes,
+  // the result keeps those of the run that wrote it.
+  await previewContext()
+  assert.deepEqual(read(contextNotes), [{ code: 'note.preview_no_picker' }])
+  assert.deepEqual(resultNotes(), told)
+  // They come back with the result when the panel is opened again.
+  await view.settled()
+  const saved = JSON.parse(JSON.stringify(view.persisted.plugin)) as Record<string, never>
+  await view.unmount()
+  const again = await mountPanel(host, { persisted: { plugin: saved } })
+  assert.deepEqual([read(result), resultNotes()], ['Better', told])
+  // A run with nothing to say leaves no line.
+  notes = []
+  await enhanceNow()
+  assert.deepEqual(resultNotes(), [])
+  assert.deepEqual(again.errors, [])
+  await again.unmount()
+})
+
+test('the result names the model that wrote it, also when the picked one failed and another answered', async () => {
+  let answer = {
+    enhanced: 'Better',
+    model: 'gpt-4.1-mini',
+    profileName: 'OpenAI',
+    ms: 5300,
+    attempts: [
+      { profileId: 'cc', name: 'Claude Code', model: 'opus', ok: false, error: 'usage limit reached', ms: 900 },
+      { profileId: 'gpt', name: 'OpenAI', model: 'gpt-4.1-mini', ok: true, ms: 4400 }
+    ],
+    context: [],
+    notes: []
+  }
+  const host = mockHost({ requests: { 'models.get': modelsView([gpt]), 'targets.list': { targets: [] }, 'prompt.enhance': () => answer } })
+  const view = await mountPanel(host)
+  assert.equal(writtenBy(read(lastRun)), null)
+  put(draft, 'fix the login error')
+  await enhanceNow()
+  assert.equal(writtenBy(read(lastRun)), 'OpenAI · gpt-4.1-mini', 'the card of a result written by the fallback model does not name it')
+  // A command line tool run with its own default model has no model name: the profile's name alone.
+  answer = { ...answer, model: '', profileName: 'Claude Code', attempts: [] }
+  await enhanceNow()
+  assert.equal(writtenBy(read(lastRun)), 'Claude Code')
+  // A prompt that is only a command was written by no model.
+  answer = { ...answer, model: '', profileName: '' }
+  await enhanceNow()
+  assert.equal(writtenBy(read(lastRun)), null)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('the card of a command line model names its tool once: "Codex CLI", not "Codex CLI CLI"', () => {
+  const tools = PRESETS.filter((preset) => preset.provider === 'cli').map((preset) => cliName(preset.label))
+  assert.deepEqual(tools, ['Claude Code CLI', 'Codex CLI', 'Gemini CLI', 'Custom CLI'])
+})
+
+test('"Use Codex" on the first screen says where its Test is: the advice names the Models tab, in every language', async () => {
+  const codex: ProfileView = { ...gpt, id: 'codex', name: 'Codex CLI', preset: 'codex', provider: 'cli', baseUrl: '', model: '', command: 'C:/tools/codex.cmd', keySource: 'subscription', envName: '', effectiveBaseUrl: '', effectiveModel: '' }
+  const host = mockHost({ requests: { 'models.get': modelsView([]), 'targets.list': { targets: [] }, 'models.detect': { found: [] }, 'models.save': modelsView([codex]) } })
+  const view = await mountPanel(host)
+  // The button is on the Enhance tab, where nothing is named Test: the test button is on the model's card.
+  await addDetected('codex', 'C:/tools/codex.cmd')
+  const said = 'Added {name}. Use Test in the Models tab to check it is signed in.'
+  assert.deepEqual(read(notice), { tone: 'success', text: said.replace('{name}', 'Codex CLI (ChatGPT subscription)') })
+  for (const [lang, dict] of Object.entries(dictionaries)) {
+    const words = dict as Record<string, string>
+    assert.ok((words[said] ?? '').includes(words[SECTION_LABELS.models] ?? '?'), `${lang}: "${words[said]}" does not name the tab "${words[SECTION_LABELS.models]}"`)
+  }
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('changing the context level reads the list again, so it stays what the next run sends', async () => {
+  const item = (id: string, kind: string, chars: number) => ({ id, kind, label: id, chars })
+  const byLevel: Record<string, ReturnType<typeof item>[]> = {
+    off: [],
+    basic: [item('workspace', 'workspace', 30)],
+    max: [item('workspace', 'workspace', 30), item('tree', 'tree', 800), item('git:diff', 'git', 2000)]
+  }
+  const asked: string[] = []
+  const waiting: (() => void)[] = []
+  let slow = false
+  const host = mockHost({
+    requests: {
+      'models.get': modelsView([gpt]),
+      'targets.list': { targets: [] },
+      'context.preview': async (input) => {
+        const level = input.level ?? ''
+        asked.push(level)
+        if (slow) await new Promise<void>((resolve) => waiting.push(resolve))
+        return { context: byLevel[level] ?? [], notes: [], chars: 0 }
+      }
+    }
+  })
+  const view = await mountPanel(host)
+  const shown = () => read(contextShown).map((entry) => entry.id)
+  put(draft, 'fix the login page')
+  await pickLevel('max')
+  assert.deepEqual(shown(), ['workspace', 'tree', 'git:diff'])
+  // "Off: prompt only" sends nothing: the ten items of the level before must not stand there ticked.
+  await pickLevel('off')
+  assert.deepEqual(shown(), [], 'the list of the level before still stands as what will be sent')
+  // The other way: what the higher level adds is listed before its first send, so it can be unticked.
+  await pickLevel('max')
+  assert.deepEqual(shown(), ['workspace', 'tree', 'git:diff'])
+  // A level picked while the list is being read: the list that stays is the one of the level shown.
+  slow = true
+  const first = pickLevel('off')
+  const second = pickLevel('basic')
+  for (let i = 0; i < 100 && waiting.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 5))
+  slow = false
+  for (const release of waiting.splice(0)) release()
+  await Promise.all([first, second])
+  await view.settled()
+  assert.equal(asked.at(-1), 'basic')
+  assert.deepEqual(shown(), ['workspace'])
+  assert.equal(read(busy), null)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
 })

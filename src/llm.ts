@@ -98,6 +98,15 @@ export function endpointUrl(base: string, path: '/chat/completions' | '/v1/messa
   return url
 }
 
+/** Whether two base addresses name the same endpoint (as `endpointUrl` reads them); false when either is not one. */
+export function sameEndpoint(a: string, b: string): boolean {
+  try {
+    return endpointUrl(a, '/chat/completions').href === endpointUrl(b, '/chat/completions').href
+  } catch {
+    return false
+  }
+}
+
 async function readError(response: Response): Promise<string> {
   const body = await response.text().catch(() => '')
   try {

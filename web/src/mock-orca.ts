@@ -4,7 +4,7 @@
 // The sample data is one believable project, the same in every picture (scripts/make-listing.mjs):
 // a Next.js storefront on its first checkout, asked to fix its login page on phones. It has the
 // shapes the real worker answers with (src/worker.ts), so a picture shows what a person will see.
-import { english, msg, raw, type Message } from '../../src/messages.ts'
+import { english, msg, raw, withMessage, type Message } from '../../src/messages.ts'
 
 type Handler = (payload: unknown) => void
 
@@ -286,7 +286,8 @@ const handlers: Record<string, (input: Record<string, unknown>, signal?: AbortSi
   },
   'prompt.send': (input) => {
     if (blockedDemo && input.terminalId === 't1' && input.force !== true) {
-      throw Object.assign(new Error('blocked'), { code: 'conflict', text: msg('error.agent_blocked', { name: 'Claude Code' }) })
+      // As Orca hands a refusal to the panel: a code and a text, which carries the worker's message.
+      throw Object.assign(new Error(withMessage(msg('error.agent_blocked', { name: 'Claude Code' }))), { code: 'conflict' })
     }
     return { accepted: true }
   },

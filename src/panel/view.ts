@@ -5,12 +5,15 @@ import { CONTEXT_LEVEL_LABELS, CONTEXT_LEVELS, isContextLevel, type ContextItemV
 import { isStyle, splitLeadCommand, STYLE_LABELS, STYLES, type Style } from '../prompts.ts'
 import { t } from '../i18n.ts'
 import { BRAND } from '../brand.ts'
+import { attachmentItemId } from '../image-limits.ts'
+import { sniffImage } from '../images.ts'
 import type { HistoryEntry } from '../history.ts'
 import { allStructures, ruleApplies, scopeName, structureById, type Rule, type RulesConfig } from '../rules.ts'
 import { ESTIMATED_STEPS, stepPercent, type Step } from '../progress.ts'
 import type { PrivacyKey } from '../privacy.ts'
 import type { CapabilityKind, ProjectCapability } from '../protocol.ts'
-import { type Catalog, type FeedbackAsk, type Run, type Target, catalogs, defaults, enabledProfiles, effectiveLevel, effectiveStyle, modelChoice, models, outputChoice, profileChoice, projectName, rulesState, structureChoice, say, workspaceName } from './state.ts'
+import type { Message } from '../messages.ts'
+import { type Catalog, type FeedbackAsk, type LastRun, type Run, type Target, catalogs, contextShown, defaults, enabledProfiles, effectiveLevel, effectiveStyle, files, lastRun, modelChoice, models, outputChoice, profileChoice, projectName, result, rulesState, sendNote, structureChoice, say, workspaceName } from './state.ts'
 
 /**
  * The names of the panel's sections, on its header icons (the Enhance section shows the brand instead).
@@ -25,6 +28,83 @@ export const AUTO_MODE_HINTS: Record<string, string> = {
   off: 'Prompts Orca sends to agents go out as they are.',
   rules: 'Adds your fixed text to the end of each prompt Orca sends to an agent. Instant, no model. The text is in Orca Settings → Plugins → Enhance Prompt.',
   ai: 'A fast API model rewrites each prompt Orca sends to an agent (a new agent with a task, the task board, orchestration). Orca waits at most 2 s, then sends the original.'
+}
+
+/**
+ * The line on the result card that says whether the prompt went to the agent, with the time: only
+ * while the box still holds the text that was sent or held back (an edited box holds another text).
+ */
+export function sendLine(): { tone: 'success' | 'warning'; text: string } | null {
+  const note = read(sendNote)
+  if (!note || note.of !== read(result)) return null
+  const at = new Date(note.at)
+  const clock = [at.getHours(), at.getMinutes()].map((part) => String(part).padStart(2, '0')).join(':')
+  return { tone: note.tone, text: `${clock} · ${note.text}` }
+}
+
+/**
+ * On the card of a one-step run while it goes: its answer is typed into the agent with no read in
+ * between, and into which one. A plain run has no such line, so the two cards differ.
+ */
+export function runSendLine(current: Run): string | null {
+  return current.status === 'running' && current.sendTo ? t('When it is done, it goes to {name} unread.', { name: current.sendTo }) : null
+}
+
+/** How much of an attached text a run sends at most: TEXT_MAX of src/attachments.ts (a test holds the two together). */
+const ATTACHED_TEXT_MAX = 20_000
+
+/**
+ * What a run will make of an attached file, told from its bytes the way the worker tells it
+ * (src/attachments.ts, loadFiles): a picture, or a file with a NUL byte, goes by its path only (null).
+ * Anything else is text, and this is its length, at most what a run sends of it. The worker masks
+ * the text before it counts, so its own row, after a run, can differ by a few characters.
+ */
+export function attachedTextChars(bytes: Uint8Array): number | null {
+  if (sniffImage(bytes.subarray(0, 16)) || bytes.includes(0)) return null
+  return Math.min(new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes).length, ATTACHED_TEXT_MAX)
+}
+
+/**
+ * The context list as it is drawn: what the worker last listed and, before it, a row for each
+ * attached text file it has not listed (a preview takes no files, and a run lists one only when it
+ * is ticked). So the file can be unticked from the moment it is attached, not after its text went
+ * out once. The row has the id the worker gives the file, which is what a run is told to leave out.
+ */
+export function listedContext(): ContextItemView[] {
+  const shown = read(contextShown)
+  const attached = read(files)
+    .filter((entry) => typeof entry.chars === 'number')
+    .map((entry) => ({ id: attachmentItemId(entry.path), kind: 'file', label: entry.path.split(/[\\/]/).pop() || entry.name, chars: entry.chars ?? 0 }))
+  return [...attached.filter((row) => !shown.some((item) => item.id === row.id)), ...shown]
+}
+
+/**
+ * Under the result: what the run that wrote it could not do or read (a model that cannot see the
+ * attached pictures, a skipped file pick, no git…), in the panel's language. The context list has a
+ * run's notes too, but only inside the options, and only until the list is read again.
+ */
+export function resultNotes(): string[] {
+  return (read(lastRun)?.notes ?? []).map((note) => say(note))
+}
+
+/**
+ * Who wrote the result, for its card's head: the profile and the model that answered. After a
+ * fallback that is not the model that was picked, and the run card that named it is gone. A command
+ * line tool on its own default model has the profile's name only; a prompt that went out as it came
+ * (only a command) was written by no model: null.
+ */
+export function writtenBy(info: LastRun): string | null {
+  if (!info || !info.profileName) return null
+  return info.model ? `${info.profileName} · ${info.model}` : info.profileName
+}
+
+/**
+ * A command line tool as its model's card names it: the preset's label without its brackets, and
+ * "CLI" after it unless the label ends with the word ("Codex CLI", but "Claude Code CLI").
+ */
+export function cliName(label: string): string {
+  const tool = label.replace(/ \(.*\)$/, '')
+  return /\bCLI$/.test(tool) ? tool : `${tool} CLI`
 }
 
 export const UI_LANGUAGE_LABELS: Record<string, string> = { auto: 'Auto', en: 'EN', es: 'ES', vi: 'VI', zh: '中文' }
@@ -61,6 +141,18 @@ export const KEY_LABEL: Record<ProfileView['keySource'], string> = {
   none: 'no key',
   'not-needed': 'local',
   subscription: 'subscription'
+}
+
+/**
+ * The answer of a model test as its notice says it. The worker names where the key came from by a
+ * bare word (`secret`, `env`), which read as if it were the key itself and stayed English in every
+ * language; here it becomes what the model's card says ("key saved"), in the panel's language. Any
+ * other message, and a word this panel does not know, is left as it came.
+ */
+export function testAnswer(text: Message): Message {
+  const source = text.code === 'result.test_ok' ? text.params?.key : undefined
+  const label = typeof source === 'string' ? (KEY_LABEL as Record<string, string | undefined>)[source] : undefined
+  return label ? { ...text, params: { ...text.params, key: t(label) } } : text
 }
 
 /** The Max tokens offered for a model; one saved with another value (an older version, a hand-edited profile) is offered too. */
@@ -303,7 +395,7 @@ export function activeLevelLabel(): string {
  * QuickModeBar, showing only Context level unless a non-quick style/structure is active.
  */
 export function statusSummaryLabel(): string {
-  const levelText = `${t('Context')}: ${activeLevelLabel()}`
+  const levelText = t('Context: {level}', { level: activeLevelLabel() })
   const shownInQuickBar = QUICK_MODES.some((mode) => isQuickModeActive(mode))
   return shownInQuickBar ? levelText : `${activeModeLabel()} · ${activeLevelLabel()}`
 }
@@ -496,6 +588,20 @@ export function modelMenu() {
   return options
 }
 
+/**
+ * The profile a run asks for: the one picked in the composer while it is still switched on, else
+ * null, which is Auto. A model switched off (or removed) in the Models tab shows as Auto in the
+ * picker, so a run must not go on naming it. While the list of models is not known (it did not
+ * load), the pick goes out as it is and the worker decides.
+ */
+export function pickedProfileId(): string | null {
+  const choice = read(profileChoice)
+  if (choice === 'auto') return null
+  const view = read(models)
+  if (!view) return choice
+  return view.profiles.some((profile) => profile.id === choice && profile.enabled) ? choice : null
+}
+
 export function currentModelValue(): string {
   const choice = read(profileChoice)
   if (choice === 'auto') return 'auto'
@@ -654,7 +760,7 @@ export const PERSONAL_SKILLS_ROW: SwitchRow<'personalSkills'> = {
   key: 'personalSkills',
   group: 'reads',
   label: 'Read personal skills',
-  hint: 'Lists skills, slash commands and subagents from your home folder (~/.claude, ~/.agents, ~/.codex, ~/.gemini) in the composer picker. A skill body is read only when your prompt invokes it. Off until you turn it on.',
+  hint: 'Lists skills, slash commands and subagents from your home folder (~/.claude, ~/.agents, ~/.codex, ~/.gemini) in the composer picker. Each file is read on this machine for its name and description; its text is sent to your model only when your prompt invokes it. Off until you turn it on.',
   risk: 'Skill names and one-line descriptions from your home agent folders are shown in the panel; when you invoke a personal skill in a prompt, its text (masked for obvious keys) is sent to the model you run.',
   when: 'On when your skills or Claude ECC setup live in your home folder rather than inside each repository. Leave it off if you want Enhance Prompt to read only the open workspace.'
 }
@@ -669,7 +775,7 @@ export const switchRow = (key: string | null): SwitchRow | null => [...PRIVACY_R
 export const DISCLOSURES: Partial<Record<PrivacyKey | 'sendAfterEnhance' | 'personalSkills', string[]>> = {
   personalSkills: [
     'Scans only the standard skill, command and agent folders inside your home directory (~/.claude, ~/.agents, ~/.codex, ~/.gemini) to list their names and one-line descriptions in the Skills & commands picker.',
-    'Nothing from your home folder is added to prompts automatically: a personal skill or command file is read and sent to your model only when your prompt explicitly starts with its /command, $skill or @agent trigger.',
+    'Nothing from your home folder is added to prompts automatically: a personal skill or command file is read on this machine for its name and description when the list is made, and its text is sent to your model only when your prompt explicitly starts with its /command, $skill or @agent trigger.',
     'Values that look like keys, tokens or passwords are masked first, and links pointing outside those folders are never followed.',
     'You can untick an invoked skill in the context list for one run, or turn this switch off at any time in Settings.'
   ],

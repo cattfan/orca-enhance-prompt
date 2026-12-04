@@ -133,3 +133,32 @@
     display: none;
   }
 }
+
+/*
+ * A notice with a button (sonner's toast) in a narrow sidebar. sonner keeps the button beside the
+ * text at its full width and lets the text shrink to nothing: at 219 px the sentence had 0 to 8 px,
+ * one letter per line, and the notice was taller than the panel. The text keeps a least width, and
+ * the button goes under it when the two do not fit. At 380 px every language's button still fits
+ * beside 120 px of text, so nothing moves there. The selectors start at the toaster: sonner adds its
+ * own stylesheet after this one, and the more specific rule has to be ours.
+ */
+[data-sonner-toaster] [data-sonner-toast][data-styled='true'] {
+  flex-wrap: wrap;
+}
+[data-sonner-toaster] [data-sonner-toast][data-styled='true'] [data-content] {
+  flex: 1 1 120px;
+}
+/* The button never leaves the notice: a label longer than its row wraps inside the button. */
+[data-sonner-toaster] [data-sonner-toast][data-styled='true'] [data-button] {
+  max-width: 100%;
+  height: auto;
+  min-height: 24px;
+  white-space: normal;
+  text-align: start;
+}
+/* Room for the longest label (Vietnamese, 157 px) on one row of the narrowest panel. */
+@media (max-width: 320px) {
+  [data-sonner-toaster] [data-sonner-toast][data-styled='true'] {
+    padding: 12px;
+  }
+}

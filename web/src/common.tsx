@@ -113,17 +113,20 @@ export function Field({ label, children, className }: { label: string; children:
   )
 }
 
-/** A settings card: a title over a bordered list of rows (divided). */
+/**
+ * A settings card: a title over a bordered list of rows (divided). An action beside the title goes
+ * under it, still at the right, where the two do not fit on one row (a narrow sidebar).
+ */
 export function Group({ title, hint, action, children }: { title?: string; hint?: string; action?: ReactNode; children?: ReactNode }) {
   return (
     <section className="flex flex-col gap-1.5">
       {title ? (
-        <div className="flex items-center justify-between gap-2 px-0.5">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-0.5">
           <div className="flex items-center gap-1.5">
             <h3 className="text-muted-foreground text-xs font-semibold tracking-wide uppercase">{title}</h3>
             {hint ? <Hint text={hint} /> : null}
           </div>
-          {action}
+          {action ? <div className="ml-auto">{action}</div> : null}
         </div>
       ) : null}
       <div className="bg-card divide-y overflow-hidden rounded-xl border">{children}</div>
@@ -174,7 +177,10 @@ export function Segmented({ value, options, onChange, label }: { value: string; 
 
 export type Option = { value: string; label: string }
 
-/** shadcn's Select from a list of options. */
+/**
+ * shadcn's Select from a list of options. The picked option's text is also the picker's `title`:
+ * a value longer than the picker is cut at its edge, and hovering it says the whole of it.
+ */
 export function Pick({
   label,
   value,
@@ -197,7 +203,7 @@ export function Pick({
 }) {
   return (
     <Select value={value} onValueChange={onChange} disabled={disabled} onOpenChange={(open) => (open ? onOpen?.() : undefined)}>
-      <SelectTrigger size="sm" aria-label={label} className={cn('w-full min-w-0', className)}>
+      <SelectTrigger size="sm" aria-label={label} title={options.find((option) => option.value === value)?.label} className={cn('w-full min-w-0', className)}>
         <SelectValue placeholder={placeholder} />
       </SelectTrigger>
       <SelectContent position="popper" className="max-h-72">

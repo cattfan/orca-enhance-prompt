@@ -33,8 +33,6 @@ export const PRESETS: Preset[] = [
   { id: 'custom-cli', label: 'Custom CLI (prompt on stdin)', provider: 'cli', baseUrl: '', model: '', env: '' }
 ]
 
-export const isCliPreset = (id: string) => presetById(id).provider === 'cli'
-
 /** The preset used for an unknown id: OpenAI-compatible, everything typed by the person. */
 const CUSTOM_PRESET: Preset = PRESETS.find((preset) => preset.id === 'custom') ?? {
   id: 'custom',

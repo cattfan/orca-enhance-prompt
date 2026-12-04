@@ -1,10 +1,10 @@
 // What the panel does around sending and the history, with nothing drawn (src/panel/testing.ts):
 // a notice that carries a button (Undo, send anyway), Ctrl+Enter, an agent that is waiting for an
 // answer, and the history by project.
-import { read, set } from 'orca'
+import { plugin, read, set } from 'orca'
 import { assert, mockHost, test } from 'orca/testing'
-import { changeUiLanguage, enhanceNow, enhanceOrSend, refreshTargets, removeEntry, reuse, runNoticeAction, send } from './panel/actions.ts'
-import { busy, chatOnly, chats, contextShown, draft, filteredHistory, history, historyByProject, historyOpen, historyScope, lastRun, notice, put, result, resultFor, tab, targets } from './panel/state.ts'
+import { changeUiLanguage, enhanceNow, enhanceOrSend, pressClearHistory, refreshTargets, removeEntry, reuse, runNoticeAction, send } from './panel/actions.ts'
+import { busy, chatOnly, chats, confirmClearHistory, contextShown, draft, filteredHistory, history, historyByProject, historyOpen, historyScope, lastRun, notice, put, result, resultFor, tab, targets } from './panel/state.ts'
 import { mountPanel } from './panel/testing.ts'
 import { targetLabel } from './panel/view.ts'
 import { msg, withMessage } from './messages.ts'
@@ -105,7 +105,7 @@ test("with only Orca's chat, Send and Ctrl+Enter copy the prompt and say where t
 
 test('an agent waiting for an answer is not typed into unasked: the notice offers to type without Enter', async () => {
   const calls: { force?: boolean; enter?: boolean }[] = []
-  const blocked = Object.assign(new Error('blocked'), { code: 'conflict', text: msg('error.agent_blocked', { name: 'Claude' }) })
+  const blocked = Object.assign(new Error(withMessage(msg('error.agent_blocked', { name: 'Claude' }))), { code: 'conflict' })
   const host = mockHost({
     settings: { uiLanguage: 'vi' },
     requests: {
@@ -236,6 +236,33 @@ test('the history shows every project, or only the one in focus', async () => {
   await second.unmount()
 })
 
+test('the test panel is handed a refusal the way Orca hands it: a handler whose message is a field of its error, not inside the text, is not understood', async () => {
+  // What a worker handler throws when it forgets hostError(): the message is a field (an LlmError has
+  // it so). Orca passes on the code and the text only, and so does the panel under test.
+  const forgot = Object.assign(new Error('Claude is waiting for an answer from you.'), { code: 'conflict', text: msg('error.agent_blocked', { name: 'Claude' }), retries: 2 })
+  const host = mockHost({
+    requests: {
+      'models.get': models,
+      'targets.list': { targets: [{ terminalId: 't1', label: 'Claude · blocked', agent: 'claude', title: 'Claude', state: 'blocked' }] },
+      'prompt.send': () => {
+        throw forgot
+      }
+    }
+  })
+  const view = await mountPanel(host)
+  const caught: unknown = await plugin.request('prompt.send', { terminalId: 't1', text: 'Do the thing' }).then(
+    () => null,
+    (error: unknown) => error
+  )
+  assert.ok(caught instanceof Error)
+  assert.deepEqual({ text: caught.message, fields: Object.keys(caught), code: (caught as { code?: string }).code }, { text: 'Claude is waiting for an answer from you.', fields: ['code'], code: 'conflict' })
+  // So the panel does here what it would do in Orca: the sentence as a failure, and no offer to type anyway.
+  await send('Do the thing')
+  assert.deepEqual(read(notice), { tone: 'danger', text: 'Claude is waiting for an answer from you.' })
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
 test('in the real Orca a refusal comes as a code and a text only: the blocked agent is still recognised', async () => {
   // Orca passes on no other field of a thrown error (AGENTS.md): the message travels inside the text.
   const wire = Object.assign(new Error(withMessage(msg('error.agent_blocked', { name: 'Claude' }))), { code: 'conflict' })
@@ -305,6 +332,47 @@ test('Ctrl+Enter never sends what belongs to another project or was opened from 
   reuse(entry('h8', 'add a coupon field', 'Shop'))
   await enhanceOrSend()
   assert.deepEqual(sent, ['Better: add a coupon field'])
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('"Clear history" asks for a second press wherever it is: in the History tab and under "Stored on this machine"', async () => {
+  const asked: string[] = []
+  const host = mockHost({
+    storage: { history: [entry('h1', 'one'), entry('h2', 'two')] },
+    requests: {
+      'models.get': models,
+      'targets.list': { targets: [] },
+      'history.clear': () => {
+        asked.push('history.clear')
+        return { ok: true as const }
+      },
+      'data.clear': (input) => {
+        asked.push(`data.clear ${input.what}`)
+        return { ok: true as const }
+      },
+      'data.summary': { history: 0, profiles: 0, keys: 0, catalogs: 0 }
+    }
+  })
+  const view = await mountPanel(host)
+  // Settings, the trash beside the history count: one press deletes nothing, it asks.
+  await pressClearHistory('settings')
+  assert.deepEqual(asked, [], 'one press on the trash deleted the whole history')
+  assert.equal(read(history).length, 2)
+  assert.equal(read(confirmClearHistory), 'settings')
+  // The button of the other tab was not pressed: its first press asks too.
+  await pressClearHistory('history')
+  assert.deepEqual(asked, [])
+  assert.equal(read(confirmClearHistory), 'history')
+  await pressClearHistory('history')
+  assert.deepEqual(asked, ['history.clear'])
+  assert.equal(read(confirmClearHistory), null)
+  // Settings again: the second press clears, and says so.
+  await pressClearHistory('settings')
+  await pressClearHistory('settings')
+  assert.deepEqual(asked, ['history.clear', 'data.clear history'])
+  assert.equal(read(notice)?.text, 'History cleared.')
+  assert.equal(read(confirmClearHistory), null)
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })

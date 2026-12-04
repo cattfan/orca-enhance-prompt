@@ -2,7 +2,7 @@
 // it is being written, or after, never puts it in front of another project's agent.
 import { read } from 'orca'
 import { assert, mockHost, test, type MockRequests, type TestPanel } from 'orca/testing'
-import { enhanceNow, pickWorkspace, send } from './panel/actions.ts'
+import { enhanceNow, enhanceOrSend, pickWorkspace, send } from './panel/actions.ts'
 import { draft, lastRun, notice, parked, put, result, run, target, workspaceChoices, workspaceKey } from './panel/state.ts'
 import { mountPanel } from './panel/testing.ts'
 import { PRESETS, type ProfileView } from './presets.ts'
@@ -428,4 +428,125 @@ test('two projects of one name: what was written in the one Orca cannot tell doe
   assert.equal(read(draft), 'written in the first main')
   assert.deepEqual(view.errors, [])
   await view.unmount()
+})
+
+// ---- two projects of one name, neither of which Orca can tell: only their terminals differ.
+
+/** A panel host where every "main" is unknown to Orca (no id, no project) and lists `terminals`. */
+function unknownMains() {
+  let terminals = ['term-first']
+  const sent: { terminalId: string; text: string }[] = []
+  const pending: ((text: string) => void)[] = []
+  const host = mockHost({
+    requests: {
+      'models.get': { profiles: [gpt], hookProfileId: null, selectorProfileId: null, fromEnv: false, presets: PRESETS },
+      'models.detect': { found: [] },
+      'models.catalog': { models: [], source: '', fetchedAt: 1 },
+      'rules.get': { rules: [], structures: [] },
+      'targets.list': () => ({
+        targets: terminals.map((terminalId) => ({ terminalId, label: 'Claude · waiting', agent: 'claude', title: 'Claude', state: 'waiting' })),
+        workspace: 'main',
+        project: null,
+        workspaceId: null,
+        choices: sameName
+      }),
+      'prompt.enhance': () => new Promise((resolve) => pending.push((text) => resolve({ enhanced: text, model: 'm', profileName: 'gpt', ms: 5, attempts: [], context: [], notes: [] }))),
+      'prompt.send': (input) => {
+        sent.push({ terminalId: input.terminalId, text: input.text })
+        return { accepted: true }
+      }
+    }
+  })
+  return {
+    host,
+    sent,
+    pending,
+    /** Orca's focus moves to a "main" that lists these terminals. Not awaited while an Enhance still waits. */
+    open: (view: TestPanel, ids: string[]) => {
+      terminals = ids
+      return view.emit('workspace.changed', { context: { branch: 'main', displayName: 'main', terminals: ids.map((id) => ({ id, title: 'Claude' })) } })
+    }
+  }
+}
+
+test('two projects of one name that Orca cannot tell apart: what was written in the first is neither shown nor sent in the second, and is there again in the first', async () => {
+  const w = unknownMains()
+  const view = await mountPanel(w.host)
+  try {
+    assert.equal(read(workspaceKey), 'name:main')
+    put(draft, 'drop the old customers table')
+    const enhancing = enhanceNow()
+    await until(() => w.pending.length === 1)
+    w.pending[0]('Enhanced for the first main')
+    await enhancing
+    assert.equal(read(result), 'Enhanced for the first main')
+    // The other "main": the same name and branch, another terminal.
+    await w.open(view, ['term-second'])
+    await view.settled()
+    assert.equal(read(target), 'term-second')
+    assert.deepEqual({ draft: read(draft), result: read(result) }, { draft: '', result: '' }, "the second project shows the first one's prompt")
+    // Ctrl+Enter, then Send.
+    await enhanceOrSend()
+    await pressSend()
+    assert.deepEqual(w.sent, [], "the first project's prompt was typed into the second one's agent")
+    // Back in the first one all of it is there, and goes to its own agent.
+    await w.open(view, ['term-first'])
+    await view.settled()
+    assert.deepEqual({ draft: read(draft), result: read(result) }, { draft: 'drop the old customers table', result: 'Enhanced for the first main' })
+    await pressSend()
+    assert.deepEqual(w.sent, [{ terminalId: 'term-first', text: 'Enhanced for the first main' }])
+    assert.deepEqual(view.errors, [])
+  } finally {
+    for (const answer of w.pending) answer('')
+    await view.unmount()
+  }
+})
+
+test('the other project of the same name has no terminal yet: once one opens there, the first one\'s prompt is not in front of it', async () => {
+  const w = unknownMains()
+  const view = await mountPanel(w.host)
+  try {
+    put(draft, 'written in the first main')
+    put(result, 'Enhanced for the first main')
+    await w.open(view, [])
+    await view.settled()
+    await w.open(view, ['term-second'])
+    await view.settled()
+    assert.equal(read(target), 'term-second')
+    assert.deepEqual({ draft: read(draft), result: read(result) }, { draft: '', result: '' })
+    // A terminal more in the same project is no other project: what is written here stays.
+    put(draft, 'written in the second main')
+    await w.open(view, ['term-second', 'term-third'])
+    await view.settled()
+    assert.equal(read(draft), 'written in the second main')
+    assert.deepEqual(view.errors, [])
+  } finally {
+    await view.unmount()
+  }
+})
+
+test('a prompt still being written when the other project of the same name is opened: its answer waits for its own project', async () => {
+  const w = unknownMains()
+  const view = await mountPanel(w.host)
+  try {
+    put(draft, 'a task for the first main')
+    const enhancing = enhanceNow()
+    await until(() => w.pending.length === 1)
+    const moving = w.open(view, ['term-second'])
+    await wait()
+    w.pending[0]('Enhanced for the first main')
+    await Promise.all([enhancing, moving])
+    await view.settled()
+    assert.equal(read(result), '', 'the second project shows the answer written for the first')
+    assert.match(read(notice)?.text ?? '', /is kept for main: go back to that project to send it/)
+    await pressSend()
+    assert.deepEqual(w.sent, [])
+    await w.open(view, ['term-first'])
+    await view.settled()
+    assert.deepEqual({ draft: read(draft), result: read(result) }, { draft: 'a task for the first main', result: 'Enhanced for the first main' })
+    assert.deepEqual(view.errors, [])
+  } finally {
+    for (const answer of w.pending) answer('')
+    await view.unmount()
+  }
 })

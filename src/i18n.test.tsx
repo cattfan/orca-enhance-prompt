@@ -1,15 +1,17 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { read } from 'orca'
-import { assert, mockHost, test } from 'orca/testing'
+import { assert, mockHost, mountWorker, test } from 'orca/testing'
+import ts from 'typescript'
 import { currentLanguage, dictionaries, resolveLanguage, t, translate, UI_LANGUAGES } from './i18n.ts'
 import { changeUiLanguage, enhanceNow, previewContext } from './panel/actions.ts'
 import { contextNotes, contextShown, draft, put, run, say } from './panel/state.ts'
 import { mountPanel } from './panel/testing.ts'
 import { AGENT_STATE_LABELS, AUTO_MODE_HINTS, CAPABILITY_KIND_LABELS, DISCLOSURES, itemWhy, KEY_LABEL, OUTPUT_LANGUAGE_LABELS, PERSONAL_SKILLS_ROW, PRIVACY_GROUPS, PRIVACY_ROWS, QUICK_MODES, SDD_PHASE_LABELS, SECTION_LABELS, SEND_AFTER_ROW, STARTER_CAPABILITIES, STEP_LABELS } from './panel/view.ts'
-import { english, MESSAGES, msg, raw } from './messages.ts'
+import { english, MESSAGES, msg, raw, withMessage } from './messages.ts'
 import { CONTEXT_LEVEL_LABELS, PRESETS } from './presets.ts'
 import { STYLE_LABELS } from './prompts.ts'
 import { BUILT_IN_STRUCTURES } from './rules.ts'
+import * as main from './worker.ts'
 
 /** The text of every source file under a folder, its subfolders included (not the tests). */
 function sources(folder: URL): string[] {
@@ -73,6 +75,97 @@ test('the dictionaries hold only texts the plugin still shows', () => {
   }
 })
 
+/** Attributes whose value is for the code: no person reads it. */
+const CODE_ATTRIBUTES = new Set(['className', 'class', 'id', 'key', 'type', 'role', 'name', 'value', 'variant', 'size', 'side', 'align', 'position', 'theme', 'href', 'src', 'rel', 'target', 'htmlFor', 'dir', 'lang', 'aria-autocomplete'])
+
+/**
+ * Texts written straight into markup, which the scan of t() calls above cannot see: JSX text, a
+ * literal attribute, and a literal in a child or an attribute expression, alone or as a piece of a
+ * template, a sum or a choice (so also what is glued around a t() call). The file is parsed with the
+ * TypeScript compiler, so code is never taken for text. Only pieces with a word in them count.
+ */
+function markupLiterals(name: string, code: string): string[] {
+  const source = ts.createSourceFile(name, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+  const joins = [ts.SyntaxKind.PlusToken, ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken]
+  const pieces = (node: ts.Expression): string[] => {
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return [node.text]
+    if (ts.isTemplateExpression(node)) return [node.head.text, ...node.templateSpans.map((span) => span.literal.text)]
+    if (ts.isConditionalExpression(node)) return [...pieces(node.whenTrue), ...pieces(node.whenFalse)]
+    if (ts.isParenthesizedExpression(node)) return pieces(node.expression)
+    if (ts.isBinaryExpression(node) && joins.includes(node.operatorToken.kind)) return [...pieces(node.left), ...pieces(node.right)]
+    return []
+  }
+  const found: string[] = []
+  const visit = (node: ts.Node): void => {
+    if (ts.isJsxText(node)) found.push(node.text)
+    else if (ts.isJsxAttribute(node)) {
+      const attribute = node.name.getText(source)
+      const value = node.initializer
+      if (value && !CODE_ATTRIBUTES.has(attribute) && !attribute.startsWith('data-')) {
+        if (ts.isStringLiteral(value)) found.push(value.text)
+        else if (ts.isJsxExpression(value) && value.expression) found.push(...pieces(value.expression))
+      }
+    } else if (ts.isJsxExpression(node) && node.expression && (ts.isJsxElement(node.parent) || ts.isJsxFragment(node.parent))) found.push(...pieces(node.expression))
+    ts.forEachChild(node, visit)
+  }
+  visit(source)
+  return found.map((text) => text.trim()).filter((text) => /\p{L}{2,}/u.test(text))
+}
+
+/** Every .tsx file of the web panel, by its path under web/src (not the tests). */
+function markupFiles(folder: URL, prefix = ''): [string, string][] {
+  const out: [string, string][] = []
+  for (const entry of readdirSync(folder, { withFileTypes: true })) {
+    if (entry.isDirectory()) out.push(...markupFiles(new URL(`${entry.name}/`, folder), `${prefix}${entry.name}/`))
+    else if (/\.tsx$/.test(entry.name) && !/\.test\.tsx$/.test(entry.name)) out.push([`${prefix}${entry.name}`, readFileSync(new URL(entry.name, folder), 'utf8')])
+  }
+  return out
+}
+
+/**
+ * Written in the markup and left there, by file: the same in every language. A new entry needs a
+ * reason like these; anything else goes through t(), with an entry in every dictionary.
+ */
+const SAME_IN_EVERY_LANGUAGE: Record<string, string[]> = {
+  // The names of keys as a keyboard prints them, and the folders of the agents' tools.
+  'enhance.tsx': ['Tab', 'Enter', '(Ctrl+/)', '~/.claude · ~/.agents · ~/.codex · ~/.gemini'],
+  // Examples of what to type in a model's form: an id, a name, an address, arguments.
+  'sections.tsx': ['model-id', 'my-llm', 'https://…', 'run --quiet'],
+  // A footer button of the dialog kit that the panel never draws (no dialog asks for it).
+  'components/ui/dialog.tsx': ['Close']
+}
+
+test('no text is written straight into the panel\'s markup: JSX text and literal attributes go through t() too', () => {
+  // The scan sees what it must: a text, a literal attribute, a literal in an expression, a piece glued to a t() call.
+  const crafted = 'const a = <p title="Plain words" className="flex gap-2" aria-pressed={kind === "all"}>Some text {ok ? "Yes please" : null} {`${t("All")} (of them)`}</p>'
+  assert.deepEqual(markupLiterals('crafted.tsx', crafted), ['Plain words', 'Some text', 'Yes please', '(of them)'])
+  const files = markupFiles(new URL('../web/src/', import.meta.url))
+  // The panel's own files and its kit of components: far fewer means the scan lost its folder.
+  assert.ok(files.length > 10, `only ${files.length} files found`)
+  const found = files.flatMap(([name, code]) => markupLiterals(name, code).filter((text) => !(SAME_IN_EVERY_LANGUAGE[name] ?? []).includes(text)).map((text) => `${name}: ${text}`))
+  assert.deepEqual(found, [], 'pass these through t(), with an entry in every dictionary')
+})
+
+test('the worker has its own words in every language the dictionaries have: none falls back to the English ones', async () => {
+  const tooltips: Record<string, string> = {}
+  // With "Auto" the worker speaks the language Orca runs in, which a panel told it. It is the one
+  // way to Spanish: the language menu does not offer it, and the setting cannot hold it.
+  for (const [language, locale] of Object.entries({ en: 'en-US', es: 'es-ES', vi: 'vi-VN', zh: 'zh-CN' })) {
+    const host = mockHost({ settings: { uiLanguage: 'auto' }, storage: { [main.LOCALE_KEY]: locale }, results: { 'statusBar.update': { ok: true } } })
+    const worker = await mountWorker(main, { host })
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    tooltips[language] = (host.callsOf('statusBar.update').at(-1) as { tooltip: string }).tooltip
+    await worker.deactivate()
+  }
+  assert.deepEqual(Object.keys(tooltips).sort(), ['en', ...Object.keys(dictionaries)].sort())
+  // A language the worker has no words for gets the English ones (src/worker.ts): the same tooltip twice.
+  assert.equal(new Set(Object.values(tooltips)).size, 4, JSON.stringify(tooltips))
+  assert.match(tooltips.en, /^Click: open the right sidebar/)
+  assert.match(tooltips.es, /^Clic: abre la barra lateral derecha/)
+  assert.match(tooltips.vi, /^Bấm: mở thanh bên phải/)
+  assert.match(tooltips.zh, /^点击：打开右侧边栏/)
+})
+
 test('placeholders survive translation; auto follows the Orca locale', () => {
   assert.equal(translate('vi', 'Sent to {label}.', { label: 'Claude' }), 'Đã gửi tới Claude.')
   assert.equal(translate('zh', 'Saved {name}.', { name: 'GPT' }), '已保存 GPT。')
@@ -125,10 +218,8 @@ test('the panel speaks Vietnamese from the uiLanguage setting, and the language 
 test('worker notes, context labels and errors arrive as codes and show in the panel language', async () => {
   // English stays the same text as before codes existed.
   assert.equal(english(msg('error.all_failed', { list: [msg('error.attempt', { name: 'A', reason: msg('error.timeout') }), msg('error.attempt', { name: 'B', reason: raw('503: overloaded') })] })), 'All models failed. A: The request was cancelled or timed out. · B: 503: overloaded')
-  const failing = Object.assign(new Error('All models failed.'), {
-    code: 'action_failed',
-    text: msg('error.all_failed', { list: [msg('error.attempt', { name: 'A', reason: msg('error.timeout') })] })
-  })
+  // As the worker throws it (hostError): the message travels inside the error's text.
+  const failing = Object.assign(new Error(withMessage(msg('error.all_failed', { list: [msg('error.attempt', { name: 'A', reason: msg('error.timeout') })] }))), { code: 'action_failed' })
   const host = mockHost({
     settings: { uiLanguage: 'vi' },
     requests: {
@@ -180,6 +271,70 @@ test('a message about a switch that is off sends the person to the gear tab by t
       assert.ok(named !== '' && ((dict as Record<string, string>)[text] ?? '').includes(named), `${lang}: ${code} does not say "${named}"`)
     }
   }
+})
+
+test('Spanish: what can go wrong with "Read personal skills" says that the names of skills are shown, as the English does', () => {
+  const spanish = (dictionaries.es as Record<string, string>)[PERSONAL_SKILLS_ROW.risk] ?? ''
+  // The clause before the semicolon is the one about what the panel shows.
+  assert.match(PERSONAL_SKILLS_ROW.risk.split(';')[0], /^Skill names and one-line descriptions from your home agent folders/)
+  assert.match(spanish.split(';')[0], /habilidades/, `the first clause names no skill: "${spanish.split(';')[0]}"`)
+  assert.match(spanish.split(';')[0], /de agentes/)
+})
+
+test('Chinese: the second point of the personal-skills consent says which file is read, and that it goes to your model', () => {
+  const english = DISCLOSURES.personalSkills?.[1] ?? ''
+  assert.match(english, /a personal skill or command file is read on this machine/)
+  const chinese = (dictionaries.zh as Record<string, string>)[english] ?? ''
+  assert.match(chinese, /个人技能或命令/, `no "personal skill or command file" in: "${chinese}"`)
+  assert.match(chinese, /你的模型/)
+})
+
+test('"Read personal skills" says what is read: every listed file, for its name and description; only the text of an invoked one is sent', () => {
+  // The switch's line and the second point of its confirmation said a file "is read only when your
+  // prompt invokes it". Sent only then, yes; but every listed file is read when the list is made.
+  const said = { en: /read on this machine for its name and description/, vi: /được đọc ngay trên máy này để lấy tên và mô tả/, zh: /在本机读取/, es: /se lee en este equipo para obtener su nombre y descripción/ }
+  for (const english of [PERSONAL_SKILLS_ROW.hint, DISCLOSURES.personalSkills?.[1] ?? '']) {
+    assert.ok(!/read only when|read and sent to your model only when/.test(english), `"read only when invoked" is not what the code does: "${english}"`)
+    assert.match(english, said.en)
+    assert.match(english, /sent to your model only when your prompt/)
+    for (const language of ['vi', 'zh', 'es'] as const) {
+      const text = (dictionaries[language] as Record<string, string>)[english] ?? ''
+      assert.match(text, said[language], `${language} does not say that the file is read on this machine: "${text}"`)
+    }
+  }
+})
+
+test('a count or a value beside a label is part of the text, so each language has its own brackets and colon', () => {
+  assert.equal(translate('zh', 'All ({count})', { count: 7 }), '全部（7）')
+  assert.equal(translate('zh', '{label} ({count})', { label: '技能', count: 3 }), '技能（3）')
+  assert.equal(translate('zh', 'Context: {level}', { level: '深入' }), '上下文：深入')
+  assert.equal(translate('zh', 'Options: {summary}', { summary: '均衡' }), '选项：均衡')
+  assert.equal(translate('es', 'Context: {level}', { level: 'Profundo' }), 'Contexto: Profundo')
+  // Nothing in the panel glues a bracket or a colon to a t() call by hand.
+  const code = [...sources(new URL('./panel/', import.meta.url)), ...sources(new URL('../web/src/', import.meta.url))].join('\n')
+  const glued = code.match(/\$\{t\([^`\n]*?\)\}(?: \(|: )\$\{[^`\n]*/g) ?? []
+  assert.deepEqual(glued, [], 'built from pieces')
+})
+
+test('with no model saved, the Models tab points to the subscription CLIs where they are: below the sentence', () => {
+  const page = readFileSync(new URL('../web/src/sections.tsx', import.meta.url), 'utf8')
+  const sentence = 'Use a subscription CLI below, or add OpenAI'
+  const at = page.indexOf(`t('${sentence}`)
+  const group = page.indexOf("t('Use your subscription, no API key')")
+  assert.ok(at > 0 && group > at, 'the sentence does not say "below", or is no longer drawn before the group it names')
+  const all = dictionaries as Record<string, Record<string, string>>
+  const key = Object.keys(all.vi).find((text) => text.startsWith(sentence)) ?? ''
+  for (const [lang, word] of Object.entries({ vi: 'bên dưới', zh: '下面', es: 'de abajo' })) assert.ok((all[lang][key] ?? '').includes(word), `${lang}: "${all[lang][key]}"`)
+})
+
+test('"Delete everything" says, before it is pressed, what it deletes beyond the four things counted above it', () => {
+  const page = readFileSync(new URL('../web/src/sections.tsx', import.meta.url), 'utf8')
+  const said = 'Also deletes your rules and structures, the confirmations, saved drafts and results, and attached files.'
+  const button = page.indexOf("t('Delete everything')")
+  const line = page.indexOf(`t('${said}')`)
+  // In the same row as the button, under it.
+  assert.ok(button > 0 && line > button && line - button < 600, 'no such line beside the button')
+  for (const [lang, dict] of Object.entries(dictionaries)) assert.ok((dict as Record<string, string>)[said], `${lang} has no words for it`)
 })
 
 test('the brand "Enhance Prompt" is the same in every language', async () => {

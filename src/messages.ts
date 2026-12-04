@@ -16,6 +16,7 @@ export const MESSAGES = {
   'note.project_files_off': 'Project files are off in Settings: workspace and agent only.',
   'note.preview_no_picker': 'Preview skips the AI file picker.',
   'note.picker_skipped': 'AI file picker skipped: {reason}',
+  'note.command_only': 'This prompt is only a command, with no request after it: it is left as it is, and no model was asked.',
 
   // Context item titles and why an item is there.
   'label.workspace': 'Workspace',
@@ -47,6 +48,7 @@ export const MESSAGES = {
   'error.cancelled': 'Cancelled.',
   'error.send_off': 'Sending to terminals is off in Settings.',
   'error.launch_off': 'Starting new agents is off in Settings, or not confirmed yet.',
+  'error.launch_too_long': 'This prompt is too long to start an agent with ({count} characters, at most {max}). Start the agent first, then send the prompt to it.',
   'error.open_off': 'Opening files in Orca is off in Settings.',
   // Shown inside "Could not load the list (…)": no capital, no full stop.
   'error.lists_off': 'online model lists are off in Settings',
@@ -60,7 +62,9 @@ export const MESSAGES = {
   'error.nothing_to_send': 'Nothing to send.',
   'error.invalid_profile': 'Invalid model profile.',
   'error.unknown_profile': 'Unknown profile.',
-  'result.test_ok': '{name} · {model} answered (key: {key}).',
+  // {key}: where the key came from, as the worker names it (`secret`, `env`, `subscription`…); the
+  // panel puts the words of the model's card there ("key saved"; src/panel/view.ts, testAnswer).
+  'result.test_ok': '{name} · {model} answered ({key}).',
   'error.bad_url': 'Invalid API base URL: {url}',
   'error.https_only': 'The API base URL must use https (http is allowed only for localhost).',
   'error.key_in_url': 'Put the API key in the Models tab, not in the URL.',

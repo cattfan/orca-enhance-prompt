@@ -21,28 +21,34 @@ import { capHistory, HISTORY_KEY, parseHistory, toJson, trimForHistory, type His
 import {
   candidates,
   ChainError,
+  effectiveBaseUrl,
   loadModels,
   resolveKey,
   runChain,
   saveModels,
   secretName,
   viewProfiles,
+  type Attempt,
   type ChainOptions
 } from './models.ts'
 import { isContextLevel, newProfileId, normalizeProfile, presetById, PRESETS, type ContextLevel, type ModelProfile, type ModelsConfig } from './presets.ts'
-import { buildSystemPrompt, buildUserMessage, cleanOutput, isStyle, PASTE_END, PASTE_START, restoreLeadCommand, splitLeadCommand, terminalChunks, terminalSafe, type Style } from './prompts.ts'
+import { buildSystemPrompt, buildUserMessage, cleanOutput, isBareCommand, isStyle, PASTE_END, PASTE_START, restoreLeadCommand, splitLeadCommand, terminalChunks, terminalSafe, type Style } from './prompts.ts'
 import { PANEL_REQUEST_LIMIT_MS, type HookRecord, type ModelsView } from './protocol.ts'
 import { CONSENTS_KEY, NEEDS_CONSENT, parseConsents, parseOtherAgentsLimits, parsePrivacy, type OtherAgentsLimits, type Privacy, type PrivacyKey } from './privacy.ts'
 import { createProgress, planSteps, type StepReporter } from './progress.ts'
 import { MODELS_KEY } from './presets.ts'
 import { BRAND, BRAND_SHORT } from './brand.ts'
-import { LlmError, messageOf } from './llm.ts'
+import { LlmError, messageOf, sameEndpoint } from './llm.ts'
 import { english, msg, raw, withMessage, type Message } from './messages.ts'
 
 const AUTO_MODES = ['off', 'rules', 'ai'] as const
 type AutoMode = (typeof AUTO_MODES)[number]
 /** Orca waits 2 s for a hook; leave room to answer. */
 const HOOK_BUDGET_MS = 1700
+/** The part of that time a prompt may wait for its project to be read (see `MAY_BE_COMMAND`). */
+const HOOK_READ_WAIT_MS = 600
+/** A first word in the shape of a command, a skill or a subagent: what `splitLeadCommand` looks at. */
+const MAY_BE_COMMAND = /^\s*[/$@][A-Za-z][A-Za-z0-9._:-]{0,63}(?:\s|$)/
 /**
  * How long a panel run may take. Orca ends a panel's request after 120 s, so:
  * - `budgetMs`: a run that must answer within one request (a caller that does not say it keeps
@@ -168,11 +174,19 @@ export function withHistory<T>(change: () => Promise<T>): Promise<T> {
   return next
 }
 
-/** The name of the agent in this terminal when Orca says it is blocked (waiting for the person), else null. */
-async function blockedAgent(orca: OrcaWorkerApi, terminalId: string): Promise<string | null> {
+/**
+ * What Orca says of the agent in this terminal. `blocked`: its name when it is blocked (waiting for
+ * the person), else null. `known` is false when Orca could not say: the list failed, or the
+ * terminal is neither one of the listed agents nor a terminal of the focused workspace (`agents.list`
+ * answers for the focused workspace only, and the focus may have moved since the terminal was picked).
+ */
+async function agentState(orca: OrcaWorkerApi, terminalId: string): Promise<{ blocked: string | null; known: boolean }> {
   const list = await orca.host.call('agents.list', {}).catch(() => null)
-  const agent = (list?.agents ?? []).find((entry) => entry.terminalId === terminalId)
-  return agent?.state === 'blocked' ? (agent.title ?? agent.agent ?? 'agent') : null
+  if (!list) return { blocked: null, known: false }
+  const agent = list.agents.find((entry) => entry.terminalId === terminalId)
+  if (agent) return { blocked: agent.state === 'blocked' ? (agent.title ?? agent.agent ?? 'agent') : null, known: true }
+  const focus = await orca.host.call('workspace.readContext', {}).catch(() => null)
+  return { blocked: null, known: focus?.terminals.some((terminal) => terminal.id === terminalId) ?? false }
 }
 
 /** Entries removed a moment ago, for Undo: in memory only, a few of them, for a short while. */
@@ -197,30 +211,45 @@ async function addHistory(orca: OrcaWorkerApi, settings: Settings, entry: Omit<H
   })
 }
 
-/** Asks a model to choose relevant files from a list; answers a JSON array of paths. */
+/**
+ * Asks a model to choose relevant files from a list (it answers a JSON array of paths). Answers the
+ * paths, and as `by` the model that chose them, named as the progress card names a model; `asking`
+ * hears each model when it is asked, since the prompt and the file list go to it.
+ */
 async function pickFilesWithModel(
   orca: OrcaWorkerApi,
-  config: ModelsConfig,
+  list: ModelProfile[],
   settings: Settings,
   tree: string[],
   prompt: string,
   signal?: AbortSignal,
-  totalMs: number = RUN_LIMITS.pickerMs
-): Promise<string[]> {
+  totalMs: number = RUN_LIMITS.pickerMs,
+  asking?: (model: string) => void
+): Promise<{ paths: string[]; by: string }> {
   const system =
     'You pick source files relevant to a coding task. Answer ONLY a JSON array of up to 8 file paths copied exactly from the list, most relevant first. No prose.'
   const user = `<task>\n${prompt}\n</task>\n<files>\n${tree.join('\n')}\n</files>`
-  const list = candidates(config.profiles, config.selectorProfileId, settings.fallbackEnabled)
-  const { text } = await runChain(orca, list, system, user, chainOptions(settings, signal, { timeoutMs: RUN_LIMITS.pickerMs, totalMs }))
-  const match = /\[[\s\S]*\]/.exec(text)
-  if (!match) return []
+  const result = await runChain(
+    orca,
+    list,
+    system,
+    user,
+    chainOptions(settings, signal, {
+      timeoutMs: RUN_LIMITS.pickerMs,
+      totalMs,
+      onAttempt: (profile, model, attempt, total) => asking?.(`${profile.name} · ${model || 'default'}${attempt > 1 ? ` · ${attempt}/${total}` : ''}`)
+    })
+  )
+  const by = `${result.profile.name} · ${result.attempts.find((attempt) => attempt.ok)?.model ?? ''}`
+  const match = /\[[\s\S]*\]/.exec(result.text)
+  if (!match) return { paths: [], by }
   let parsed: unknown
   try {
     parsed = JSON.parse(match[0])
   } catch {
-    return []
+    return { paths: [], by }
   }
-  return Array.isArray(parsed) ? parsed.filter((p): p is string => typeof p === 'string').slice(0, 8) : []
+  return { paths: Array.isArray(parsed) ? parsed.filter((p): p is string => typeof p === 'string').slice(0, 8) : [], by }
 }
 
 /**
@@ -271,6 +300,41 @@ export function allowedLevel(requested: ContextLevel, settings: Settings): Conte
 
 const PROJECT_FILES_OFF = msg('note.project_files_off')
 
+/**
+ * The commands, skills and subagents the panel lists (`project.capabilities`): the project's while
+ * "Read project files" is on, whatever the context level, and the person's own with their opt-in.
+ * A run asks the same list for the command its prompt begins with, so what the panel shows as kept
+ * is kept. `hint` is what the panel knows the workspace as.
+ */
+async function listedCapabilities(orca: OrcaWorkerApi, settings: Settings, hint: string | null, signal?: AbortSignal) {
+  const personalEnabled = await personalSkillsEnabled(orca)
+  let projectItems: Awaited<ReturnType<typeof staticParts>>['capabilities'] = []
+  let toolkits: string[] = []
+  if (settings.privacy.allowProjectFiles) {
+    const focused = await orca.host.call('workspace.readContext', {}).catch(() => null)
+    const workspace = focused ? await findFocusedWorkspace(orca, focused, hint) : null
+    if (workspace && isLocalWorkspace(workspace)) {
+      const parts = await staticParts(workspace.path, settings.extraContextFiles, false, settings.privacy.allowGit, signal)
+      projectItems = parts.capabilities
+      toolkits = parts.toolkits
+    }
+  }
+  const personalItems = personalEnabled ? await discoverPersonalCapabilities(PERSONAL_HOME.dir, signal) : []
+  return { items: mergeCapabilities(projectItems, personalItems), toolkits, personalEnabled }
+}
+
+/** Waits for `work` to end, `ms` at most. */
+function atMost(work: Promise<unknown>, ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer)
+      resolve()
+    }
+    const timer = setTimeout(done, ms)
+    void work.then(done, done)
+  })
+}
+
 export async function enhance(
   orca: OrcaWorkerApi,
   input: {
@@ -300,6 +364,11 @@ export async function enhance(
   const settings = await readSettings(orca)
   const config = await loadModels(orca)
   const style: Style = isStyle(input.style) ? input.style : settings.defaultStyle
+  // A prompt that is only a command has no request in it: it goes out as it came, no model is
+  // asked and nothing is read. (With a file attached there is something to write about.)
+  const noFiles = (input.files ?? []).length === 0
+  const asItCame = () => ({ enhanced: prompt, profile: null, attempts: [] as Attempt[], items: [] as ContextItem[], notes: [msg('note.command_only')], settings, style, project: null })
+  if (noFiles && isBareCommand(prompt)) return asItCame()
   const requested: ContextLevel = isContextLevel(input.level) ? input.level : settings.contextLevel
   const level = allowedLevel(requested, settings)
   const privacy = gatherPrivacy(settings)
@@ -307,6 +376,15 @@ export async function enhance(
   // Which project this run is for, settled before anything slow: the person may look at another
   // project while the context is gathered, and the rules and the history entry are this one's.
   const own = await ownRules(orca, typeof input.workspaceId === 'string' ? input.workspaceId : null)
+
+  const chosenModel = input.model?.trim().slice(0, 200)
+  // The picked model applies to the picked profile only; the rest of the chain keeps its own models.
+  const list = candidates(config.profiles, input.profileId ?? null, settings.fallbackEnabled).map((profile) =>
+    chosenModel && profile.id === input.profileId ? { ...profile, model: chosenModel } : profile
+  )
+  // The Max level's file picker asks the "File picker model" of the Models tab when one is set, else
+  // the models of this run: the prompt and the file list go to no model the run would not use.
+  const pickers = config.selectorProfileId ? candidates(config.profiles, config.selectorProfileId, settings.fallbackEnabled) : list
 
   const allowPersonalSkills = await personalSkillsEnabled(orca)
   const gathered = await gatherContext(orca, {
@@ -318,7 +396,9 @@ export async function enhance(
     extraFiles: settings.extraContextFiles,
     excludePatterns: settings.excludePatterns,
     // The picker gets its own share, so the rewrite itself always has time left.
-    pickFiles: (tree, task) => pickFilesWithModel(orca, config, settings, tree, task, signal, Math.min(RUN_LIMITS.pickerMs, (left() ?? Infinity) / 2)),
+    // Its step names the model that is asked, as the last step names the one that writes the prompt.
+    pickFiles: (tree, task) =>
+      pickFilesWithModel(orca, pickers, settings, tree, task, signal, Math.min(RUN_LIMITS.pickerMs, (left() ?? Infinity) / 2), (model) => step('pick', 'running', model)),
     ...privacy,
     allowPersonalSkills,
     personalHomeDir: PERSONAL_HOME.dir,
@@ -330,7 +410,15 @@ export async function enhance(
   const agentItem = gathered.items.find((entry) => entry.kind === 'agent')
   const language = input.language && /^[a-z]{2,4}$/.test(input.language) ? input.language : settings.outputLanguage
   // Preserve a leading `/command`, `$skill` or known `@agent` trigger mechanically around the rewrite.
-  const lead = splitLeadCommand(prompt, gathered.capabilities.map((cap) => cap.trigger))
+  let lead = splitLeadCommand(prompt, gathered.capabilities.map((cap) => cap.trigger))
+  // Below Standard the gather reads no project, while the panel lists the project's commands at
+  // every level and shows the one a prompt begins with as kept: the run asks that same list.
+  if (!lead && !atLeast(level, 'standard') && MAY_BE_COMMAND.test(prompt)) {
+    const listed = await listedCapabilities(orca, settings, typeof input.workspaceId === 'string' ? input.workspaceId : null, signal)
+    lead = splitLeadCommand(prompt, listed.items.map((cap) => cap.trigger))
+  }
+  // Only a command as well, by a trigger the project's own list knows (`@agent`).
+  if (noFiles && lead && !lead.rest) return asItCame()
   const promptForModel = lead?.rest || prompt
   const system = buildSystemPrompt({
     style,
@@ -361,11 +449,6 @@ export async function enhance(
   const user = [buildUserMessage(promptForModel, gathered.items), imagesBlock(images), otherFiles.length > 0 ? `<attached_files>\n${otherFiles.map((path, index) => `${index + 1}. ${path}`).join('\n')}\n</attached_files>` : '']
     .filter(Boolean)
     .join('\n\n')
-  const chosenModel = input.model?.trim().slice(0, 200)
-  // The picked model applies to the picked profile only; the rest of the chain keeps its own models.
-  const list = candidates(config.profiles, input.profileId ?? null, settings.fallbackEnabled).map((profile) =>
-    chosenModel && profile.id === input.profileId ? { ...profile, model: chosenModel } : profile
-  )
   /** The model being tried, as the progress card names it. */
   let tried = ''
   try {
@@ -492,32 +575,36 @@ export const statusBarText = (mode: AutoMode): string => `${BRAND_SHORT}: ${mode
  * What the worker itself says, per panel language: the status bar's tooltip, and the answers of
  * its commands, which Orca shows.
  */
-const WORKER_WORDS: Record<string, { modes: Record<AutoMode, string>; tooltip: (mode: string) => string; answer: (mode: string) => string; bar: { hidden: string; shown: string } }> = {
+const WORKER_WORDS: Record<string, { modes: Record<AutoMode, string>; tooltip: (state: string) => string; answer: (mode: string) => string; noModel: string; bar: { hidden: string; shown: string } }> = {
   en: {
     modes: { off: 'off', rules: 'on (rules)', ai: 'on (AI)' },
-    tooltip: (mode) =>
-      `Click: open the right sidebar (${SIDEBAR_KEY}), then the lightbulb tab "${BRAND}".\nAuto-enhance is ${mode}. Change it under the panel's gear icon or in the command palette.\nSettings and updates: Settings → Plugins → Enhance Prompt.`,
+    tooltip: (state) =>
+      `Click: open the right sidebar (${SIDEBAR_KEY}), then the lightbulb tab "${BRAND}".\n${state} Change it under the panel's gear icon or in the command palette.\nSettings and updates: Settings → Plugins → ${BRAND}.`,
     answer: (mode) => `Auto-enhance is ${mode}.`,
+    noModel: 'Auto-enhance (AI) is on, but has no API model to use: add one in the Models tab, or use Rules.',
     bar: { hidden: 'Status bar item hidden.', shown: 'Status bar item shown.' }
   },
   es: {
     modes: { off: 'desactivada', rules: 'activada (reglas)', ai: 'activada (IA)' },
-    tooltip: (mode) =>
-      `Clic: abre la barra lateral derecha (${SIDEBAR_KEY}), luego la pestaña de la bombilla «${BRAND}».\nLa mejora automática está ${mode}. Cámbiala en el engranaje del panel o en la paleta de comandos.\nAjustes y actualizaciones: Ajustes → Plugins → Enhance Prompt.`,
+    tooltip: (state) =>
+      `Clic: abre la barra lateral derecha (${SIDEBAR_KEY}), luego la pestaña de la bombilla «${BRAND}».\n${state} Cámbiala en el engranaje del panel o en la paleta de comandos.\nAjustes y actualizaciones: Ajustes → Plugins → ${BRAND}.`,
     answer: (mode) => `La mejora automática está ${mode}.`,
+    noModel: 'La mejora automática (IA) está activada, pero no tiene ningún modelo de API que usar: añade uno en Modelos, o usa Reglas.',
     bar: { hidden: 'Elemento de la barra de estado oculto.', shown: 'Elemento de la barra de estado visible.' }
   },
   vi: {
     modes: { off: 'tắt', rules: 'bật (quy tắc)', ai: 'bật (AI)' },
-    tooltip: (mode) =>
-      `Bấm: mở thanh bên phải (${SIDEBAR_KEY}), rồi chọn tab bóng đèn "${BRAND}".\nTự cải thiện đang ${mode}. Đổi ở biểu tượng bánh răng của panel hoặc trong command palette.\nCài đặt và cập nhật: Settings → Plugins → Enhance Prompt.`,
+    tooltip: (state) =>
+      `Bấm: mở thanh bên phải (${SIDEBAR_KEY}), rồi chọn tab bóng đèn "${BRAND}".\n${state} Đổi ở biểu tượng bánh răng của panel hoặc trong command palette.\nCài đặt và cập nhật: Settings → Plugins → ${BRAND}.`,
     answer: (mode) => `Tự cải thiện đang ${mode}.`,
+    noModel: 'Tự cải thiện (AI) đang bật nhưng không có model API nào để dùng: thêm một model trong tab Model, hoặc dùng Luật.',
     bar: { hidden: 'Đã ẩn mục trên thanh trạng thái.', shown: 'Đã hiện mục trên thanh trạng thái.' }
   },
   zh: {
     modes: { off: '关', rules: '开（规则）', ai: '开（AI）' },
-    tooltip: (mode) => `点击：打开右侧边栏（${SIDEBAR_KEY}），再选灯泡标签 “${BRAND}”。\n自动优化：${mode}。可在面板的齿轮图标下或命令面板中更改。\n设置与更新：Settings → Plugins → Enhance Prompt。`,
+    tooltip: (state) => `点击：打开右侧边栏（${SIDEBAR_KEY}），再选灯泡标签 “${BRAND}”。\n${state}可在面板的齿轮图标下或命令面板中更改。\n设置与更新：Settings → Plugins → ${BRAND}。`,
     answer: (mode) => `自动优化：${mode}。`,
+    noModel: '自动优化（AI）已开启，但没有可用的 API 模型：请在“模型”中添加一个，或改用规则。',
     bar: { hidden: '状态栏项目已隐藏。', shown: '状态栏项目已显示。' }
   }
 }
@@ -543,26 +630,46 @@ async function workerWords(orca: OrcaWorkerApi) {
   return WORKER_WORDS[await workerLanguage(orca)] ?? WORKER_WORDS.en
 }
 
-/** What a command that set the mode answers, in the panel's language. */
-async function modeAnswer(orca: OrcaWorkerApi, mode: AutoMode): Promise<string> {
+/**
+ * The models the auto-enhance hook may ask. CLI models take seconds to start and the hook has under
+ * 2 s, so API models only.
+ */
+function hookModels(config: ModelsConfig, settings: Settings): ModelProfile[] {
+  return candidates(config.profiles, config.hookProfileId, settings.fallbackEnabled).filter((profile) => profile.enabled && profile.provider !== 'cli')
+}
+
+/**
+ * What the worker says of the mode, in the panel's language: its plain sentence, or (`stuck`) that
+ * "with AI" is on and the hook has no model to ask, so every prompt goes out unchanged. A command's
+ * answer and the status bar's tooltip say the same.
+ */
+async function modeState(orca: OrcaWorkerApi, settings: Settings): Promise<{ sentence: string; stuck: boolean }> {
   const words = await workerWords(orca)
-  return words.answer(words.modes[mode])
+  const stuck = settings.autoEnhanceMode === 'ai' && hookModels(await loadModels(orca), settings).length === 0
+  return { sentence: stuck ? words.noModel : words.answer(words.modes[settings.autoEnhanceMode]), stuck }
+}
+
+/** What a command that set the mode answers. */
+async function modeAnswer(orca: OrcaWorkerApi, mode: AutoMode): Promise<string> {
+  return (await modeState(orca, { ...(await readSettings(orca)), autoEnhanceMode: mode })).sentence
 }
 
 async function refreshStatusBar(orca: OrcaWorkerApi): Promise<void> {
   if (!orca.host.has('statusBar.update')) return
   const all = await orca.settings.get()
-  const { autoEnhanceMode } = await readSettings(orca)
+  const settings = await readSettings(orca)
+  const { autoEnhanceMode } = settings
   const display = typeof all.statusBarItem === 'string' ? all.statusBarItem : 'full'
   const words = await workerWords(orca)
+  const state = await modeState(orca, settings)
   await orca.host
     .call('statusBar.update', {
       id: 'auto-enhance',
       visible: display !== 'hidden',
       text: display === 'icon' ? '' : statusBarText(autoEnhanceMode),
       icon: 'lightbulb',
-      tone: autoEnhanceMode === 'off' ? 'neutral' : 'accent',
-      tooltip: words.tooltip(words.modes[autoEnhanceMode])
+      tone: autoEnhanceMode === 'off' ? 'neutral' : state.stuck ? 'warning' : 'accent',
+      tooltip: words.tooltip(state.sentence)
     })
     .catch(() => undefined)
 }
@@ -706,20 +813,23 @@ async function waitForRun(orca: OrcaWorkerApi, run: LiveRun, signal: AbortSignal
     endRun(run)
     if (!first.ok) throw first.error
     const { result } = first
-    const model = result.attempts.find((attempt) => attempt.ok)?.model ?? result.profile.model
-    void notifyDone(orca, result.settings, model, Date.now() - run.started)
-    await addHistory(orca, result.settings, {
-      original: run.input.prompt.trim(),
-      enhanced: result.enhanced,
-      style: result.style,
-      model,
-      source: 'panel',
-      ...(result.project ? { project: result.project } : {})
-    }).catch((error) => orca.log(`history: ${(error as Error).message}`))
+    const model = result.attempts.find((attempt) => attempt.ok)?.model ?? result.profile?.model ?? ''
+    // No model was asked (a prompt that is only a command): nothing to announce or to keep.
+    if (result.profile) {
+      void notifyDone(orca, result.settings, model, Date.now() - run.started)
+      await addHistory(orca, result.settings, {
+        original: run.input.prompt.trim(),
+        enhanced: result.enhanced,
+        style: result.style,
+        model,
+        source: 'panel',
+        ...(result.project ? { project: result.project } : {})
+      }).catch((error) => orca.log(`history: ${(error as Error).message}`))
+    }
     return {
       enhanced: result.enhanced,
       model,
-      profileName: result.profile.name,
+      profileName: result.profile?.name ?? '',
       ms: Date.now() - run.started,
       attempts: result.attempts,
       context: view(result.items),
@@ -801,20 +911,26 @@ function registerRunHandlers(orca: OrcaWorkerApi): void {
     // An agent that is waiting for an answer (a permission, a question) takes what is typed as that
     // answer, and Enter could approve what it asked. So the person is told first, and when they
     // send anyway the text is typed without Enter.
-    const blocked = await blockedAgent(orca, terminalId)
+    const { blocked, known } = await agentState(orca, terminalId)
     if (blocked && force !== true) throw hostError(msg('error.agent_blocked', { name: blocked }), 'conflict')
+    const wantsEnter = force !== true && (enter ?? settings.sendPressEnter)
     // `force` is the press of "Type it without Enter": no Enter then, whatever the agent's state is
-    // by now (the person may have answered it in the meantime).
-    const pressEnter = force !== true && !blocked && (enter ?? settings.sendPressEnter)
+    // by now (the person may have answered it in the meantime). Nor when Orca could not say what the
+    // agent is doing: it may be asking something, so the text is typed and the person presses Enter.
+    const pressEnter = wantsEnter && !blocked && known
+    // A line feed is Enter to a shell and to many agents. Where Enter must not be pressed (a forced
+    // send, a state Orca could not tell), "Raw text" would still submit the first line: the lines
+    // are joined there, as the "single line" mode does.
+    const careful = (force === true || !known) && settings.sendMode === 'raw'
     // Long prompts go in pieces: Orca accepts at most 4096 characters per call, and keeps writes to
     // one terminal in order.
-    const result = await sendPieces(orca, terminalId, pieces)
+    const result = await sendPieces(orca, terminalId, careful ? terminalChunks(text, 'single-line') : pieces)
     if (pressEnter && result.accepted) {
       // Give the agent's TUI a beat to take the paste before submitting it.
       await new Promise((resolve) => setTimeout(resolve, 150))
       await orca.host.call('terminal.sendText', { terminalId, text: '\r' })
     }
-    return { accepted: result.accepted }
+    return { accepted: result.accepted, ...(wantsEnter && !pressEnter ? { withoutEnter: true as const } : {}) }
   })
 
   orca.panels.handle('prompt.copy', async ({ text }) => copyToClipboard(text))
@@ -832,23 +948,9 @@ function registerRunHandlers(orca: OrcaWorkerApi): void {
     }
   })
 
-  orca.panels.handle('project.capabilities', async (input, { signal }) => {
-    const [settings, personalEnabled] = await Promise.all([readSettings(orca), personalSkillsEnabled(orca)])
-    let projectItems: Awaited<ReturnType<typeof staticParts>>['capabilities'] = []
-    let toolkits: string[] = []
-    if (settings.privacy.allowProjectFiles) {
-      const focused = await orca.host.call('workspace.readContext', {}).catch(() => null)
-      const hint = input && typeof input.workspaceId === 'string' ? input.workspaceId : null
-      const workspace = focused ? await findFocusedWorkspace(orca, focused, hint) : null
-      if (workspace && isLocalWorkspace(workspace)) {
-        const parts = await staticParts(workspace.path, settings.extraContextFiles, false, settings.privacy.allowGit, signal)
-        projectItems = parts.capabilities
-        toolkits = parts.toolkits
-      }
-    }
-    const personalItems = personalEnabled ? await discoverPersonalCapabilities(PERSONAL_HOME.dir, signal) : []
-    return { items: mergeCapabilities(projectItems, personalItems), toolkits, personalEnabled }
-  })
+  orca.panels.handle('project.capabilities', async (input, { signal }) =>
+    listedCapabilities(orca, await readSettings(orca), input && typeof input.workspaceId === 'string' ? input.workspaceId : null, signal)
+  )
 
   orca.panels.handle('personalSkills.set', async ({ enabled }) => {
     const on = enabled === true
@@ -989,10 +1091,16 @@ function registerModelHandlers(orca: OrcaWorkerApi): void {
   orca.panels.handle('models.catalog', async (input) => {
     const preset = presetById(input.preset)
     const config = await loadModels(orca)
-    const profile = input.profileId ? config.profiles.find((entry) => entry.id === input.profileId) : undefined
+    const saved = input.profileId ? config.profiles.find((entry) => entry.id === input.profileId) : undefined
+    const baseUrl = (input.baseUrl ?? saved?.baseUrl ?? '').trim() || preset.baseUrl
+    // A saved key belongs to the address it was saved for. The edit form asks for the list of
+    // whatever address it holds (another provider picked, an address typed) before anything is
+    // saved: for any other address the request is the form's alone, with the form's API style, the
+    // key typed there, or the picked provider's environment key at that provider's own address.
+    const profile = saved && sameEndpoint(baseUrl, effectiveBaseUrl(saved)) ? saved : undefined
     const provider = profile?.provider ?? (input.provider === 'anthropic' ? 'anthropic' : preset.provider)
-    const baseUrl = (input.baseUrl ?? profile?.baseUrl ?? '').trim() || preset.baseUrl
-    const command = (input.command ?? profile?.command ?? '').trim()
+    const env = !saved || profile || sameEndpoint(baseUrl, preset.baseUrl) ? preset.env : ''
+    const command = (input.command ?? saved?.command ?? '').trim()
     // CLIs share one catalog per preset; APIs one per endpoint (keys differ per profile, lists rarely do).
     const cliKey = `catalog:v3:${preset.id}`
     // Claude Code's list is read from its program: a new version (other size or date) is a new list.
@@ -1010,7 +1118,7 @@ function registerModelHandlers(orca: OrcaWorkerApi): void {
     const running = catalogsInFlight.get(flightKey)
     if (running) return running
     const fetching = (async (): Promise<Catalog> => {
-      const catalog = await fetchCatalog(orca, { presetId: preset.id, env: preset.env, provider, baseUrl, command, profile, typedKey: input.apiKey?.trim() })
+      const catalog = await fetchCatalog(orca, { presetId: preset.id, env, provider, baseUrl, command, profile, typedKey: input.apiKey?.trim() })
       if (catalog.models.length > 0) {
         await orca.storage.set(cacheKey, { ...catalog, models: catalog.models.map((model) => ({ ...model })) })
         // Lists of earlier Claude Code versions are never read again.
@@ -1155,8 +1263,8 @@ function wasLaunchedHere(prompt: string): boolean {
   return launchedPrompts.has(terminalSafe(prompt).trim())
 }
 
-/** Projects whose context the hook is reading for the next prompt that goes there. */
-const warming = new Set<string>()
+/** Projects whose context the hook is reading for the next prompt that goes there, each with its read. */
+const warming = new Map<string, Promise<void>>()
 
 /** What auto-enhance did last, for the Settings section: a prompt it let through unchanged says why. */
 let lastHook: HookRecord | null = null
@@ -1182,26 +1290,41 @@ function registerAutoEnhance(orca: OrcaWorkerApi): void {
       noteHook(orca, { outcome: 'appended', agent: event.agent })
       return next({ ...event, prompt: `${prompt.trimEnd()}\n\n${append}` })
     }
+    // A prompt that is only a command (`/compact`) has no request to rewrite: it goes out as it came.
+    if (isBareCommand(prompt)) return
     try {
       const config = await loadModels(orca)
       // The project the prompt goes to, which need not be the one in focus.
       const place = await hookPlace(orca, event.terminalId)
-      const items = settings.autoEnhanceContext ? hookContext(place, settings.privacy.allowProjectFiles) : []
       // A project that is not in focus has not been read yet: read it now, for the next prompt that
       // goes there (this one has 2 s and goes with the workspace's name alone).
       if (settings.autoEnhanceContext && settings.privacy.allowProjectFiles && place?.workspace && isLocalWorkspace(place.workspace) && !cachedStatic(place.workspace.path)) {
         const root = place.workspace.path
         // Once per project at a time: several tasks sent to one project start one read, not one each.
-        if (!warming.has(root)) {
-          warming.add(root)
-          void staticParts(root, settings.extraContextFiles, true, settings.privacy.allowGit)
-            .catch(() => undefined)
+        let reading = warming.get(root)
+        if (!reading) {
+          reading = staticParts(root, settings.extraContextFiles, true, settings.privacy.allowGit)
+            .then(() => undefined, () => undefined)
             .finally(() => warming.delete(root))
+          warming.set(root, reading)
+        }
+        // Not so a prompt whose first word may be one of that project's commands: rewritten as a
+        // sentence, the command would be gone. It waits for the read, a part of the hook's time at
+        // most, and goes out as it came when the project is not read by then.
+        if (MAY_BE_COMMAND.test(prompt) && !splitLeadCommand(prompt)) {
+          await atMost(reading, HOOK_READ_WAIT_MS)
+          if (!cachedStatic(root)) {
+            orca.log('auto-enhance skipped: the project was not read in time to tell whether the prompt begins with one of its commands')
+            return
+          }
         }
       }
+      const items = settings.autoEnhanceContext ? hookContext(place, settings.privacy.allowProjectFiles) : []
       const rules = rulesFor(parseRulesConfig(await orca.storage.get(RULES_KEY).catch(() => null)), place?.where ?? { workspace: null, project: null })
       const cached = settings.autoEnhanceContext && settings.privacy.allowProjectFiles && place?.workspace && isLocalWorkspace(place.workspace) ? cachedStatic(place.workspace.path) : null
       const lead = splitLeadCommand(prompt, cached?.capabilities.map((cap) => cap.trigger))
+      // Only a command as well, by a trigger the project's own list knows (`@agent`).
+      if (lead && !lead.rest) return
       const system = buildSystemPrompt({
         style: settings.defaultStyle,
         language: settings.outputLanguage,
@@ -1212,10 +1335,7 @@ function registerAutoEnhance(orca: OrcaWorkerApi): void {
         activeCommand: lead?.command ?? null,
         hasSkillsCatalog: items.some((entry) => entry.kind === 'skills')
       })
-      // CLI models take seconds to start; the hook has under 2 s, so it uses API models only.
-      const list = candidates(config.profiles, config.hookProfileId, settings.fallbackEnabled).filter(
-        (profile) => profile.enabled && profile.provider !== 'cli'
-      )
+      const list = hookModels(config, settings)
       if (list.length === 0) {
         // The panel's Auto-enhance section warns about this; the prompt goes through unchanged.
         orca.log('auto-enhance skipped: no enabled API model (subscription CLIs are too slow for the hook)')
@@ -1304,7 +1424,11 @@ function registerCommands(orca: OrcaWorkerApi): void {
   })
 
   orca.settings.onDidChange(({ key }) => {
-    if (key === 'autoEnhanceMode' || key === 'statusBarItem' || key === 'uiLanguage') void refreshStatusBar(orca)
+    if (key === 'autoEnhanceMode' || key === 'statusBarItem' || key === 'uiLanguage' || key === 'fallbackEnabled' || key === 'allowEnvKeys') void refreshStatusBar(orca)
+  })
+  // The models decide whether "with AI" has anything to ask: the item follows the Models tab.
+  orca.storage.onDidChange(({ key }) => {
+    if (key === MODELS_KEY) void refreshStatusBar(orca)
   })
   // The panel says which language Orca runs in; the status bar follows when that is news.
   orca.panels.handle('ui.locale', async ({ locale }) => {
@@ -1334,6 +1458,34 @@ async function refreshLive(orca: OrcaWorkerApi): Promise<void> {
   if (before.allowEditorSaves && !live.allowEditorSaves) forgetActivity('saves')
 }
 
+/** The confirmations are read, changed and written back: one change at a time, so none is lost. */
+let consentsQueue: Promise<unknown> = Promise.resolve()
+function withConsents<T>(change: () => Promise<T>): Promise<T> {
+  const next = consentsQueue.then(change, change)
+  consentsQueue = next.catch(() => undefined)
+  return next
+}
+
+/**
+ * A confirmation goes with its switch: of the switches in `keys`, one that is off loses its
+ * confirmation, so turned on again it asks again. The worker does this itself, since a switch can
+ * be turned off in Orca's Settings, or while no panel is open. It looks only when the worker starts
+ * and at a switch that has just changed, never while a confirmation is being given: the panel
+ * confirms first and turns the switch on after.
+ */
+async function withdrawConsents(orca: OrcaWorkerApi, keys: Iterable<string>): Promise<void> {
+  const asked = [...keys].filter((key): key is PrivacyKey => NEEDS_CONSENT.has(key as PrivacyKey))
+  if (asked.length === 0) return
+  await withConsents(async () => {
+    const [all, stored] = await Promise.all([orca.settings.get(), orca.storage.get(CONSENTS_KEY)])
+    const consents = parseConsents(stored)
+    const gone = asked.filter((key) => consents[key] === true && all[key] !== true)
+    if (gone.length === 0) return
+    for (const key of gone) delete consents[key]
+    await orca.storage.set(CONSENTS_KEY, consents as JsonValue)
+  }).catch((error) => orca.log(`consents: ${(error as Error).message}`))
+}
+
 /** A relative path inside a workspace, or null (absolute, parent folders, a secret file). */
 function workspacePath(path: unknown): string | null {
   if (typeof path !== 'string') return null
@@ -1351,10 +1503,12 @@ async function focusedWorkspaceId(orca: OrcaWorkerApi, hint: unknown): Promise<s
 
 /** The agent kinds a new agent can be started with: ids as Orca names them (letters, digits, - _). */
 const AGENT_KIND = /^[a-z][a-z0-9_-]{0,31}$/
+/** The longest prompt Orca's `agent.launch` takes. */
+const LAUNCH_PROMPT_MAX = 4096
 
 function registerIntegrations(orca: OrcaWorkerApi): void {
-  void refreshLive(orca)
-  orca.settings.onDidChange(() => void refreshLive(orca))
+  void withdrawConsents(orca, NEEDS_CONSENT).then(() => refreshLive(orca))
+  orca.settings.onDidChange(({ key }) => void withdrawConsents(orca, [key]).then(() => refreshLive(orca)))
   orca.storage.onDidChange(({ key }) => {
     if (key === CONSENTS_KEY) void refreshLive(orca)
   })
@@ -1378,17 +1532,21 @@ function registerIntegrations(orca: OrcaWorkerApi): void {
 
   /** Which confirmations were given, and which switches need one. */
   orca.panels.handle('consents.get', async () => {
-    const consents = parseConsents(await orca.storage.get(CONSENTS_KEY).catch(() => null))
+    // After a withdrawal that is under way: the panel asks when it hears a switch change, as the worker does.
+    const consents = await withConsents(async () => parseConsents(await orca.storage.get(CONSENTS_KEY).catch(() => null)))
     return { granted: [...NEEDS_CONSENT].filter((key) => consents[key] === true), needed: [...NEEDS_CONSENT] }
   })
 
   /** The person confirmed (or withdrew) a switch after reading what it allows, in the panel. */
   orca.panels.handle('consent.set', async ({ key, granted }) => {
     if (!NEEDS_CONSENT.has(key as PrivacyKey)) throw hostError(msg('error.invalid_request'), 'invalid_params')
-    const consents = parseConsents(await orca.storage.get(CONSENTS_KEY).catch(() => null))
-    if (granted) consents[key as PrivacyKey] = true
-    else delete consents[key as PrivacyKey]
-    await orca.storage.set(CONSENTS_KEY, consents as JsonValue)
+    const consents = await withConsents(async () => {
+      const kept = parseConsents(await orca.storage.get(CONSENTS_KEY).catch(() => null))
+      if (granted) kept[key as PrivacyKey] = true
+      else delete kept[key as PrivacyKey]
+      await orca.storage.set(CONSENTS_KEY, kept as JsonValue)
+      return kept
+    })
     await refreshLive(orca)
     return { granted: [...NEEDS_CONSENT].filter((entry) => consents[entry] === true) }
   })
@@ -1399,8 +1557,11 @@ function registerIntegrations(orca: OrcaWorkerApi): void {
     if (!settings.privacy.allowAgentLaunch) throw hostError(msg('error.launch_off'), 'not_permitted')
     if (!orca.host.has('agent.launch')) throw hostError(msg('error.unsupported'), 'unavailable')
     if (typeof agent !== 'string' || !AGENT_KIND.test(agent)) throw hostError(msg('error.invalid_request'), 'invalid_params')
-    const text = terminalSafe(String(prompt ?? '')).trim().slice(0, 20_000)
+    const text = terminalSafe(String(prompt ?? '')).trim()
     if (!text) throw hostError(msg('error.nothing_to_send'), 'invalid_params')
+    // Orca refuses a longer launch prompt with its schema's own sentence, and a prompt cut to fit
+    // would start the agent on half a task: said here in words, before Orca is asked.
+    if (text.length > LAUNCH_PROMPT_MAX) throw hostError(msg('error.launch_too_long', { count: text.length, max: LAUNCH_PROMPT_MAX }), 'invalid_params')
     const id = await focusedWorkspaceId(orca, workspaceId)
     if (!id) throw hostError(msg('note.no_workspace'), 'invalid_params')
     // This prompt is already enhanced: if Orca runs the auto-enhance hook on it, it goes through as it is.

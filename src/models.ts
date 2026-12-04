@@ -142,11 +142,12 @@ export class ChainError extends Error {
 
 /**
  * Orders the candidates: a chosen profile first, then (with fallback) the other enabled
- * profiles in their saved order.
+ * profiles in their saved order. A profile that is switched off is never one of them, chosen or
+ * not: the composer may still hold it as its pick, and a role (the file picker) may still name it.
  */
 export function candidates(profiles: ModelProfile[], preferredId: string | null, fallback: boolean): ModelProfile[] {
   const enabled = profiles.filter((profile) => profile.enabled)
-  const preferred = preferredId ? profiles.find((profile) => profile.id === preferredId) : undefined
+  const preferred = preferredId ? enabled.find((profile) => profile.id === preferredId) : undefined
   const ordered = preferred ? [preferred, ...enabled.filter((p) => p.id !== preferred.id)] : enabled
   return fallback ? ordered : ordered.slice(0, 1)
 }
@@ -161,6 +162,12 @@ export async function runChain(
   const attempts: Attempt[] = []
   if (list.length === 0) {
     throw new ChainError(msg('error.no_model'), 'invalid_params', attempts)
+  }
+  // The last model that can run. A profile that needs a key and has none is passed over in no
+  // time, so it is no "model that comes next" to keep time for.
+  let lastToRun: ModelProfile | undefined
+  for (const profile of list) {
+    if (!needsKey(profile) || (await resolveKey(orca, profile)).key) lastToRun = profile
   }
   const started = Date.now()
   let lastError: unknown = null
@@ -185,7 +192,7 @@ export async function runChain(
     // The per-model timeout keeps time for the model that comes next. The last one to try has no
     // next: within a run's own limit it may use all that is left, since stopping a slow answer
     // early would only turn it into an error.
-    const last = profile === list[list.length - 1]
+    const last = profile === lastToRun
     const limit = last && options.totalMs !== undefined ? remaining : Math.min(options.timeoutMs, remaining)
     let ranOut = false
     const timer = setTimeout(() => {

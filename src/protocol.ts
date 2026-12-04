@@ -104,7 +104,8 @@ declare module 'orca' {
     'prompt.send': {
       /** `force`: the person was told the agent is waiting for an answer from them and sends anyway (Enter is never pressed then). */
       input: { terminalId: string; text: string; enter?: boolean; force?: boolean }
-      output: { accepted: boolean }
+      /** `withoutEnter`: Enter was asked for and not pressed, because Orca could not say whether the agent waits for an answer. */
+      output: { accepted: boolean; withoutEnter?: true }
     }
     /** Copies `text` to the OS clipboard of the Orca host. */
     'prompt.copy': { input: { text: string }; output: { copied: boolean; error?: string } }
@@ -219,7 +220,8 @@ declare module 'orca' {
     'enhance.progress': {
       runId: string
       startedAt: number
-      steps: { key: string; status: 'pending' | 'running' | 'done' | 'skipped' | 'failed'; detail?: string }[]
+      /** `fraction`: the counted share of a running step, 0 to 1. `startedAt`: when the step started (ms). As `Step` in src/progress.ts. */
+      steps: { key: string; status: 'pending' | 'running' | 'done' | 'skipped' | 'failed'; detail?: string; fraction?: number; startedAt?: number }[]
     }
   }
 }

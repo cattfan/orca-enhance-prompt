@@ -4,6 +4,7 @@
 import { plugin, read, set } from 'orca'
 import { t } from '../../src/i18n.ts'
 import { files, notice, message, put, type AttachedFile } from '../../src/panel/state.ts'
+import { attachedTextChars } from '../../src/panel/view.ts'
 import { ATTACHMENT_CHUNK_BYTES, MAX_ATTACHMENT_BYTES, MAX_IMAGE_BYTES, sizeOver } from '../../src/image-limits.ts'
 
 export const MAX_FILES = 8
@@ -61,7 +62,9 @@ async function uploadOne(file: File, name: string): Promise<AttachedFile> {
     answer = await plugin.request('attachments.put', { id, name, index, total, data, ...(index === 0 ? { size: bytes.length } : {}) }, { timeoutMs: 60_000 })
   }
   const done = answer as { path: string; bytes: number }
-  return { path: done.path, name, bytes: bytes.length, type: file.type || 'application/octet-stream' }
+  // A text file's length: it is a row of the context list from now on (view.ts, listedContext).
+  const chars = attachedTextChars(bytes)
+  return { path: done.path, name, bytes: bytes.length, type: file.type || 'application/octet-stream', ...(chars === null ? {} : { chars }) }
 }
 
 /** Attaches files (from a paste, a drop or the picker); too many or too large ones get a notice. */

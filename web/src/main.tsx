@@ -89,7 +89,7 @@ function App() {
             {SECTIONS.map(({ value, Icon }) => (
               <IconAction
                 key={value}
-                label={value === 'history' ? `${t(SECTION_LABELS.history)} (${read(history).length})` : value === 'enhance' ? BRAND : t(SECTION_LABELS[value])}
+                label={value === 'history' ? t('{label} ({count})', { label: t(SECTION_LABELS.history), count: read(history).length }) : value === 'enhance' ? BRAND : t(SECTION_LABELS[value])}
                 variant={value === current.value ? 'secondary' : 'ghost'}
                 onClick={() => openSection(value)}
               >

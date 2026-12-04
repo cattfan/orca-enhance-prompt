@@ -50,7 +50,6 @@ import {
   feedbackShown,
   files,
   lastRun,
-  level,
   optionsOpen,
   outputChoice,
   personalSkillsEnabled,
@@ -85,6 +84,7 @@ import {
   enhanceAndSend,
   enhanceNow,
   enhanceOrSend,
+  pickLevel,
   pickQuickMode,
   pickWorkspace,
   previewContext,
@@ -110,12 +110,14 @@ import {
   isQuickModeActive,
   itemWhy,
   levelOptions,
+  listedContext,
   matchingCapabilities,
   modelMenu,
   modelWarning,
   openablePath,
   PERSONAL_SKILLS_ROW,
   QUICK_MODES,
+  resultNotes,
   SDD_PHASE_LABELS,
   STARTER_CAPABILITIES,
   statusSummaryLabel,
@@ -125,14 +127,17 @@ import {
   outputOptions,
   pickModel,
   runSeconds,
+  runSendLine,
   seconds,
+  sendLine,
   STEP_GLYPH,
   STEP_LABELS,
   stepShare,
   stepText,
   structureOptions,
   structureValue,
-  styleOptions
+  styleOptions,
+  writtenBy
 } from '../../src/panel/view.ts'
 import { projectLabel } from '../../src/workspaces.ts'
 import { Alert, AlertDescription, AlertTitle } from '@/components/reui/alert'
@@ -292,7 +297,8 @@ function PersonalSkillsConfirm({ onClose }: { onClose: () => void }) {
           <p>{t(row.when)}</p>
         </div>
       </div>
-      <div className="flex justify-end gap-1.5">
+      {/* Cancel goes over the confirming button where the two do not fit on one line (a narrow sidebar). */}
+      <div className="flex flex-wrap justify-end gap-1.5">
         <Button size="xs" variant="ghost" onClick={onClose}>
           {t('Cancel')}
         </Button>
@@ -418,7 +424,7 @@ function CapabilitiesDrawer({ activeTrigger, onPick }: { activeTrigger: string |
               kind === 'all' ? 'bg-background text-foreground border shadow-2xs' : 'text-muted-foreground hover:text-foreground'
             )}
           >
-            {`${t('All')} (${list.length})`}
+            {t('All ({count})', { count: list.length })}
           </button>
           {presentKinds.map((entry) => {
             const count = list.filter((item) => item.kind === entry).length
@@ -437,7 +443,7 @@ function CapabilitiesDrawer({ activeTrigger, onPick }: { activeTrigger: string |
                   kind === entry ? 'bg-background text-foreground border shadow-2xs' : 'text-muted-foreground hover:text-foreground'
                 )}
               >
-                {`${t(CAPABILITY_KIND_LABELS[entry])} (${count})`}
+                {t('{label} ({count})', { label: t(CAPABILITY_KIND_LABELS[entry]), count })}
               </button>
             )
           })}
@@ -713,7 +719,7 @@ function Composer({ refresh }: { refresh: () => void }) {
             </TooltipTrigger>
             <TooltipContent>{`${t('Skills & commands')} (Ctrl+/)`}</TooltipContent>
           </Tooltip>
-          <IconAction label={`${t('Options')}: ${optionsSummary()}`} variant={read(optionsOpen) ? 'secondary' : 'ghost'} onClick={toggleOptions}>
+          <IconAction label={t('Options: {summary}', { summary: optionsSummary() })} variant={read(optionsOpen) ? 'secondary' : 'ghost'} onClick={toggleOptions}>
             <SlidersHorizontalIcon />
           </IconAction>
         </div>
@@ -780,17 +786,22 @@ function CustomInstructions() {
   )
 }
 
-/** Style, context, output language and structure, under the composer when opened, and the context sent. */
+/**
+ * Style, context, output language and structure, under the composer when opened, and the context sent.
+ * The four pickers are in two columns where each has room for its value, and one under the other in
+ * a narrow sidebar (in two columns of a 219 px panel each showed 48 px: "Đầu ra:" for every choice).
+ * The width asked about is this box's own (`@container`), not the window's.
+ */
 function PromptOptions() {
   if (!read(optionsOpen)) return null
   return (
-    <div className="flex flex-col gap-2 border-t pt-2">
-      <div className="grid grid-cols-2 gap-2">
+    <div className="@container flex flex-col gap-2 border-t pt-2">
+      <div className="grid grid-cols-2 gap-2 @max-[280px]:grid-cols-1">
         <Field label={t('Style')}>
           <Pick label={t('Style')} value={read(effectiveStyle)} options={styleOptions()} onChange={(value) => set(style, value)} />
         </Field>
         <Field label={t('Context')}>
-          <Pick label={t('Context')} value={read(effectiveLevel)} options={levelOptions()} onChange={(value) => set(level, value)} />
+          <Pick label={t('Context')} value={read(effectiveLevel)} options={levelOptions()} onChange={(value) => void pickLevel(value)} />
         </Field>
         <Field label={t('Output language')}>
           <Pick label={t('Output language')} value={read(outputChoice)} options={outputOptions()} onChange={(value) => set(outputChoice, value)} />
@@ -828,6 +839,7 @@ function RunCard() {
   const idle = finished.length === 0 ? t('Starting…') : next ? stepText(next) : t('Finishing…')
   const title = running ? (active ? stepText(active) : idle) : current.status === 'cancelled' ? t('Cancelled') : t('Enhance failed')
   const failed = current.status === 'error'
+  const unread = runSendLine(current)
   return (
     <div className={cn('flex flex-col gap-2 rounded-lg border p-2.5', failed && 'border-destructive/40')}>
       <div className="flex items-center justify-between gap-2 text-sm">
@@ -839,6 +851,8 @@ function RunCard() {
         <span className="text-muted-foreground shrink-0 text-xs tabular-nums">{runSeconds(current, now)}</span>
       </div>
       <Progress value={total} aria-label={t('Progress: {percent}%', { percent: total })} className="h-1.5" />
+      {/* A one-step run: what its end does is said while it can still be stopped. */}
+      {unread ? <p className="text-warning-foreground text-xs">{unread}</p> : null}
       {steps.length > 0 ? (
         <ul className="flex flex-col gap-0.5 text-xs">
           {steps.map((entry) => {
@@ -880,18 +894,21 @@ function RunCard() {
 
 /**
  * The context sent with the prompt, listed in the options. Opening them gathers it once (no model
- * call); untick an item to leave it out.
+ * call); untick an item to leave it out. The list is drawn whole, with the notes under it: the
+ * panel scrolls, and a box of its own would hide rows with nothing to say so (no scrollbar is shown).
  */
 function ContextList() {
-  const shown = read(contextShown)
+  // With a row for each attached text file the worker has not listed yet (view.ts).
+  const shown = listedContext()
   const notes = read(contextNotes)
   const working = read(busy)
-  const empty = shown.length === 0 && notes.length === 0
+  // Nothing was read yet: opening the options reads the list once.
+  const empty = read(contextShown).length === 0 && notes.length === 0
   const ex = new Set(read(excluded))
   useEffect(() => {
     if (empty && read(busy) === null) void previewContext()
   }, [empty])
-  if (empty) {
+  if (shown.length === 0 && notes.length === 0) {
     return working === 'preview' ? (
       <div className="text-muted-foreground flex items-center gap-1.5 px-1 text-xs">
         <Spinner className="size-3.5" />
@@ -913,7 +930,7 @@ function ContextList() {
           </IconAction>
         </div>
       ) : null}
-      <div className="flex max-h-72 flex-col gap-1.5 overflow-y-auto pr-0.5">
+      <div className="flex flex-col gap-1.5 pr-0.5">
         {shown.map((item) => {
           const checked = !ex.has(item.id)
           const path = openablePath(item.id)
@@ -949,11 +966,15 @@ function ContextList() {
   )
 }
 
-/** The terminal to send to; the list reloads each time it opens (and on Orca's workspace events). */
+/**
+ * The terminal to send to; the list reloads each time it opens (and on Orca's workspace events).
+ * It asks for the width of an agent's name and state ("Claude Code · waiting"): where its row has
+ * less left, the row wraps and the picker takes a line of its own.
+ */
 function TargetPicker() {
   const list = read(targets)
   return (
-    <div className="min-w-0 flex-1">
+    <div className="min-w-0 grow basis-[180px]">
       <Pick
         label={t('Send to')}
         value={read(target) ?? undefined}
@@ -970,8 +991,13 @@ function ResultCard({ output }: { output: string }) {
   const working = read(busy)
   const info = read(lastRun)
   const failed = info?.attempts.filter((attempt) => !attempt.ok) ?? []
+  const sentLine = sendLine()
+  const writer = writtenBy(info)
+  // A one-step run is writing another prompt above: this one is not the one that will go out.
+  const current = read(run)
+  const replaced = current !== null && runSendLine(current) !== null
   return (
-    <div className="bg-card flex flex-col gap-2 rounded-xl border p-2.5">
+    <div className={cn('bg-card flex flex-col gap-2 rounded-xl border p-2.5', replaced && 'opacity-60')}>
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <span className="text-sm font-semibold">{t('Enhanced prompt')}</span>
@@ -979,6 +1005,10 @@ function ResultCard({ output }: { output: string }) {
           <span className="text-muted-foreground text-[11px] tabular-nums">
             {t('{chars} chars · {lines} lines', { chars: compactChars(output.length), lines: output.split('\n').length })}
           </span>
+          {/* The model that answered: after a fallback it is not the one in the picker. */}
+          {writer ? (
+            <span className="text-muted-foreground min-w-0 text-[11px] [overflow-wrap:anywhere]">{writer}</span>
+          ) : null}
         </div>
         <div className="flex">
           <IconAction label={t('Copy')} onClick={() => void copy(output)}>
@@ -1022,6 +1052,14 @@ function ResultCard({ output }: { output: string }) {
           })}
         </p>
       ) : null}
+      {/* What the run could not do or read: said where the result is read, not only in the options. */}
+      {resultNotes().map((note) => (
+        <p key={note} className="text-muted-foreground text-xs">
+          {note}
+        </p>
+      ))}
+      {/* Whether this text went to the agent: the notice says it for a few seconds, this line stays. */}
+      {sentLine ? <p className={cn('text-xs', sentLine.tone === 'warning' ? 'text-warning-foreground' : 'text-muted-foreground')}>{sentLine.text}</p> : null}
       {chatOnly() ? (
         // Only Orca's chat here: it takes no text from a plugin, so Send becomes Copy (Ctrl+Enter too).
         <div className="flex items-center gap-1.5">
@@ -1032,26 +1070,30 @@ function ResultCard({ output }: { output: string }) {
           </Button>
         </div>
       ) : (
-        <div className="flex items-center gap-1.5">
+        // In a narrow sidebar the picker is on the first line and the Enter switch and Send, kept
+        // together, on the second: on one line the picker had 5 to 20 px for its text (a 219 px panel).
+        <div className="flex flex-wrap items-center justify-end gap-1.5">
           <TargetPicker />
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <label className="text-muted-foreground hover:text-foreground flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1 text-xs">
-                <Switch size="sm" checked={read(effectiveEnter)} onCheckedChange={(value) => set(pressEnter, value)} aria-label={t('Press Enter after sending')} />
-                Enter
-              </label>
-            </TooltipTrigger>
-            <TooltipContent>{t('Press Enter after sending')}</TooltipContent>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button size="sm" onClick={() => void send(output)} disabled={!read(target) || working !== null}>
-                <SendIcon />
-                {t('Send')}
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>{t('Send to the terminal (Ctrl+Enter)')}</TooltipContent>
-          </Tooltip>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <label className="text-muted-foreground hover:text-foreground flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1 text-xs">
+                  <Switch size="sm" checked={read(effectiveEnter)} onCheckedChange={(value) => set(pressEnter, value)} aria-label={t('Press Enter after sending')} />
+                  Enter
+                </label>
+              </TooltipTrigger>
+              <TooltipContent>{t('Press Enter after sending')}</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button size="sm" onClick={() => void send(output)} disabled={!read(target) || working !== null}>
+                  <SendIcon />
+                  {t('Send')}
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t('Send to the terminal (Ctrl+Enter)')}</TooltipContent>
+            </Tooltip>
+          </div>
         </div>
       )}
       {allowed('allowAgentLaunch') ? <NewAgent output={output} /> : null}
@@ -1072,13 +1114,17 @@ function NewAgent({ output }: { output: string }) {
   const kinds = agentKinds()
   const [kind, setKind] = useState(kinds[0])
   return (
-    <div className="flex items-center gap-1.5">
-      <span className="text-muted-foreground shrink-0 text-xs">{t('Or start a new agent')}</span>
-      <Pick label={t('Agent')} value={kind} options={kinds.map((value) => ({ value, label: value }))} onChange={setKind} className="h-7 w-28" />
-      <Button size="sm" variant="outline" onClick={() => void launchAgent(kind, output)} disabled={read(busy) !== null}>
-        <BotIcon />
-        {t('Start')}
-      </Button>
+    // In a narrow sidebar the words are on the first line, the picker and Start under them: on one
+    // line the three were wider than the card (a 219 px panel), the picker an empty box, Start cut off.
+    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+      <span className="text-muted-foreground text-xs">{t('Or start a new agent')}</span>
+      <div className="flex min-w-0 items-center gap-1.5">
+        <Pick label={t('Agent')} value={kind} options={kinds.map((value) => ({ value, label: value }))} onChange={setKind} className="h-7 w-28" />
+        <Button size="sm" variant="outline" onClick={() => void launchAgent(kind, output)} disabled={read(busy) !== null}>
+          <BotIcon />
+          {t('Start')}
+        </Button>
+      </div>
     </div>
   )
 }

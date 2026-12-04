@@ -4,7 +4,7 @@
 import { atom, derived, read, set, type Atom, type JsonValue } from 'orca'
 import { HISTORY_KEY, parseHistory } from '../history.ts'
 import type { RulesConfig } from '../rules.ts'
-import { isMessage, messageIn, plainText, render, type Message } from '../messages.ts'
+import { messageIn, plainText, render, type Message } from '../messages.ts'
 import { type ContextItemView } from '../presets.ts'
 import { t } from '../i18n.ts'
 import { type Step } from '../progress.ts'
@@ -40,7 +40,8 @@ export const profileChoice = atom('profileChoice', 'auto', { persist: 'plugin' }
 export const modelChoice = atom('modelChoice', '', { persist: 'plugin' })
 /** Per-prompt output language: 'default' uses the setting. */
 export const outputChoice = atom('outputChoice', 'default', { persist: 'plugin' })
-export const excluded = atom<string[]>('excluded', [])
+/** The context items unticked in the list: left out of the next enhance. Kept with the list (KEPT). */
+export const excluded = atom<string[]>([])
 export const target = atom<string | null>('target', null)
 export const pressEnter = atom<boolean | null>('pressEnter', null)
 export const historyRaw = atom<JsonValue>(HISTORY_KEY, [], { persist: 'storage' })
@@ -52,6 +53,8 @@ export const rulesState = atom<RulesConfig>({ rules: [], structures: [] })
 export const ruleDraft = atom('')
 export const ruleScope = atom('all')
 export const structureDraft = atom({ name: '', sections: '' })
+/** The rule or structure whose Delete was pressed once (`rule:<id>`, `structure:<id>`): its row asks for the second press. */
+export const confirmDelete = atom<string | null>(null)
 /** The structure picked in the composer's options; '' = the style's own shape. */
 export const structureChoice = atom('structureChoice', '', { persist: 'plugin' })
 /**
@@ -72,7 +75,11 @@ export const historyFilter = atom('historyFilter', '')
 /** History entries drawn at once; "Show more" adds a page. */
 export const HISTORY_PAGE = 50
 export const historyShown = atom(HISTORY_PAGE)
-export const confirmClearHistory = atom(false)
+/**
+ * Which "Clear history" button was pressed once and asks for the second press: the History tab's,
+ * or the trash beside the count under "Stored on this machine".
+ */
+export const confirmClearHistory = atom<'history' | 'settings' | null>(null)
 export const form = atom<Form | null>('form', null)
 export const detected = atom<{ preset: string; label: string; path: string; added: boolean }[]>([])
 export type Catalog = { models: { id: string; label: string; description?: string; isDefault?: boolean }[]; source: string; fetchedAt: number; error?: string; errorText?: Message }
@@ -91,6 +98,8 @@ export type Run = {
   startedAt: number
   /** The project the run was started in (its key and name): its answer belongs there. */
   workspace?: { key: string | null; name: string | null }
+  /** A one-step run ("Send right after enhancing"): the agent its answer is typed into unread, by name. */
+  sendTo?: string
   steps: Step[]
   status: 'running' | 'done' | 'error' | 'cancelled'
   error?: string
@@ -114,9 +123,23 @@ export const optionsOpen = atom('optionsOpen', false, { persist: 'plugin' })
 /** The composer's skills & commands drawer is shown (closed by default). */
 export const capabilitiesOpen = atom('capabilitiesOpen', false)
 
-export const busy = atom<'enhance' | 'preview' | 'send' | 'test' | 'save' | null>(null)
+/** The composer is in use: a run, a context preview or a send, one at a time. Cancel is drawn while it is `enhance`. */
+export const busy = atom<'enhance' | 'preview' | 'send' | null>(null)
+/**
+ * The Models tab is in use: a test or a save. Its own flag, not `busy`: a test that ends while a
+ * prompt is being enhanced must not tell the composer that nothing runs.
+ */
+export const modelsBusy = atom<'test' | 'save' | null>(null)
 export const notice = atom<Notice>(null)
-export type LastRun = { model: string; profileName: string; ms: number; attempts: AttemptView[] } | null
+/**
+ * What became of the result on screen: typed into which terminal, or why a one-step run held it
+ * back. A notice says it for a few seconds; this stays, and the result card shows it for as long as
+ * its box holds the text it is about (`of`): view.ts, sendLine.
+ */
+export type SendNote = { tone: 'success' | 'warning'; text: string; at: number; of: string }
+export const sendNote = atom<SendNote | null>(null)
+/** `notes`: what the run said it could not do or read (Messages), for the result's card: view.ts, resultNotes. */
+export type LastRun = { model: string; profileName: string; ms: number; attempts: AttemptView[]; notes?: (Message | string)[] } | null
 export const lastRun = atom<LastRun>(null)
 /** Every context item seen for the current draft, so excluded ones stay listed (unchecked). */
 export const contextShown = atom<ContextItemView[]>([])
@@ -141,15 +164,25 @@ export const feedbackShown = atom(false)
  * Files attached in the panel (pasted, dropped or picked): the worker keeps a copy on disk and
  * answers with its path. Images among them are shown to models that read images.
  */
-export type AttachedFile = { path: string; name: string; bytes: number; type: string }
+/**
+ * `chars`: only on a text file, its length as the panel measured it when it was attached (view.ts,
+ * attachedTextChars). A run puts such a file's text in the context; a picture goes by its path.
+ */
+export type AttachedFile = { path: string; name: string; bytes: number; type: string; chars?: number }
 export const files = atom<AttachedFile[]>([])
 
 /**
- * Which project (workspace) the composer below belongs to: its key (Orca's workspace id, or its name
- * and branch when Orca cannot tell the id) and name. The draft, the result and what the last run used
- * belong to that project; switching projects parks them under its key and brings back the new one's.
+ * Which project (workspace) the composer below belongs to: its key (Orca's workspace id, or
+ * `name:<the workspace's name>` when Orca cannot tell the id) and name. The draft, the result and what
+ * the last run used belong to that project; switching projects parks them under its key and brings
+ * back the new one's.
  */
 export const workspaceKey = atom<string | null>(null)
+/**
+ * The terminals the composer's project was last listed with. Projects Orca cannot tell apart share
+ * one `name:` key; a terminal is in one project only, so these tell such projects from each other.
+ */
+export const composerTerminals = atom<string[]>([])
 /** What a project left in the composer, kept while you work in another one. */
 export type Slot = {
   name: string | null
@@ -178,6 +211,8 @@ export const KEPT: [Atom<never>, Atom<never>, unknown][] = [
   [lastRun, atom<LastRun>('lastRun', null, { persist: 'plugin' }), null],
   [contextShown, atom<ContextItemView[]>('contextShown', [], { persist: 'plugin' }), []],
   [contextNotes, atom<(Message | string)[]>('contextNotes', [], { persist: 'plugin' }), []],
+  // With the list: a list that came back with every box ticked would send what the person left out.
+  [excluded, atom<string[]>('excluded', [], { persist: 'plugin' }), []],
   [files, atom<AttachedFile[]>('files', [], { persist: 'plugin' }), []],
   [workspaceKey, atom<string | null>('workspaceKey', null, { persist: 'plugin' }), null],
   [parked, atom<Record<string, Slot>>('parked', {}, { persist: 'plugin' }), {}]
@@ -271,9 +306,7 @@ export const message = (error: unknown) => {
   return error instanceof Error ? plainText(error.message) : String(error)
 }
 
-/** The worker's message an error carries (as a field under the test host, inside its text in Orca), or null. */
+/** The worker's message an error carries inside its text (the one place Orca lets it travel), or null. */
 export function errorMessage(error: unknown): Message | null {
-  const text = error && typeof error === 'object' && 'text' in error ? (error as { text: unknown }).text : null
-  if (isMessage(text)) return text
   return error instanceof Error ? messageIn(error.message) : null
 }

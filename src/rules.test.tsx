@@ -1,7 +1,7 @@
 // Your own rules and prompt structures: stored once, used by every run and by auto-enhance.
 import { read, set } from 'orca'
 import { afterEach, assert, mockHost, mountWorker, test, type MockRequests } from 'orca/testing'
-import { addRule, addStructure, saveRules } from './panel/actions.ts'
+import { addRule, addStructure, deleteArmed, pressDelete, saveRules } from './panel/actions.ts'
 import { ruleDraft, ruleScope, structureDraft } from './panel/state.ts'
 import { mountPanel } from './panel/testing.ts'
 import { newRuleLabel, rulesConfig, rulesHere, ruleScopeLabel, structureOptions } from './panel/view.ts'
@@ -239,6 +239,39 @@ test('the Rules tab shows the rules followed in this project, and says where a n
   assert.ok(shown().some(([id]) => id === 'shop'))
   assert.equal(newRuleLabel(), 'Only Shop')
   await new Promise((resolve) => setTimeout(resolve, 100))
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('Delete on a rule or on a structure of your own asks for a second press, on that row only', async () => {
+  savedConfig = parseRulesConfig({
+    rules: [
+      { id: 'one', text: 'Always run pnpm test.', enabled: true, scope: '' },
+      { id: 'two', text: 'Use the design tokens.', enabled: true, scope: '' }
+    ],
+    structures: [{ id: 'mine', name: 'Mine', sections: ['Goal', 'Done when'] }]
+  })
+  focus = { workspace: 'main', project: 'Web' }
+  const view = await mountPanel(mockHost({ requests }))
+  const kept = () => [rulesConfig().rules.map((rule) => rule.id), rulesConfig().structures.map((structure) => structure.id)]
+  // One press on the trash, which sits beside the switch a row is used for most: nothing is deleted.
+  pressDelete('rule', 'one')
+  assert.deepEqual(kept(), [['one', 'two'], ['mine']], 'one press deleted the rule, and its text cannot be brought back')
+  assert.deepEqual([deleteArmed('rule', 'one'), deleteArmed('rule', 'two')], [true, false])
+  // A press on another row asks there; the first row no longer does.
+  pressDelete('rule', 'two')
+  assert.deepEqual(kept(), [['one', 'two'], ['mine']])
+  assert.deepEqual([deleteArmed('rule', 'one'), deleteArmed('rule', 'two')], [false, true])
+  pressDelete('rule', 'two')
+  assert.deepEqual(kept(), [['one'], ['mine']])
+  assert.equal(deleteArmed('rule', 'two'), false)
+  // A structure of your own, the same.
+  pressDelete('structure', 'mine')
+  assert.deepEqual(kept(), [['one'], ['mine']])
+  pressDelete('structure', 'mine')
+  assert.deepEqual(kept(), [['one'], []])
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  assert.deepEqual([savedConfig.rules.map((rule) => rule.id), savedConfig.structures.map((structure) => structure.id)], [['one'], []])
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })

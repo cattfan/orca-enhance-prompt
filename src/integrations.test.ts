@@ -5,7 +5,7 @@ import { after } from 'node:test'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, assert, mockHost, mountWorker, test } from 'orca/testing'
-import { forgetActivity, recordTool, toolTarget, agentActivity } from './context/activity.ts'
+import { forgetActivity, recordStatus, recordTool, toolTarget, agentActivity } from './context/activity.ts'
 import { redactSecrets } from './context/agents.ts'
 import { forgetTerminals, terminalsSaved } from './context/terminals.ts'
 import { relativeTo } from './context/index.ts'
@@ -94,6 +94,35 @@ test('agent activity: not kept while off or unconfirmed; kept and sent at Deep o
   await worker.deactivate()
 })
 
+test('a status change of an agent is kept only while "agent activity" is on and confirmed; kept from before, it is not sent once the switch is off', async () => {
+  const status = { workspaceId: EVENT_WS, paneKey: 'p', terminalId: 't1', title: 'Auth', state: 'done' as const, receivedAt: Date.now(), mainAgent: { state: 'done' as const, outcome: 'failure' as const, stateStartedAt: Date.now() } }
+  // Off (the default), and on but never confirmed: the change is not kept.
+  for (const [settings, consents] of [
+    [{}, {}],
+    [{ allowAgentActivity: true }, {}]
+  ] as const) {
+    const worker = await mountWorker(main, { host: host(settings, consents) })
+    await settle()
+    await worker.emit('agent.status.changed', status)
+    assert.equal(agentActivity(LISTED), '')
+    await worker.deactivate()
+  }
+  // On and confirmed: kept, and in the context of a Deep run.
+  const on = await mountWorker(main, { host: host({ allowAgentActivity: true }, { allowAgentActivity: true }) })
+  await settle()
+  await on.emit('agent.status.changed', status)
+  assert.match(agentActivity(LISTED), /session "Auth" done \(failure\)/)
+  assert.ok((await on.request('context.preview', { prompt: 'fix auth', level: 'deep' })).context.some((item) => item.id === 'activity'))
+  await on.deactivate()
+  // The second line: whatever the keep holds, the gather asks the switch before it sends any of it.
+  const off = await mountWorker(main, { host: host({}) })
+  await settle()
+  recordStatus(status)
+  assert.match(agentActivity(LISTED), /session "Auth"/)
+  assert.ok(!(await off.request('context.preview', { prompt: 'fix auth', level: 'deep' })).context.some((item) => item.id === 'activity'))
+  await off.deactivate()
+})
+
 test('the model sees the tool and its masked target, never its output', async () => {
   const bodies: string[] = []
   globalThis.fetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
@@ -143,6 +172,18 @@ test('starting a new agent needs the switch and its confirmation, and a valid ag
   assert.equal(answer.terminalId, 'new-1')
   assert.deepEqual(onHost.callsOf('agent.launch')[0], { workspaceId: WS, agent: 'codex', prompt: 'fix[2J it' })
   await on.deactivate()
+})
+
+test('a prompt too long for Orca to start an agent with is refused in words, before Orca is asked', async () => {
+  const launchHost = host({ allowAgentLaunch: true }, { allowAgentLaunch: true })
+  const worker = await mountWorker(main, { host: launchHost })
+  // Orca takes a launch prompt of at most 4096 characters, and answers a longer one with its schema's sentence.
+  await worker.request('agent.launch', { agent: 'codex', prompt: 'x'.repeat(4096) })
+  await assert.rejects(worker.request('agent.launch', { agent: 'codex', prompt: 'x'.repeat(4097) }), /too long to start an agent with \(4097 characters, at most 4096\)/)
+  // Never cut to fit: a prompt that lost its end would start the agent on half a task.
+  await assert.rejects(worker.request('agent.launch', { agent: 'codex', prompt: 'x'.repeat(25_000) }), /too long to start an agent with \(25000 characters/)
+  assert.deepEqual((launchHost.callsOf('agent.launch') as { prompt: string }[]).map((call) => call.prompt.length), [4096])
+  await worker.deactivate()
 })
 
 test('opening a file: relative paths inside the workspace only, and only while allowed', async () => {
@@ -223,6 +264,58 @@ test('an agent that is waiting for an answer is not typed into unasked, and neve
   const after = (blockedHost.callsOf('terminal.sendText') as { terminalId: string; text: string }[]).slice(before)
   assert.equal(after.at(-1)?.text, '\r')
   await worker.deactivate()
+})
+
+test('"Type it without Enter" types no line break either when the send mode is Raw text', async () => {
+  const text = 'Fix the login page.\nThen run the tests.'
+  const rawHost = mockHost({
+    settings: { sendMode: 'raw', sendPressEnter: true },
+    results: {
+      'workspace.readContext': { branch: 'main', displayName: 'demo', terminals: [{ id: 't1', title: 'Claude' }, { id: 't2', title: 'Codex' }] },
+      'agents.list': {
+        agents: [
+          { terminalId: 't1', title: 'Claude', agent: 'claude', state: 'blocked', stateStartedAt: 0 },
+          { terminalId: 't2', title: 'Codex', agent: 'codex', state: 'working', stateStartedAt: 0 }
+        ]
+      },
+      'terminal.sendText': { accepted: true }
+    }
+  })
+  const worker = await mountWorker(main, { host: rawHost })
+  const typed = () => (rawHost.callsOf('terminal.sendText') as { terminalId: string; text: string }[]).map((call) => `${call.terminalId}: ${call.text}`)
+  await assert.rejects(worker.request('prompt.send', { terminalId: 't1', text }), /waiting for an answer/)
+  // A line feed is Enter to a shell and to many agents: the first line would be the answer.
+  await worker.request('prompt.send', { terminalId: 't1', text, force: true })
+  assert.deepEqual(typed(), ['t1: Fix the login page. Then run the tests.'])
+  // An agent that is not waiting for an answer gets the text as the setting says.
+  await worker.request('prompt.send', { terminalId: 't2', text })
+  assert.deepEqual(typed().slice(1), [`t2: ${text}`, 't2: \r'])
+  // Orca cannot say what the agent in the terminal does: no Enter, so no line feed either.
+  rawHost.respond('agents.list', { agents: [] })
+  await worker.request('prompt.send', { terminalId: 't9', text })
+  assert.deepEqual(typed().slice(3), ['t9: Fix the login page. Then run the tests.'])
+  await worker.deactivate()
+})
+
+test('when Orca cannot say whether an agent waits for an answer, the text is typed and Enter is not pressed', async () => {
+  const focus = { branch: 'main', displayName: 'demo', terminals: [{ id: 't1', title: 'Claude' }, { id: 't3', title: 'zsh' }] }
+  const send = async (results: Record<string, unknown>, terminalId: string) => {
+    const sendHost = mockHost({ settings: { sendPressEnter: true }, results: { 'workspace.readContext': focus, 'terminal.sendText': { accepted: true }, ...results } })
+    const worker = await mountWorker(main, { host: sendHost })
+    const answer = await worker.request('prompt.send', { terminalId, text: 'do the next task', enter: true })
+    await worker.deactivate()
+    return { answer, typed: (sendHost.callsOf('terminal.sendText') as { text: string }[]).map((call) => call.text) }
+  }
+  // Orca does not answer for its agents: the one in this terminal may be asking something.
+  const failed = await send({ 'agents.list': () => { throw Object.assign(new Error('agents could not be listed'), { code: 'action_failed' }) } }, 't1')
+  assert.deepEqual(failed, { answer: { accepted: true, withoutEnter: true }, typed: ['do the next task'] })
+  // The focus moved between the picker and the press: Orca lists the focused workspace's agents
+  // only, so a terminal that is neither one of them nor a terminal of the focus is not known.
+  const moved = await send({ 'agents.list': { agents: [] }, 'workspace.readContext': { ...focus, terminals: [] } }, 't1')
+  assert.deepEqual(moved, { answer: { accepted: true, withoutEnter: true }, typed: ['do the next task'] })
+  // A plain terminal of the focused workspace holds no agent: Enter as asked.
+  const plain = await send({ 'agents.list': { agents: [{ terminalId: 't1', title: 'Claude', agent: 'claude', state: 'working', stateStartedAt: 0 }] } }, 't3')
+  assert.deepEqual(plain, { answer: { accepted: true }, typed: ['do the next task', '\r'] })
 })
 
 test("an agent in Orca's chat view is listed apart: it has no terminal to type into", async () => {
@@ -336,6 +429,32 @@ test('a removed history entry comes back with Undo: by its id, to its place, onl
   assert.deepEqual(await off.request('history.restore', { id: 'h3' }), { restored: false })
   assert.equal((offHost.data().storage.history as unknown[]).length, 2)
   await off.deactivate()
+})
+
+test('Undo brings a removed history entry back within a minute, and not after it', async () => {
+  const stored: Record<string, string | number>[] = [
+    { id: 'h2', at: 2000, original: 'two', enhanced: 'Two.', style: 'balanced', model: 'm', source: 'panel' },
+    { id: 'h1', at: 1000, original: 'one', enhanced: 'One.', style: 'balanced', model: 'm', source: 'hook' }
+  ]
+  const historyHost = mockHost({ storage: { history: stored }, results: { 'statusBar.update': { ok: true } } })
+  const worker = await mountWorker(main, { host: historyHost })
+  const ids = () => (historyHost.data().storage.history as { id: string }[]).map((item) => item.id)
+  const realNow = Date.now
+  try {
+    await worker.request('history.remove', { id: 'h2' })
+    await worker.request('history.remove', { id: 'h1' })
+    assert.deepEqual(ids(), [])
+    // Half a minute later: Undo still brings it back.
+    Date.now = () => realNow() + 30_000
+    assert.deepEqual(await worker.request('history.restore', { id: 'h2' }), { restored: true })
+    // 61 s after it was removed: too late, and the history stays as it is.
+    Date.now = () => realNow() + 61_000
+    assert.deepEqual(await worker.request('history.restore', { id: 'h1' }), { restored: false })
+    assert.deepEqual(ids(), ['h2'])
+  } finally {
+    Date.now = realNow
+    await worker.deactivate()
+  }
 })
 
 test('a run is kept in the history under its project, so the History tab can show one project', async () => {

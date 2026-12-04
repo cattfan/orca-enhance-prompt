@@ -2,7 +2,7 @@
 // to the state (state.ts) that follow. No UI here; the web panel (web/src) and the tests call these.
 import { files as orcaFiles, plugin, read, set, settings, shell, update, type JsonValue } from 'orca'
 import { MAX_RULE_CHARS, MAX_RULES, MAX_SECTIONS, MAX_STRUCTURES, newId, projectScope, type RulesConfig } from '../rules.ts'
-import { exportName, feedbackDue, historyMarkdown, ISSUES_URL, stripLeadTrigger, targetLabel, withTrigger, type QuickMode } from './view.ts'
+import { exportName, feedbackDue, historyMarkdown, ISSUES_URL, pickedProfileId, stripLeadTrigger, targetLabel, testAnswer, withTrigger, type QuickMode } from './view.ts'
 import { type HistoryEntry } from '../history.ts'
 import { attachmentItemId } from '../image-limits.ts'
 import { type Message } from '../messages.ts'
@@ -13,7 +13,7 @@ import { NEEDS_CONSENT, parseOtherAgentsLimits, parsePrivacy } from '../privacy.
 import { stepPercent, totalPercent, type Step } from '../progress.ts'
 import { PANEL_REQUEST_LIMIT_MS, type ProfileInput } from '../protocol.ts'
 import { pathInWorkspaceId, pathKey } from '../workspaces.ts'
-import { capabilities, capabilitiesOpen, consents, feedbackAsk, feedbackOff, feedbackShown, files, ruleDraft, ruleScope, structureDraft, type Form, terminalWorkspaces, workspaceChoices, tick, workspaceKey, projectName, parked, MAX_PARKED, type Slot, rulesState, structureChoice, workspaceName, tab, draft, result, style, profileChoice, modelChoice, outputChoice, excluded, target, historyRaw, confirmClearHistory, form, detected, catalogs, catalogLoading, customModel, type Run, run, dataSummary, privacy, confirmWipe, busy, notice, lastRun, contextShown, contextNotes, KEPT, mayKeep, put, forgetSaved, targets, chats, chatOnly, models, defaults, effectiveStyle, effectiveLevel, effectiveEnter, say, message, errorMessage, historyOpen, hookLast, resultFor, sendAfterEnhance, filteredHistory, personalSkillsEnabled, toolkits, type NoticeAction } from './state.ts'
+import { capabilities, capabilitiesOpen, consents, feedbackAsk, feedbackOff, feedbackShown, files, ruleDraft, ruleScope, structureDraft, type Form, terminalWorkspaces, workspaceChoices, tick, workspaceKey, projectName, parked, MAX_PARKED, type Slot, rulesState, structureChoice, workspaceName, tab, draft, result, style, level, profileChoice, modelChoice, outputChoice, excluded, target, historyRaw, confirmClearHistory, form, detected, catalogs, catalogLoading, customModel, type Run, run, dataSummary, privacy, confirmWipe, busy, notice, lastRun, contextShown, contextNotes, KEPT, mayKeep, put, forgetSaved, targets, chats, chatOnly, models, defaults, effectiveStyle, effectiveLevel, effectiveEnter, say, message, errorMessage, historyOpen, hookLast, resultFor, sendAfterEnhance, filteredHistory, personalSkillsEnabled, toolkits, composerTerminals, modelsBusy, confirmDelete, sendNote, type NoticeAction } from './state.ts'
 
 let inFlight: AbortController | null = null
 /** The enhance-and-send in flight (enhanceAndSend), so that Cancel and a closing panel stop its send too. */
@@ -58,20 +58,42 @@ function park(key: string, slot: Slot): void {
 }
 
 /**
+ * The key a project's composer is parked under. A project Orca cannot tell apart has only its
+ * workspace's name for a key, and others share it: the terminals it was listed with go into the key
+ * (a terminal is in one project only), so two such projects never share a parked composer.
+ */
+const parkKey = (key: string, terminalIds: string[]) => (key.startsWith('name:') && terminalIds.length > 0 ? [key, ...terminalIds].join('\n') : key)
+
+/** The key of what is parked for the project now listed with these terminals; null when nothing parked can be told to be its own. */
+function parkedKey(key: string, terminalIds: string[]): string | null {
+  if (!key.startsWith('name:') || terminalIds.length === 0) return key
+  const own = (entry: string) => entry.startsWith(`${key}\n`) && entry.split('\n').slice(1).some((id) => terminalIds.includes(id))
+  return Object.keys(read(parked)).find(own) ?? null
+}
+
+/**
  * The focused project changed: what the composer holds goes back to the project it was written in, and
  * the new project's own draft and result (or an empty composer) come in. A prompt is never shown, and
- * so never sent, in a project other than its own.
+ * so never sent, in a project other than its own. `terminalIds`: the terminals listed for it now.
  */
-function switchWorkspace(key: string, name: string | null, sameTerminals = false): void {
+function switchWorkspace(key: string, name: string | null, terminalIds: string[] = []): void {
   const old = read(workspaceKey)
-  if (old === key) {
+  const seen = read(composerTerminals)
+  const sameTerminals = terminalIds.some((id) => seen.includes(id))
+  // Projects Orca cannot tell apart share one key. With terminals listed and none of them among
+  // those this composer was listed with, it is another project of the same name.
+  const another = old === key && key.startsWith('name:') && seen.length > 0 && terminalIds.length > 0 && !sameTerminals
+  if (old === key && !another) {
     set(workspaceName, name)
+    // An empty list says nothing: the project may have closed its last terminal.
+    if (terminalIds.length > 0) set(composerTerminals, terminalIds)
     return
   }
   if (old === null) {
     // First answer since the panel opened: the composer already belongs to this project.
     put(workspaceKey, key)
     set(workspaceName, name)
+    set(composerTerminals, terminalIds)
     if (runOrigin && runOrigin.key === null) runOrigin.key = key
     return
   }
@@ -84,25 +106,33 @@ function switchWorkspace(key: string, name: string | null, sameTerminals = false
   if (sameTerminals && name !== null && old === `name:${name}` && !key.startsWith('name:') && (running || !isEmpty(snapshot()))) {
     put(workspaceKey, key)
     set(workspaceName, name)
+    set(composerTerminals, terminalIds)
     if (runOrigin && running) runOrigin.key = key
     return
   }
-  park(old, snapshot())
-  const incoming = read(parked)[key]
+  const away = parkKey(old, seen)
+  park(away, snapshot())
+  // A run still going answers to the composer that was just put away, under the key it has there.
+  if (runOrigin && running) runOrigin.key = away
+  const from = parkedKey(key, terminalIds)
+  const incoming = from === null ? undefined : read(parked)[from]
+  // Back in the project a run was started in: it answers in the composer again.
+  if (runOrigin && incoming && runOrigin.key === from) runOrigin.key = key
   put(draft, incoming?.draft ?? '')
   put(result, incoming?.result ?? '')
   put(lastRun, incoming?.lastRun ?? null)
   put(contextShown, incoming?.contextShown ?? [])
   put(contextNotes, incoming?.contextNotes ?? [])
-  set(excluded, incoming?.excluded ?? [])
+  put(excluded, incoming?.excluded ?? [])
   put(files, incoming?.files ?? [])
-  if (incoming) park(key, { ...incoming, draft: '', result: '', contextShown: [], files: [] })
+  if (incoming && from !== null) park(from, { ...incoming, draft: '', result: '', contextShown: [], files: [] })
   // Which request the result on screen was made from is known for the composer that was just
   // put away, not for this one: Ctrl+Enter enhances here until a run says otherwise.
   set(resultFor, null)
   beforeReuse = null
   put(workspaceKey, key)
   set(workspaceName, name)
+  set(composerTerminals, terminalIds)
   set(capabilities, [])
   set(toolkits, [])
   set(notice, null)
@@ -212,10 +242,21 @@ export async function loadCatalog(
   }
 }
 
+/** An API address as it is compared: a slash at its end, or a space around it, is not another address. */
+const sameAddress = (one: string, other: string) => one.trim().replace(/\/+$/, '') === other.trim().replace(/\/+$/, '')
+
+/**
+ * What the model form asks a model list with. The saved model's id goes along only while the form
+ * still holds that model's own provider and address: the id stands for the key saved for it, and a
+ * list asked for another provider picked, or another address typed, is the form's own (a key typed
+ * there, or that provider's key from the environment). The worker checks the address again.
+ */
 export function formCatalogInput(current: Form) {
+  const saved = current.id ? read(models)?.profiles.find((profile) => profile.id === current.id) : undefined
+  const own = saved !== undefined && saved.preset === current.preset && sameAddress(current.baseUrl || presetById(current.preset).baseUrl, saved.effectiveBaseUrl)
   return {
     preset: current.preset,
-    ...(current.id ? { profileId: current.id } : {}),
+    ...(own ? { profileId: saved.id } : {}),
     baseUrl: current.baseUrl,
     provider: current.provider,
     command: current.command ?? '',
@@ -234,8 +275,7 @@ export async function refreshTargets(): Promise<void> {
     if (workspaceId) removedWorkspaces.delete(workspaceId)
     // Before the terminals: the composer must follow the project first, so that a target of the new
     // project is never shown next to a prompt of the old one.
-    const shown = new Set(read(targets).map((item) => item.terminalId))
-    switchWorkspace(workspaceId ?? (workspace ? `name:${workspace}` : ''), workspace ?? null, list.some((item) => shown.has(item.terminalId)))
+    switchWorkspace(workspaceId ?? (workspace ? `name:${workspace}` : ''), workspace ?? null, list.map((item) => item.terminalId))
     // After the switch: what was parked just now carries the name of the project it was written in.
     set(projectName, project ?? null)
     set(targets, list)
@@ -319,20 +359,23 @@ type Enhanced = { prompt: string; enhanced: string }
  * One enhance run. Answers with what it put into the composer on screen, or null when nothing is
  * there to act on: it failed or was cancelled, or its project is no longer the one in focus.
  */
-async function runEnhance(): Promise<Enhanced | null> {
+async function runEnhance(sendTo?: string): Promise<Enhanced | null> {
   const prompt = read(draft).trim()
-  if (!prompt || read(busy)) return null
+  // One run at a time: not while the composer is in use, and never beside a run still in flight.
+  if (!prompt || read(busy) || inFlight) return null
   let shown: Enhanced | null = null
   const controller = new AbortController()
   inFlight = controller
   const origin = { key: read(workspaceKey), name: projectTitle() }
   runOrigin = origin
-  const runId = beginRun(`${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`, origin)
+  const runId = beginRun(`${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`, origin, sendTo)
   set(busy, 'enhance')
   set(notice, null)
+  set(sendNote, null)
   set(feedbackShown, false)
   try {
-    const choice = read(profileChoice)
+    // The picked model while it is still switched on; one switched off since shows as Auto, and is Auto.
+    const choice = pickedProfileId()
     const input = {
       prompt,
       runId,
@@ -344,8 +387,8 @@ async function runEnhance(): Promise<Enhanced | null> {
       ...knownWorkspaceId(),
       level: read(effectiveLevel),
       terminalId: read(target),
-      profileId: choice === 'auto' ? null : choice,
-      ...(choice !== 'auto' && read(modelChoice) ? { model: read(modelChoice) } : {}),
+      profileId: choice,
+      ...(choice && read(modelChoice) ? { model: read(modelChoice) } : {}),
       // Leave the key out (not undefined): request inputs must be plain JSON.
       ...(read(outputChoice) === 'default' ? {} : { language: read(outputChoice) }),
       exclude: read(excluded)
@@ -354,7 +397,7 @@ async function runEnhance(): Promise<Enhanced | null> {
     let answer = await plugin.request('prompt.enhance', input, waiting)
     // Still going when the request had to answer: wait for it again, until it is done or cancelled.
     while (answer.pending) answer = await plugin.request('prompt.enhance', { prompt, runId, resume: true }, waiting)
-    const ran = { model: answer.model, profileName: answer.profileName, ms: answer.ms, attempts: answer.attempts }
+    const ran = { model: answer.model, profileName: answer.profileName, ms: answer.ms, attempts: answer.attempts, notes: answer.notes }
     if (origin.key === read(workspaceKey)) {
       put(result, answer.enhanced)
       // While the composer still holds this request, Ctrl+Enter sends the result (enhanceOrSend).
@@ -390,12 +433,12 @@ function snapshotFor(name: string | null): Slot {
 }
 
 /** Starts a fresh run; progress from an older run is ignored by its id. Exported for tests. */
-export function beginRun(runId: string, workspace?: { key: string | null; name: string | null }): string {
+export function beginRun(runId: string, workspace?: { key: string | null; name: string | null }, sendTo?: string): string {
   const now = Date.now()
   // The card's clock only moves while a run goes: start it with the run, or the time since the last
   // run would show as a negative duration until the first tick.
   set(tick, now)
-  set(run, { runId, startedAt: now, steps: [], status: 'running', ...(workspace ? { workspace } : {}) })
+  set(run, { runId, startedAt: now, steps: [], status: 'running', ...(workspace ? { workspace } : {}), ...(sendTo ? { sendTo } : {}) })
   startTicking()
   return runId
 }
@@ -448,24 +491,41 @@ export function removeFile(path: string): void {
   // Its text leaves the context list with it, ticked or not.
   const id = attachmentItemId(path)
   put(contextShown, read(contextShown).filter((item) => item.id !== id))
-  update(excluded, (list) => list.filter((entry) => entry !== id))
+  put(excluded, read(excluded).filter((entry) => entry !== id))
 }
 
 export async function previewContext(): Promise<void> {
+  // Not under a run or a send: ending would clear the flag that says the composer is in use.
+  if (read(busy)) return
   set(busy, 'preview')
   try {
-    const answer = await plugin.request(
-      'context.preview',
-      { prompt: read(draft), level: read(effectiveLevel), terminalId: read(target), exclude: read(excluded), ...knownWorkspaceId() },
-      { timeoutMs: 60_000 }
-    )
-    showContext(answer.context, answer.notes)
+    // Read once more when the level was changed while it was being read: the list is for the level shown.
+    for (let asked: string | null = null; asked !== read(effectiveLevel); ) {
+      asked = read(effectiveLevel)
+      const answer = await plugin.request(
+        'context.preview',
+        { prompt: read(draft), level: asked, terminalId: read(target), exclude: read(excluded), ...knownWorkspaceId() },
+        { timeoutMs: 60_000 }
+      )
+      showContext(answer.context, answer.notes)
+    }
     set(notice, null)
   } catch (error) {
     set(notice, { tone: 'danger', text: message(error) })
   } finally {
     set(busy, null)
   }
+}
+
+/**
+ * The context level picked in the options. The list under it was read for the level before, and it
+ * says what will be sent: it is read again for the new level. Not during a run, whose own list
+ * replaces it when the run ends.
+ */
+export async function pickLevel(value: string): Promise<void> {
+  const before = read(effectiveLevel)
+  set(level, value)
+  if (value !== before) await previewContext()
 }
 
 export function cancel(): void {
@@ -476,7 +536,8 @@ export function cancel(): void {
 }
 
 export function toggleItem(id: string, include: boolean): void {
-  update(excluded, (list) => (include ? list.filter((entry) => entry !== id) : [...new Set([...list, id])]))
+  const list = read(excluded)
+  put(excluded, include ? list.filter((entry) => entry !== id) : [...new Set([...list, id])])
 }
 
 export async function send(text: string): Promise<void> {
@@ -510,9 +571,11 @@ async function typeInto(terminalId: string, text: string, force: boolean): Promi
   }
   const label = targetLabel(item)
   try {
-    const { accepted } = await plugin.request('prompt.send', { terminalId, text, enter: read(effectiveEnter), ...(force ? { force: true } : {}) })
-    const done = force ? t('Typed into {label}, without Enter.', { label }) : t('Sent to {label}.', { label })
+    const { accepted, withoutEnter } = await plugin.request('prompt.send', { terminalId, text, enter: read(effectiveEnter), ...(force ? { force: true } : {}) })
+    const done = force || withoutEnter ? t('Typed into {label}, without Enter.', { label }) : t('Sent to {label}.', { label })
     set(notice, accepted ? { tone: 'success', text: done } : { tone: 'warning', text: t('{label} did not accept the text.', { label }) })
+    // The notice goes after a few seconds: the result card keeps the line (view.ts: sendLine).
+    set(sendNote, { tone: accepted ? 'success' : 'warning', text: accepted ? done : t('{label} did not accept the text.', { label }), at: Date.now(), of: text })
   } catch (error) {
     if (!force && errorMessage(error)?.code === 'error.agent_blocked') {
       set(notice, { tone: 'warning', text: message(error), action: { label: t('Type it without Enter'), run: { kind: 'send.anyway', terminalId, text } } })
@@ -551,8 +614,10 @@ function heldBack(start: { terminalId: string | null; key: string | null }, done
   const unknown = (value: string | null) => !value || value.startsWith('name:')
   if (unknown(key) || unknown(start.key)) return t('Orca could not tell which project this is.')
   if (key !== start.key) return t('The project in focus changed while it ran; the prompt waits in the project it was written in.')
+  // None was picked (a workspace with no terminal yet): "closed or no longer the one picked" would not be true.
+  if (!start.terminalId) return t('No terminal was picked when you started.')
   const item = read(targets).find((entry) => entry.terminalId === start.terminalId)
-  if (!start.terminalId || !item || read(target) !== start.terminalId) return t('The terminal picked when you started is closed or no longer the one picked.')
+  if (!item || read(target) !== start.terminalId) return t('The terminal picked when you started is closed or no longer the one picked.')
   // A plain terminal would run the prompt's first line as a command. Orca lists an agent with a
   // state, sometimes without saying which kind it is; a row with neither is a terminal with no agent.
   if (!item.agent && !item.state) return t('{label} is a plain terminal, not an agent.', { label: targetLabel(item) })
@@ -579,10 +644,15 @@ function heldBack(start: { terminalId: string | null; key: string | null }, done
  */
 export async function enhanceAndSend(): Promise<void> {
   if (!sendsAfterEnhance()) return enhanceNow()
+  // A second press while a run or a send is going (a key repeat is enough) starts nothing, and it
+  // must leave `oneStep` alone: Cancel and a closing panel reach the run in flight through it.
+  if (read(busy) !== null) return
   const start = { terminalId: read(target), key: read(workspaceKey) }
   const step = { cancelled: false }
   oneStep = step
-  const done = await runEnhance()
+  // The run card says where the answer goes unread (view.ts: runSendLine).
+  const item = read(targets).find((entry) => entry.terminalId === start.terminalId)
+  const done = await runEnhance(item ? (item.title ?? item.agent ?? item.label) : undefined)
   // The switch was turned off while the model wrote: this is a plain enhance after all.
   if (!done || !sendsAfterEnhance()) {
     if (oneStep === step) oneStep = null
@@ -596,7 +666,16 @@ export async function enhanceAndSend(): Promise<void> {
     if (step.cancelled) return
     const why = heldBack(start, done)
     if (why) {
-      set(notice, { tone: 'warning', text: `${t('Not sent by itself.')} ${why} ${t('Read the prompt and send it yourself.')}` })
+      const held = `${t('Not sent by itself.')} ${why}`
+      // Where only Orca's chat runs nothing can send it: the result's row offers Copy there. With
+      // no terminal picked at the start, Send may still be grey: copying is what can always be done.
+      const advice = start.terminalId
+        ? t('Read the prompt and send it yourself.')
+        : chatOnly()
+          ? t("Read the prompt, then copy it into Orca's chat.")
+          : t('Read the prompt, then copy it, or send it once a terminal is picked.')
+      set(notice, { tone: 'warning', text: `${held} ${advice}` })
+      set(sendNote, { tone: 'warning', text: held, at: Date.now(), of: done.enhanced })
       return
     }
     await typeInto(start.terminalId!, done.enhanced, false)
@@ -675,7 +754,7 @@ function restoreComposer(): void {
   put(lastRun, kept.slot.lastRun)
   put(contextShown, kept.slot.contextShown)
   put(contextNotes, kept.slot.contextNotes)
-  set(excluded, kept.slot.excluded)
+  put(excluded, kept.slot.excluded)
   put(files, kept.slot.files ?? [])
   set(resultFor, null)
 }
@@ -722,12 +801,26 @@ export async function removeEntry(id: string): Promise<void> {
 }
 
 export async function clearHistory(): Promise<void> {
-  set(confirmClearHistory, false)
+  set(confirmClearHistory, null)
   try {
     await plugin.request('history.clear')
   } catch (error) {
     set(notice, { tone: 'danger', text: message(error) })
   }
+}
+
+/**
+ * "Clear history" asks twice wherever it is: the first press arms the button that was pressed (it
+ * then says "Press again to clear history"), the second press on the same button clears. `from`:
+ * the History tab's button, or the trash beside the count under "Stored on this machine".
+ */
+export async function pressClearHistory(from: 'history' | 'settings'): Promise<void> {
+  if (read(confirmClearHistory) !== from) {
+    set(confirmClearHistory, from)
+    return
+  }
+  set(confirmClearHistory, null)
+  await (from === 'settings' ? clearData('history') : clearHistory())
 }
 
 export async function setSetting(key: string, value: JsonValue): Promise<void> {
@@ -776,9 +869,9 @@ export async function detectClis(): Promise<void> {
 
 /** One click: adds a detected subscription CLI as a model with its defaults. */
 export async function addDetected(presetId: string, path: string): Promise<void> {
-  if (read(busy)) return
+  if (read(modelsBusy)) return
   const preset = presetById(presetId)
-  set(busy, 'save')
+  set(modelsBusy, 'save')
   try {
     set(
       models,
@@ -795,11 +888,11 @@ export async function addDetected(presetId: string, path: string): Promise<void>
       })
     )
     await detectClis()
-    set(notice, { tone: 'success', text: t('Added {name}. Use Test to check it is signed in.', { name: preset.label }) })
+    set(notice, { tone: 'success', text: t('Added {name}. Use Test in the Models tab to check it is signed in.', { name: preset.label }) })
   } catch (error) {
     set(notice, { tone: 'danger', text: message(error) })
   } finally {
-    set(busy, null)
+    set(modelsBusy, null)
   }
 }
 
@@ -819,7 +912,7 @@ export const patchForm = (patch: Partial<Form>) => update(form, (current) => (cu
 export async function saveForm(): Promise<void> {
   const current = read(form)
   if (!current) return
-  set(busy, 'save')
+  set(modelsBusy, 'save')
   try {
     const { apiKey, ...rest } = current
     // Editing: an empty key field keeps the saved key.
@@ -830,7 +923,7 @@ export async function saveForm(): Promise<void> {
   } catch (error) {
     set(notice, { tone: 'danger', text: message(error) })
   } finally {
-    set(busy, null)
+    set(modelsBusy, null)
   }
 }
 
@@ -855,14 +948,16 @@ export async function toggleProfile(profile: ProfileView, enabled: boolean): Pro
 }
 
 export async function testProfile(id: string): Promise<void> {
-  set(busy, 'test')
+  set(modelsBusy, 'test')
   try {
     const answer = await plugin.request('models.test', { id }, { timeoutMs: 40_000 })
-    set(notice, { tone: answer.ok ? 'success' : 'danger', text: answer.ok ? `${say(answer.text ?? answer.message)} (${answer.ms} ms)` : say(answer.text ?? answer.message) })
+    // The key is named as the model's card names it (view.ts: testAnswer).
+    const said = say(answer.text ? testAnswer(answer.text) : answer.message)
+    set(notice, { tone: answer.ok ? 'success' : 'danger', text: answer.ok ? `${said} (${answer.ms} ms)` : said })
   } catch (error) {
     set(notice, { tone: 'danger', text: message(error) })
   } finally {
-    set(busy, null)
+    set(modelsBusy, null)
   }
 }
 
@@ -924,7 +1019,7 @@ export function allowed(key: string): boolean {
 
 /** Starts a new agent of this kind in the focused workspace with the prompt. */
 export async function launchAgent(agent: string, prompt: string): Promise<void> {
-  if (!prompt.trim()) return
+  if (!prompt.trim() || read(busy)) return
   set(busy, 'send')
   try {
     await plugin.request('agent.launch', { agent, prompt, ...knownWorkspaceId() })
@@ -965,6 +1060,7 @@ export async function clearData(what: 'history' | 'catalogs' | 'all'): Promise<v
       set(rulesState, { rules: [], structures: [] })
       set(hookLast, null)
       set(resultFor, null)
+      set(sendNote, null)
       // A confirmation like the others: gone with everything else, and asked for again.
       set(sendAfterEnhance, false)
       set(personalSkillsEnabled, false)
@@ -1032,6 +1128,24 @@ export function addStructure(id?: string): void {
 export function removeStructure(id: string): void {
   saveRules((config) => ({ ...config, structures: config.structures.filter((structure) => structure.id !== id) }))
   if (read(structureChoice) === id) set(structureChoice, '')
+}
+
+/** Whether this row's Delete was pressed once and now asks for the second press. */
+export const deleteArmed = (kind: 'rule' | 'structure', id: string) => read(confirmDelete) === `${kind}:${id}`
+
+/**
+ * Delete on a rule or on a structure of your own asks twice, as "Clear history" does: the first
+ * press arms that row's button, the second removes it. What is removed cannot be brought back, and
+ * the trash sits beside the switch a row is used for most.
+ */
+export function pressDelete(kind: 'rule' | 'structure', id: string): void {
+  if (!deleteArmed(kind, id)) {
+    set(confirmDelete, `${kind}:${id}`)
+    return
+  }
+  set(confirmDelete, null)
+  if (kind === 'structure') removeStructure(id)
+  else saveRules((config) => ({ ...config, rules: config.rules.filter((rule) => rule.id !== id) }))
 }
 
 /** The plugin's issue page, in the browser (Orca asks before opening a site the first time). */

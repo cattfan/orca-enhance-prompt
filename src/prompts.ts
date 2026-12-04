@@ -53,6 +53,30 @@ const ACCENTED = /[àáâãèéêìíòóôõùúý]/i
  */
 const ENGLISH_GLUE = /^(?:the|of|and|or|is|are|was|were|this|that|these|those|it|its|for|with|from|into|on|at|by|as|if|then|when|why|how|what|which|should|would|could|not|but|please|my|your|we|you)$/i
 
+/** The words of a request's own sentences: code and quoted text (a label, an error message) left out. */
+function proseWords(text: string): string[] {
+  const prose = text
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`[^`\n]*`/g, ' ')
+    .replace(/"[^"\n]*"|“[^”\n]*”/g, ' ')
+    // Single quotes only around words, never the apostrophe inside one ("don't", "it's").
+    .replace(/(^|\s)'[^'\n]*'(?=[\s.,;:!?)]|$)/g, '$1 ')
+  // Chinese and Japanese characters count one each (they have no spaces), other scripts by the word.
+  return prose.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|[\p{L}\p{M}]+/gu) ?? []
+}
+
+/**
+ * Whether a request `detectLanguage` cannot name is plainly not English: its sentences have none of
+ * English's small words and at least one letter English does not write (Spanish "añade un botón",
+ * French, Portuguese, German). A request without such a letter is left alone: it may be terse English.
+ */
+export function plainlyNotEnglish(text: string): boolean {
+  const words = proseWords(text)
+  if (words.length < 2) return false
+  if (words.filter((word) => ENGLISH_GLUE.test(word)).length / words.length >= 0.1) return false
+  return words.some((word) => /[^\u0000-\u007f]/.test(word))
+}
+
 /**
  * The language a request is plainly written in, as a key of `LANGUAGE_NAMES`, or null when its
  * letters do not say (English and the other Latin-script languages look alike). A model told to
@@ -62,14 +86,7 @@ const ENGLISH_GLUE = /^(?:the|of|and|or|is|are|was|were|this|that|these|those|it
  * to the model: naming a wrong language would be worse than naming none.
  */
 export function detectLanguage(text: string): string | null {
-  const prose = text
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/`[^`\n]*`/g, ' ')
-    .replace(/"[^"\n]*"|“[^”\n]*”/g, ' ')
-    // Single quotes only around words, never the apostrophe inside one ("don't", "it's").
-    .replace(/(^|\s)'[^'\n]*'(?=[\s.,;:!?)]|$)/g, '$1 ')
-  // Chinese and Japanese characters count one each (they have no spaces), other scripts by the word.
-  const words = prose.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|[\p{L}\p{M}]+/gu) ?? []
+  const words = proseWords(text)
   if (words.length === 0) return null
   const share = (pattern: RegExp) => words.filter((word) => pattern.test(word)).length / words.length
   if (share(ENGLISH_GLUE) >= 0.1) return null
@@ -159,15 +176,22 @@ export type ContextBlock = { kind: string; label: string; content: string; note?
 
 /** Common agent slash commands (Claude Code, ECC, Spec Kit, OpenSpec, BMAD, Impeccable, Graphify, Archify) recognised even without a repo scan. */
 const KNOWN_SLASH_COMMAND = /^(?:(?:speckit|openspec|bmad|ecc|impeccable)(?:[._:-][a-z0-9._:-]+)?|plan|tdd|verify|review|code-review|security-review|build-fix|refactor|refactor-clean|e2e|commit|pr|research|specify|clarify|tasks|implement|converge|analyze|constitution|checklist|proposal|apply|archive|brainstorm|debug|ck|handoff|learn|evolve|test-coverage|update-docs|update-codemaps|orchestrate|graphify|archify|audit|polish|harden|critique|clarify|distill|typeset|bolder|quieter)$/i
-/** File extensions so `/foo.ts` is not mistaken for a namespaced `/ns.cmd` slash command. */
+/** File extensions so `/foo.ts` is not mistaken for a namespaced slash command. */
 const FILE_EXT = /\.(?:ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|kt|rb|php|cs|vue|svelte|css|scss|html|md|mdx|json|ya?ml|toml|sql|sh|ps1|txt|env|lock)$/i
+
+/** A skill's name as `$skill` writes it: lower-case words joined by hyphens. Not `$HOME`, `$NODE_ENV` or `$scope.user`. */
+const SKILL_NAME = /^[a-z][a-z0-9-]*$/
+/** `plugin:command`: a namespace, a colon, a name that begins with a letter. Not `localhost:3000`. */
+const COLON_NAMESPACED = /^[A-Za-z][A-Za-z0-9_-]*:[A-Za-z][A-Za-z0-9._:-]*$/
 
 const normalizeCmd = (value: string) => value.replace(/^[/\$@]/, '').toLowerCase().replace(/[-_:]/g, '.')
 
 /**
  * Splits a leading slash command, `$skill` or known `@agent` trigger from the prompt body so the
  * trigger survives rewriting intact. Ordinary route paths (`/login is broken`, `/api/v1/users`)
- * are left alone unless they match a discovered project capability or a known agent command.
+ * are left alone unless they match a discovered project capability or a known agent command; so
+ * are a shell variable or a piece of code after `$`, and a file name or a host after `/`
+ * (`/favicon.ico`, `/v1.2`, `/localhost:3000`): a dot names a namespace only for a known one.
  */
 export function splitLeadCommand(
   prompt: string,
@@ -191,12 +215,24 @@ export function splitLeadCommand(
   })
 
   if (matchesKnown) return { command: token, rest }
-  if (prefix === '$') return { command: token, rest }
+  if (prefix === '$') return SKILL_NAME.test(body) ? { command: token, rest } : null
   if (prefix === '@') return null
-  // Slash commands: either a known agent command or a namespaced `/ns:cmd` / `/ns.cmd` (not a filename).
-  const namespaced = (body.includes(':') || body.includes('.')) && !FILE_EXT.test(token)
+  // Slash commands: a known agent command (bare or under its namespace, `/speckit.plan`), or a
+  // `/plugin:command` that is not a file name.
+  const namespaced = COLON_NAMESPACED.test(body) && !FILE_EXT.test(token)
   if (KNOWN_SLASH_COMMAND.test(body) || namespaced) return { command: token, rest }
   return null
+}
+
+/**
+ * A prompt that is one command and nothing else (`/speckit.implement`, `/compact`, `$skill`, a
+ * known `@agent`): there is no request in it to rewrite, and whatever a model wrote would go out
+ * as arguments nobody typed.
+ */
+export function isBareCommand(prompt: string, knownTriggers?: readonly string[]): boolean {
+  const trimmed = prompt.trim()
+  if (/^[/$][A-Za-z][A-Za-z0-9._:-]{0,63}$/.test(trimmed)) return true
+  return splitLeadCommand(trimmed, knownTriggers)?.rest === ''
 }
 
 /** Ensures a rewritten prompt begins with `command` exactly once. */
@@ -275,10 +311,16 @@ export function buildSystemPrompt(options: {
   // another language (a third of the headings of a real Vietnamese history).
   const headings = (language: string) =>
     `The section names in the shape only say what each part holds: write the headings in ${language} too.`
+  // A language its letters do not show (Spanish, French, Portuguese) cannot be named, and "that
+  // language" alone left an English heading in 6 of 20 Spanish prompts. A request that is plainly
+  // not English is told outright; every other request keeps the sentence it had.
+  const unnamed = plainlyNotEnglish(requestForLang)
+    ? 'The section names in the shape are given in English only to say what each part holds: translate each of them into the language of the request, so that a prompt in another language than English has no English heading left.'
+    : headings('that language')
   parts.push(
     lang
       ? `Write the final prompt in ${lang}.${lang === 'English' ? '' : ` ${headings(lang)}`} Keep code, identifiers, paths and error messages verbatim.`
-      : `Write the final prompt in the language the text inside <request> is written in, even when the project context is in another language. ${headings('that language')} Keep code, identifiers, paths and error messages verbatim.`
+      : `Write the final prompt in the language the text inside <request> is written in, even when the project context is in another language. ${unnamed} Keep code, identifiers, paths and error messages verbatim.`
   )
   const custom = options.customInstructions?.trim()
   if (custom) {
@@ -302,10 +344,17 @@ function structureShape(sections: string[]): string {
 
 const escapeAttr = (value: string) => value.replace(/["<>&]/g, (c) => ({ '"': '&quot;', '<': '&lt;', '>': '&gt;', '&': '&amp;' })[c] ?? c)
 
+/**
+ * Gathered text (terminal output, a file, a rule file, another agent's session) must not be able to
+ * end its own item or the context block, or to open a request of its own: inside an item, the tags
+ * this message is built from lose their opening bracket. Everything else is left as it is.
+ */
+const asMaterial = (content: string) => content.replace(/<(?=\/?(?:item|project_context|request)\b)/gi, '&lt;')
+
 export function buildUserMessage(prompt: string, context: ContextBlock[] = []): string {
   const sections = context.map((block) => {
     const note = block.note ? ` note="${escapeAttr(block.note)}"` : ''
-    return `<item kind="${block.kind}" label="${escapeAttr(block.label)}"${note}>\n${block.content}\n</item>`
+    return `<item kind="${block.kind}" label="${escapeAttr(block.label)}"${note}>\n${asMaterial(block.content)}\n</item>`
   })
   const contextBlock =
     sections.length > 0 ? `<project_context>\n${sections.join('\n\n')}\n</project_context>\n\n` : ''

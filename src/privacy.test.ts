@@ -1,17 +1,23 @@
 // The Privacy switches are enforced by the worker, not just hidden in the panel.
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { after } from 'node:test'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, assert, mockHost, mountWorker, test } from 'orca/testing'
+import { agentActivity, forgetActivity, savedFiles } from './context/activity.ts'
+import { clearPersonalCache } from './context/ecosystem.ts'
 import { cachedStatic } from './context/index.ts'
 import { forgetTerminals } from './context/terminals.ts'
 import * as main from './worker.ts'
 
-// A test that stubs fetch never leaks it into the next one.
+// A test that stubs fetch never leaks it into the next one; nor what its worker kept about agents,
+// saved files and terminals.
 const realFetch = globalThis.fetch
-afterEach(() => {
+afterEach(async () => {
   globalThis.fetch = realFetch
+  forgetActivity()
+  await forgetTerminals()
 })
 
 // Every temporary folder a test makes is removed when the file's tests are done.
@@ -49,6 +55,52 @@ function hostWith(settings: Record<string, boolean | string>, root: string | nul
       'terminal.sendText': { accepted: true }
     }
   })
+}
+
+type Settings = Record<string, boolean | string>
+type WorkerApi = Parameters<typeof main.default>[0]
+const settle = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms))
+const hookPrompt = (prompt: string) => ({ agent: 'claude', terminalId: 't1', prompt, inputKind: 'launch' as const })
+
+/** Stubs the model: every request body is kept, and the answer is "reply". */
+function capture(reply = 'ok'): string[] {
+  const bodies: string[] = []
+  globalThis.fetch = (async (_url: unknown, init?: { body?: unknown }) => {
+    bodies.push(String(init?.body ?? ''))
+    return new Response(JSON.stringify({ choices: [{ message: { content: reply } }] }), { status: 200 })
+  }) as typeof fetch
+  return bodies
+}
+
+
+/** A host whose focused workspace holds the terminal `t1`, with a line to read in it: what auto-enhance needs to find the project. */
+function hostOfProject(settings: Settings, root: string | null = null, storage: Record<string, unknown> = {}) {
+  return mockHost({
+    settings,
+    storage: { models: { profiles: [profile] }, ...storage } as never,
+    secrets: { 'apiKey.oa': 'k' },
+    results: {
+      'workspace.readContext': { branch: 'main', displayName: 'demo', terminals: [{ id: 't1', title: 'Claude' }] },
+      'workspace.list': { workspaces: root ? [{ id: 'w', kind: 'folder', name: 'demo', path: root, branch: 'main', hostId: null }] : [], truncated: false },
+      'agents.list': { agents: [] },
+      'terminal.read': { lines: ['MARK-TERMINAL-LINE'], truncated: false },
+      'terminal.sendText': { accepted: true }
+    }
+  })
+}
+
+/** A real git repository: one commit, and one change in the work tree that takes a line out. */
+function gitRepo(prefix: string): string {
+  const root = tempDir(prefix)
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd: root, stdio: 'ignore' })
+  writeFileSync(join(root, 'AGENTS.md'), 'Use pnpm.\n')
+  mkdirSync(join(root, 'src'))
+  writeFileSync(join(root, 'src', 'login.ts'), 'export function login() {}\n// MARK-OLD-LINE\n')
+  git('init', '-q')
+  git('add', '-A')
+  git('commit', '-q', '-m', 'MARK-COMMIT-SUBJECT first')
+  writeFileSync(join(root, 'src', 'login.ts'), 'export function login() {}\n')
+  return root
 }
 
 test('project files off: Standard falls back to workspace and agent only', async () => {
@@ -209,6 +261,38 @@ test('data summary and delete everything', async () => {
   await worker.deactivate()
 })
 
+test("a confirmation goes with its switch: turned off in Orca's Settings, or found off when the worker starts, the switch asks again", async () => {
+  type Orca = Parameters<typeof main.default>[0]
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
+  // Found off at the start, with a confirmation left from when it was on.
+  const stale = mockHost({ settings: { allowOtherAgents: false, allowAgentActivity: true }, storage: { consents: { allowOtherAgents: true, allowAgentActivity: true } } })
+  const first = await mountWorker(main, { host: stale })
+  await settle()
+  assert.deepEqual((await first.request('consents.get')).granted, ['allowAgentActivity'])
+  assert.deepEqual(stale.data().storage.consents, { allowAgentActivity: true })
+  await first.deactivate()
+
+  // Turned off in Orca's Settings while no panel is open: the worker hears it.
+  const host = mockHost({ settings: { allowTerminalRead: true, allowOtherAgents: true }, storage: { consents: { allowOtherAgents: true } } })
+  let orca: Orca | null = null
+  const worker = await mountWorker({ default: (api: Orca) => { orca = api; main.default(api) } }, { host })
+  await settle()
+  assert.deepEqual((await worker.request('consents.get')).granted, ['allowOtherAgents'])
+  await orca!.settings.set('allowOtherAgents', false)
+  await settle()
+  assert.deepEqual(host.data().storage.consents, {})
+  // On again there: not confirmed, so it stays off until the panel's dialog is answered.
+  await orca!.settings.set('allowOtherAgents', true)
+  await settle()
+  assert.deepEqual((await worker.request('consents.get')).granted, [])
+  // The panel's own order still holds: the confirmation first, the switch after it.
+  assert.deepEqual((await worker.request('consent.set', { key: 'allowAgentLaunch', granted: true })).granted, ['allowAgentLaunch'])
+  await orca!.settings.set('allowAgentLaunch', true)
+  await settle()
+  assert.deepEqual(host.data().storage.consents, { allowAgentLaunch: true })
+  await worker.deactivate()
+})
+
 test('Preview context obeys the same Privacy switches as a run', async () => {
   const root = tempDir('privacy-preview-')
   writeFileSync(join(root, 'AGENTS.md'), 'secret rules')
@@ -305,26 +389,265 @@ test('a key that sits in a source file is masked in the lines a run sends; the c
   await worker.deactivate()
 })
 
-test('auto-enhance (AI) leaves cached project context out while project files are off', async () => {
+/** Everything a request tells the model, as plain text: its messages one after another. */
+function textIn(body: string | undefined): string {
+  const messages = (JSON.parse(body ?? '{}') as { messages?: { content: unknown }[] }).messages ?? []
+  return messages.map((message) => (typeof message.content === 'string' ? message.content : JSON.stringify(message.content))).join('\n')
+}
+
+/** A fake key in a format only a credential has, put together here so that it sits nowhere in the source as one string. */
+const fakeKey = (tail: string) => ['sk', 'live', `${tail}0123456789abcdefghij`.slice(0, 20)].join('_')
+
+/** What a Deep run tells the model about a project with these files (no git), on this branch. */
+async function sentAbout(prefix: string, files: Record<string, string>, prompt: string, branch = 'main'): Promise<string> {
+  const root = tempDir(prefix)
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(join(root, path, '..'), { recursive: true })
+    writeFileSync(join(root, path), text)
+  }
+  const bodies = capture()
+  const worker = await mountWorker(main, {
+    host: mockHost({
+      settings: { allowGit: false },
+      storage: { models: { profiles: [profile] } },
+      secrets: { 'apiKey.oa': 'k' },
+      results: {
+        'workspace.readContext': { branch, displayName: 'demo', terminals: [] },
+        'workspace.list': { workspaces: [{ id: 'w', kind: 'folder', name: 'demo', path: root, branch, hostId: null }], truncated: false },
+        'agents.list': { agents: [] }
+      }
+    })
+  })
+  await worker.request('prompt.enhance', { prompt, level: 'deep' })
+  await worker.deactivate()
+  return textIn(bodies.at(-1))
+}
+
+test('a key in a rule file is masked in what a run sends; the rules around it stay', async () => {
+  const key = fakeKey('rulefile')
+  const sent = await sentAbout('privacy-rules-mask-', { 'AGENTS.md': `# Rules\nUse pnpm.\nThe deploy script signs in with ${key} for now.\nRun the tests before a commit.\n` }, 'fix the checkout')
+  assert.ok(sent.includes('The deploy script signs in with [redacted] for now.\nRun the tests before a commit.'), 'AGENTS.md is not in the request, or not masked')
+  assert.ok(!sent.includes(key.slice(0, 12)), 'a key in a rule file reached the model')
+})
+
+test('a key in a modular rule is masked in what a run sends, in a rule for every file and in one for some paths', async () => {
+  const always = fakeKey('everyfile')
+  const scoped = fakeKey('somepaths')
+  const sent = await sentAbout(
+    'privacy-modular-mask-',
+    {
+      '.claude/rules/common/style.md': `Keep functions small.\nThe linter signs in with ${always} for now.\n`,
+      '.claude/rules/ts.md': `---\npaths: ["src/**/*.ts"]\n---\nUse strict TypeScript types.\nThe type server signs in with ${scoped} for now.\n`,
+      'src/checkout.ts': 'export function retryCheckout() { return true }\n'
+    },
+    'fix the checkout'
+  )
+  assert.ok(sent.includes('Keep functions small.\nThe linter signs in with [redacted] for now.'), 'the rule for every file is not in the request, or not masked')
+  assert.ok(sent.includes('Use strict TypeScript types.\nThe type server signs in with [redacted] for now.'), 'the rule for src/**/*.ts is not in the request, or not masked')
+  assert.ok(!sent.includes(always.slice(0, 12)) && !sent.includes(scoped.slice(0, 12)), 'a key in a modular rule reached the model')
+})
+
+test('a key in the README is masked in what a run sends', async () => {
+  const key = fakeKey('readme')
+  const sent = await sentAbout('privacy-readme-mask-', { 'README.md': `# Shop\n\nThe checkout service. Staging signs in with ${key} for now.\n\n## Setup\n\nRun npm install.\n` }, 'fix the checkout')
+  assert.ok(sent.includes('The checkout service. Staging signs in with [redacted] for now.'), 'the README is not in the request, or not masked')
+  assert.ok(!sent.includes(key.slice(0, 12)), 'a key in the README reached the model')
+})
+
+test("a key in the spec of the branch is masked in what a run sends", async () => {
+  const key = fakeKey('branchspec')
+  const sent = await sentAbout(
+    'privacy-spec-mask-',
+    { 'specs/003-checkout/spec.md': `# Checkout spec\nUsers can retry failed card payments once.\nThe sandbox signs in with ${key} for now.\n` },
+    'fix the checkout',
+    '003-checkout'
+  )
+  assert.ok(sent.includes('Users can retry failed card payments once.\nThe sandbox signs in with [redacted] for now.'), 'the spec of the branch is not in the request, or not masked')
+  assert.ok(!sent.includes(key.slice(0, 12)), "a key in the branch's spec reached the model")
+})
+
+test('a key in the body of the command a prompt begins with is masked in what a run sends', async () => {
+  const key = fakeKey('skillbody')
+  const sent = await sentAbout(
+    'privacy-skill-mask-',
+    { '.claude/commands/tdd.md': `---\ndescription: Run red-green-refactor TDD\n---\nWrite a failing test first, then implement.\nThe test database signs in with ${key} for now.\n` },
+    '/tdd fix the checkout'
+  )
+  assert.ok(sent.includes('Write a failing test first, then implement.\nThe test database signs in with [redacted] for now.'), 'the body of /tdd is not in the request, or not masked')
+  assert.ok(!sent.includes(key.slice(0, 12)), 'a key in the body of an invoked command reached the model')
+})
+
+test('a diff longer than its limit is masked before it is cut: a key that lies across the cut does not reach the model, not even its first part', async () => {
+  const root = tempDir('privacy-diff-mask-')
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd: root, stdio: 'ignore' })
+  mkdirSync(join(root, 'src'))
+  writeFileSync(join(root, 'src', 'notes.ts'), 'export const notes = 0\n')
+  git('init', '-q')
+  git('add', '-A')
+  git('commit', '-q', '-m', 'first')
+  // The change: 120 added lines of 80 characters, about 10,000 characters of diff where a Deep run
+  // takes 5,000. `first` is the length of the first added line, `texts` what some lines hold.
+  const change = (first: number, texts: Record<number, string> = {}) => {
+    const lines = Array.from({ length: 120 }, (_, n) => `// ${String(n).padStart(3, '0')} ${texts[n] ?? ''}`.padEnd(n === 0 ? first : 80, 'x'))
+    writeFileSync(join(root, 'src', 'notes.ts'), ['export const notes = 0', ...lines].join('\n') + '\n')
+  }
+  const bodies = capture()
+  const worker = await mountWorker(main, { host: hostOfProject({}, root) })
+  const diffSent = async () => {
+    await worker.request('prompt.enhance', { prompt: 'tidy the notes', level: 'deep' })
+    const sent = textIn(bodies.at(-1))
+    return sent.slice(sent.indexOf('diff --git a/src/notes.ts'))
+  }
+  // Where the cut falls while there is nothing to mask: in which added line, and how far into it.
+  // An added line is "+", its 80 characters and a line break.
+  change(80)
+  const plain = await diffSent()
+  const firstAdded = plain.indexOf('\n+// 000 ') + 1
+  assert.ok(firstAdded > 0 && plain.includes('…(diff truncated)'), 'the diff is not in the request, or was not cut')
+  const row = Math.floor((5000 - firstAdded) / 82)
+  const column = (5000 - firstAdded) % 82
+  // The first line is made as much longer or shorter as brings the cut to column 50 of that line,
+  // and a key of 28 characters begins there at column 36: its first 14 characters lie before the
+  // cut, too few to be known as a key by themselves.
+  const key = fakeKey('acrossthecut')
+  change(80 + column - 50, { [row]: `${'x'.repeat(27)} ${key} ` })
+  const masked = await diffSent()
+  await worker.deactivate()
+  // The key was masked whole, and the cut came after it: 5,000 characters end three after the mask.
+  assert.ok(masked.includes('[redacted] xxx\n…(diff truncated)'), masked.slice(4900, 5100))
+  assert.ok(!textIn(bodies.at(-1)).includes(key.slice(0, 12)), 'the first part of a key at the cut of a long diff reached the model')
+})
+
+test("auto-enhance (AI) sends cached project context only while project files are on, and only for the terminal's own project", async () => {
   const root = tempDir('privacy-hook-')
+  mkdirSync(join(root, '.claude', 'commands'), { recursive: true })
   writeFileSync(join(root, 'AGENTS.md'), 'Use pnpm, secret rules.')
-  stubFetch()
+  writeFileSync(join(root, '.claude', 'commands', 'shipit.md'), '---\ndescription: secret command description\n---\nSteps.')
+  const bodies = capture('rewritten')
   // Warm the cache with project files allowed.
-  const warm = await mountWorker(main, { host: hostWith({}, root) })
+  const warm = await mountWorker(main, { host: hostOfProject({ allowGit: false }, root) })
   await warm.request('prompt.enhance', { prompt: 'warm up', level: 'standard' })
   await warm.deactivate()
+  assert.notEqual(cachedStatic(root), null)
 
-  const bodies: string[] = []
-  globalThis.fetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
-    bodies.push(String(init?.body))
-    return new Response(JSON.stringify({ choices: [{ message: { content: 'rewritten' } }] }), { status: 200 })
-  }) as typeof fetch
-  const hook = await mountWorker(main, { host: hostWith({ autoEnhanceMode: 'ai', allowProjectFiles: false }, root) })
-  const decision = await hook.hooks.fire('agent.prompt.before', { agent: 'claude', terminalId: 't1', prompt: 'add a login page', inputKind: 'launch' })
-  assert.equal(decision.kind === 'continue' && decision.event.prompt, 'rewritten')
-  assert.equal(bodies.length, 1)
-  assert.ok(!bodies[0].includes('secret rules'))
-  await hook.deactivate()
+  const fire = async (settings: Settings, host: typeof hostWith = hostOfProject) => {
+    const sentBefore = bodies.length
+    const hook = await mountWorker(main, { host: host({ autoEnhanceMode: 'ai', allowGit: false, ...settings }, root) })
+    const decision = await hook.hooks.fire('agent.prompt.before', hookPrompt('/shipit write the release notes'))
+    await hook.deactivate()
+    assert.equal(bodies.length, sentBefore + 1)
+    const body = bodies.at(-1) ?? ''
+    return { rules: body.includes('secret rules'), commands: body.includes('secret command description'), typed: decision.kind === 'continue' ? decision.event.prompt : decision.kind }
+  }
+  // The terminal is one of the focused project's: its rules and its list of commands go with the
+  // prompt, and the command the prompt begins with is typed back in front of the rewritten text.
+  assert.deepEqual(await fire({}), { rules: true, commands: true, typed: '/shipit rewritten' })
+  // Project files off, or "add project context" off: nothing of the project is sent, and its list
+  // of commands is not asked either, though the cache holds it: `/shipit` is then a word like any
+  // other and goes to the rewriter with the rest.
+  assert.deepEqual(await fire({ allowProjectFiles: false }), { rules: false, commands: false, typed: 'rewritten' })
+  assert.deepEqual(await fire({ autoEnhanceContext: false }), { rules: false, commands: false, typed: 'rewritten' })
+  // A terminal that is not one of the focused project's: the hook cannot say whose it is, and uses nothing of it.
+  assert.deepEqual(await fire({}, hostWith), { rules: false, commands: false, typed: 'rewritten' })
+})
+
+/** The request a model was asked to rewrite: the text between the request tags of its user message. */
+function requestIn(body: string | undefined): string {
+  const user = (JSON.parse(body ?? '{}') as { messages?: { role: string; content: unknown }[] }).messages?.find((message) => message.role === 'user')?.content
+  return /<request>\n([\s\S]*?)\n<\/request>/.exec(typeof user === 'string' ? user : JSON.stringify(user ?? ''))?.[1] ?? ''
+}
+
+/** A project with a rule file and one command of its own, `/shipit`. */
+function projectWithCommand(prefix: string): string {
+  const root = tempDir(prefix)
+  mkdirSync(join(root, '.claude', 'commands'), { recursive: true })
+  writeFileSync(join(root, 'AGENTS.md'), 'Use pnpm, secret rules.')
+  writeFileSync(join(root, '.claude', 'commands', 'shipit.md'), '---\ndescription: secret command description\n---\nSteps.')
+  return root
+}
+
+test("a command of the project stays in front of a run's result at every context level, as the panel's list says; with project files off that list is not read", async () => {
+  const bodies = capture('rewritten')
+  const prompt = '/shipit write the release notes'
+  // Off and Basic send nothing of the project, yet the panel lists its commands at every level and
+  // shows the one a prompt begins with as kept: the run goes by the same list.
+  const root = projectWithCommand('privacy-command-')
+  const worker = await mountWorker(main, { host: hostWith({ allowGit: false }, root) })
+  for (const level of ['off', 'basic', 'standard']) {
+    const answer = await worker.request('prompt.enhance', { prompt, level })
+    assert.equal(answer.enhanced, '/shipit rewritten', level)
+    assert.equal(requestIn(bodies.at(-1)), 'write the release notes', level)
+    assert.equal(/secret rules|secret command description/.test(bodies.at(-1) ?? ''), level === 'standard', level)
+  }
+  const listed = await worker.request('project.capabilities', {})
+  assert.deepEqual(listed.items.map((entry: { trigger: string }) => entry.trigger), ['/shipit'])
+  // A first word that is no command of the project is a word like any other, at every level.
+  const route = await worker.request('prompt.enhance', { prompt: '/login is broken on phones', level: 'off' })
+  assert.equal(route.enhanced, 'rewritten')
+  assert.equal(requestIn(bodies.at(-1)), '/login is broken on phones')
+  await worker.deactivate()
+
+  // "Read project files" off: the panel lists no command of the project, and a run reads none.
+  const unread = projectWithCommand('privacy-command-off-')
+  const off = await mountWorker(main, { host: hostWith({ allowGit: false, allowProjectFiles: false }, unread) })
+  assert.deepEqual((await off.request('project.capabilities', {})).items, [])
+  for (const level of ['off', 'basic', 'standard']) {
+    const answer = await off.request('prompt.enhance', { prompt, level })
+    assert.equal(answer.enhanced, 'rewritten', level)
+    assert.equal(requestIn(bodies.at(-1)), prompt, level)
+  }
+  assert.equal(cachedStatic(unread), null)
+  await off.deactivate()
+})
+
+test('auto-enhance (AI) keeps a command of a project it has not read yet: the prompt waits for the read, or goes out as it came', async () => {
+  const bodies = capture('rewritten')
+  const fire = async (prompt: string) => {
+    const root = projectWithCommand('privacy-hook-cold-')
+    const hook = await mountWorker(main, { host: hostOfProject({ autoEnhanceMode: 'ai', allowGit: false }, root) })
+    assert.equal(cachedStatic(root), null)
+    const sentBefore = bodies.length
+    const decision = await hook.hooks.fire('agent.prompt.before', hookPrompt(prompt))
+    await hook.deactivate()
+    await forgetTerminals()
+    return { typed: decision.kind === 'continue' ? decision.event.prompt : decision.kind, asked: bodies.length > sentBefore ? requestIn(bodies.at(-1)) : null, read: cachedStatic(root) !== null }
+  }
+  // The project's own command. Read in time (a small project is), the command is known: it stays
+  // in front and the rest is rewritten. Not read in time, nothing is rewritten at all.
+  const command = await fire('/shipit write the release notes')
+  if (command.asked === null) assert.deepEqual(command, { typed: '/shipit write the release notes', asked: null, read: false })
+  else assert.deepEqual(command, { typed: '/shipit rewritten', asked: 'write the release notes', read: true })
+  // A first word that only looks like a command: once the project is read it is known to be none.
+  const route = await fire('/login is broken on phones')
+  if (route.asked === null) assert.deepEqual(route, { typed: '/login is broken on phones', asked: null, read: false })
+  else assert.deepEqual(route, { typed: 'rewritten', asked: '/login is broken on phones', read: true })
+})
+
+test('a project that comes into focus is read ahead only while project files are on', async () => {
+  const focus = { context: { branch: 'main', displayName: 'demo', terminals: [{ id: 't1', title: 'Claude' }] } }
+  const until = async (done: () => boolean, ms: number) => {
+    for (let waited = 0; waited < ms && !done(); waited += 25) await settle(25)
+    return done()
+  }
+  const focusOn = async (settings: Settings) => {
+    const root = tempDir('privacy-focus-').replace(/\\/g, '/')
+    writeFileSync(join(root, 'AGENTS.md'), 'Use pnpm.')
+    const host = hostOfProject({ allowGit: false, autoEnhanceMode: 'ai', ...settings }, root)
+    const worker = await mountWorker(main, { host })
+    await settle()
+    const asked = host.callsOf('workspace.list').length
+    await worker.emit('workspace.changed', focus)
+    return { root, worker, looked: () => host.callsOf('workspace.list').length > asked }
+  }
+  // On (the default): the worker waits a moment (1.5 s), then reads the project, so that the next prompt has it.
+  const on = await focusOn({})
+  assert.ok(await until(() => cachedStatic(on.root) !== null, 15_000), 'the project in focus was not read')
+  await on.worker.deactivate()
+  // Off: it still asks Orca which project is in focus, and reads nothing of it.
+  const off = await focusOn({ allowProjectFiles: false })
+  assert.ok(await until(off.looked, 15_000), 'the worker never looked at the new focus')
+  assert.equal(await until(() => cachedStatic(off.root) !== null, 1000), false)
+  await off.worker.deactivate()
 })
 
 test('auto-enhance reads a project that is not in focus only while project files are on, and then for the next prompt', async () => {
@@ -373,12 +696,223 @@ test('auto-enhance reads a project that is not in focus only while project files
   await on.emit('agent.status.changed', { workspaceId: 'w-other', paneKey: 'p', terminalId: 't-other', state: 'working', receivedAt: Date.now() })
   await on.hooks.fire('agent.prompt.before', event)
   assert.ok(!bodies.at(-1)?.includes('always use bun'))
-  await settled()
+  // The read goes on behind the prompt: wait for it, however long this machine takes.
+  for (let i = 0; i < 200 && cachedStatic(listed(otherRoot)) === null; i++) await new Promise((resolve) => setTimeout(resolve, 50))
   assert.notEqual(cachedStatic(listed(otherRoot)), null)
   await on.hooks.fire('agent.prompt.before', event)
   assert.match(bodies.at(-1) ?? '', /Other project: always use bun\./)
   await on.deactivate()
   await forgetTerminals()
+})
+
+test('"Run git" off in a real git repository: no status, log or diff in Preview, in a run or by auto-enhance (on: all three)', async () => {
+  const bodies = capture('rewritten')
+  // On (the default): the three git items are there, so the checks below mean something.
+  const onRoot = gitRepo('privacy-git-on-')
+  const on = await mountWorker(main, { host: hostOfProject({}, onRoot) })
+  const onIds = (await on.request('context.preview', { prompt: 'fix the login', level: 'deep' })).context.map((item) => item.id)
+  await on.request('prompt.enhance', { prompt: 'fix the login', level: 'deep' })
+  await on.deactivate()
+  assert.ok(onIds.includes('git:status') && onIds.includes('git:log') && onIds.includes('git:diff'), onIds.join(','))
+  assert.ok(bodies.at(-1)?.includes('MARK-COMMIT-SUBJECT') && bodies.at(-1)?.includes('MARK-OLD-LINE'), 'with git on, the log and the diff are not in the request')
+
+  const root = gitRepo('privacy-git-off-')
+  const sentBefore = bodies.length
+  const off = await mountWorker(main, { host: hostOfProject({ allowGit: false, autoEnhanceMode: 'ai' }, root) })
+  const preview = await off.request('context.preview', { prompt: 'fix the login', level: 'deep' })
+  assert.deepEqual(preview.context.map((item) => item.id).filter((id) => id.startsWith('git:')), [])
+  assert.ok(preview.notes.some((note) => note.code === 'note.not_git'), 'no note says that git was not read')
+  const run = await off.request('prompt.enhance', { prompt: 'fix the login', level: 'deep' })
+  assert.deepEqual(run.context.map((item) => item.id).filter((id) => id.startsWith('git:')), [])
+  await off.hooks.fire('agent.prompt.before', hookPrompt('fix the login page please'))
+  await off.deactivate()
+  const sent = bodies.slice(sentBefore)
+  assert.ok(sent.length >= 2, 'the run and the hook did not both call the model: ' + sent.length)
+  for (const body of sent) assert.ok(!body.includes('MARK-COMMIT-SUBJECT') && !body.includes('MARK-OLD-LINE'), 'git output reached a model while "Run git" was off')
+  assert.equal(cachedStatic(root)?.isGit, false)
+})
+
+test('history off: auto-enhance saves nothing either (on: one entry)', async () => {
+  const root = tempDir('privacy-history-')
+  const fire = async (settingsIn: Settings) => {
+    capture('rewritten')
+    const host = hostOfProject({ autoEnhanceMode: 'ai', ...settingsIn }, root)
+    const worker = await mountWorker(main, { host })
+    const decision = await worker.hooks.fire('agent.prompt.before', hookPrompt('add a login page'))
+    assert.equal(decision.kind === 'continue' && decision.event.prompt, 'rewritten')
+    await settle(150)
+    const kept = host.data().storage.history
+    await worker.deactivate()
+    return Array.isArray(kept) ? kept.length : 0
+  }
+  assert.equal(await fire({}), 1)
+  assert.equal(await fire({ saveHistory: false }), 0)
+})
+
+test('environment keys off: neither a run nor auto-enhance sends the key from the environment (on: both do)', async () => {
+  const NAME = 'DEEPSEEK_API_KEY'
+  if (Object.hasOwn(process.env, NAME)) return // a real key is set on this machine: it is not touched
+  const value = 'crafted-' + 'env-value-4711'
+  const deepseek = { ...profile, id: 'ds', name: 'DeepSeek', preset: 'deepseek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' }
+  const attempt = async (settingsIn: Settings) => {
+    let withTheKey = 0
+    globalThis.fetch = (async (_url: unknown, init?: { headers?: unknown }) => {
+      let headers = JSON.stringify(init?.headers ?? {})
+      try {
+        headers += ' ' + String(new Headers((init?.headers ?? {}) as HeadersInit).get('authorization'))
+      } catch {
+        // not a header list: the JSON form above is what is searched
+      }
+      if (headers.includes(value)) withTheKey++
+      return new Response(JSON.stringify({ choices: [{ message: { content: 'rewritten' } }] }), { status: 200 })
+    }) as typeof fetch
+    const host = mockHost({
+      settings: { autoEnhanceMode: 'ai', ...settingsIn },
+      storage: { models: { profiles: [deepseek] } },
+      results: { 'workspace.readContext': { branch: 'main', displayName: 'demo', terminals: [] }, 'workspace.list': { workspaces: [], truncated: false }, 'agents.list': { agents: [] } }
+    })
+    const worker = await mountWorker(main, { host })
+    const run = await worker.request('prompt.enhance', { prompt: 'do it', level: 'off' }).then(() => 'answered', () => 'refused')
+    const afterRun = withTheKey
+    await worker.hooks.fire('agent.prompt.before', hookPrompt('add a login page'))
+    await worker.deactivate()
+    return { run, runUsedTheKey: afterRun > 0, hookUsedTheKey: withTheKey > afterRun }
+  }
+  process.env[NAME] = value
+  try {
+    assert.deepEqual(await attempt({}), { run: 'answered', runUsedTheKey: true, hookUsedTheKey: true })
+    assert.deepEqual(await attempt({ allowEnvKeys: false }), { run: 'refused', runUsedTheKey: false, hookUsedTheKey: false })
+  } finally {
+    delete process.env[NAME]
+  }
+})
+
+test('terminal reading off: the terminal is not read at all, in Preview or in a run (on: the picked terminal is read)', async () => {
+  const root = tempDir('privacy-terminal-')
+  const reads = async (settingsIn: Settings) => {
+    const bodies = capture()
+    const host = hostOfProject({ allowGit: false, ...settingsIn }, root)
+    const worker = await mountWorker(main, { host })
+    await worker.request('context.preview', { prompt: 'do it', level: 'max', terminalId: 't1' })
+    await worker.request('prompt.enhance', { prompt: 'do it', level: 'max', terminalId: 't1' })
+    await worker.deactivate()
+    return { calls: host.callsOf('terminal.read').length, sent: bodies.some((body) => body.includes('MARK-TERMINAL-LINE')) }
+  }
+  const on = await reads({})
+  assert.ok(on.calls >= 2 && on.sent, JSON.stringify(on))
+  assert.deepEqual(await reads({ allowTerminalRead: false }), { calls: 0, sent: false })
+})
+
+test('auto-enhance reads no personal skill, also one its prompt invokes (a run with the opt-in does)', async () => {
+  const home = tempDir('privacy-home-')
+  const root = tempDir('privacy-home-repo-')
+  mkdirSync(join(home, '.claude', 'skills', 'shipshop'), { recursive: true })
+  writeFileSync(join(home, '.claude', 'skills', 'shipshop', 'SKILL.md'), '---\nname: shipshop\ndescription: MARK-PERSONAL-DESCRIPTION\n---\nMARK-PERSONAL-BODY\n')
+  writeFileSync(join(root, 'README.md'), '# Demo\n')
+  const previous = main.PERSONAL_HOME.dir
+  main.PERSONAL_HOME.dir = home
+  clearPersonalCache()
+  const bodies = capture('rewritten')
+  try {
+    const worker = await mountWorker(main, { host: hostOfProject({ allowGit: false, autoEnhanceMode: 'ai' }, root, { personalSkills: true }) })
+    await worker.request('prompt.enhance', { prompt: '/shipshop the shop', level: 'standard' })
+    assert.match(bodies.at(-1) ?? '', /MARK-PERSONAL-BODY/, 'with the opt-in, a run does not send the invoked personal skill')
+    const sentBefore = bodies.length
+    await worker.hooks.fire('agent.prompt.before', hookPrompt('/shipshop the shop now'))
+    await worker.hooks.fire('agent.prompt.before', hookPrompt('use shipshop to ship the shop now'))
+    await worker.deactivate()
+    const byHook = bodies.slice(sentBefore)
+    assert.ok(byHook.length >= 1, 'the hook did not call the model')
+    for (const body of byHook) assert.ok(!body.includes('MARK-PERSONAL-BODY') && !body.includes('MARK-PERSONAL-DESCRIPTION'), 'the hook sent a personal skill')
+  } finally {
+    main.PERSONAL_HOME.dir = previous
+    clearPersonalCache()
+  }
+})
+
+test('what agents did and which files were saved is kept only while its switch is on (and confirmed), and forgotten when it goes off', async () => {
+  const root = tempDir('privacy-activity-')
+  const WS = 'identity:wt2:local:kept'
+  const EVENT_WS = 'repo-kept::' + root
+  const LISTED = { id: WS, path: root.replace(/\\/g, '/') }
+  const tool = { agent: 'claude', workspaceId: EVENT_WS, terminalId: 't1', tool: 'Bash', input: { command: 'pnpm test' }, output: 'MARK-OUTPUT' }
+  const save = { workspaceId: EVENT_WS, path: join(root, 'login.ts'), text: 'MARK-SAVED-TEXT' }
+  const hostOf = (settingsIn: Settings, consentsIn: Record<string, boolean> = {}) =>
+    mockHost({
+      settings: settingsIn,
+      storage: { consents: consentsIn },
+      results: {
+        'workspace.readContext': { branch: 'main', displayName: 'demo', terminals: [] },
+        'workspace.list': { workspaces: [{ id: WS, kind: 'worktree', name: 'demo', project: 'demo', path: LISTED.path, branch: 'main', hostId: 'local' }], truncated: false },
+        'agents.list': { agents: [] }
+      }
+    })
+  // Off (the default), and on in Orca's Settings but never confirmed: nothing is kept.
+  const cases: [Settings, Record<string, boolean>][] = [[{}, {}], [{ allowAgentActivity: true }, {}]]
+  for (const [settingsIn, consentsIn] of cases) {
+    const worker = await mountWorker(main, { host: hostOf(settingsIn, consentsIn) })
+    await settle()
+    await worker.hooks.fire('agent.tool.after', tool)
+    await worker.hooks.fire('editor.save.before', save)
+    assert.equal(agentActivity(LISTED), '')
+    assert.deepEqual(savedFiles(LISTED), [])
+    await worker.deactivate()
+  }
+  let orca: WorkerApi | null = null
+  const worker = await mountWorker({ default: (api: WorkerApi) => { orca = api; main.default(api) } }, { host: hostOf({ allowAgentActivity: true, allowEditorSaves: true }, { allowAgentActivity: true }) })
+  await settle()
+  await worker.hooks.fire('agent.tool.after', tool)
+  const decision = await worker.hooks.fire('editor.save.before', save)
+  assert.equal(decision.kind === 'continue' && decision.event.text, 'MARK-SAVED-TEXT', 'the save was changed')
+  assert.match(agentActivity(LISTED), /claude . Bash: pnpm test/)
+  // The tool's output and the saved text are never kept: a name and a target, and a path.
+  assert.ok(!agentActivity(LISTED).includes('MARK-OUTPUT'))
+  assert.ok(!JSON.stringify(savedFiles(LISTED)).includes('MARK-SAVED-TEXT'))
+  assert.equal(savedFiles(LISTED).length, 1)
+  // The confirmation withdrawn (what the panel does when the switch is turned off there): forgotten at once.
+  await worker.request('consent.set', { key: 'allowAgentActivity', granted: false })
+  assert.equal(agentActivity(LISTED), '')
+  assert.equal(savedFiles(LISTED).length, 1, 'the saved files belong to the other switch')
+  // "Keep saved files" turned off in Orca's Settings: the worker hears it and forgets them.
+  await orca!.settings.set('allowEditorSaves', false)
+  await settle()
+  assert.deepEqual(savedFiles(LISTED), [])
+  await worker.deactivate()
+})
+
+test('online lists off: the Claude Code list asks no web address and Gemini CLI is not started (on: both happen)', async () => {
+  // Stand-ins for the two programs: each run leaves a mark, nothing real is started.
+  const dir = tempDir('privacy-online-')
+  const standIn = (name: string, output: string) => {
+    const runs = join(dir, name + '-runs.txt').replace(/\\/g, '/')
+    const script = join(dir, name + '.mjs').replace(/\\/g, '/')
+    writeFileSync(runs, '')
+    writeFileSync(script, "import { appendFileSync } from 'node:fs'\nappendFileSync(" + JSON.stringify(runs) + ", 'x')\nprocess.stdout.write(" + JSON.stringify(output) + ')\n')
+    const program = join(dir, process.platform === 'win32' ? name + '.cmd' : name)
+    writeFileSync(program, process.platform === 'win32' ? '@"' + process.execPath + '" "' + script + '" %*\r\n' : '#!/bin/sh\n"' + process.execPath + '" "' + script + '" "$@"\n', { mode: 0o755 })
+    return { program, runs: () => readFileSync(runs, 'utf8').length }
+  }
+  const claude = standIn('claude', "--model <m>  an alias such as 'sonnet'")
+  const gemini = standIn('gemini', '[]')
+  const asked: string[] = []
+  globalThis.fetch = (async (url: RequestInfo | URL) => {
+    asked.push(String(url))
+    return new Response(JSON.stringify({ properties: {} }), { status: 200 })
+  }) as typeof fetch
+  const lists = async (settings: Settings) => {
+    asked.length = 0
+    const before = gemini.runs()
+    const worker = await mountWorker(main, { host: mockHost({ settings }) })
+    const fromClaude = await worker.request('models.catalog', { preset: 'claude-code', command: claude.program })
+    const fromGemini = await worker.request('models.catalog', { preset: 'gemini-cli', command: gemini.program })
+    await worker.deactivate()
+    // Off or on, the lists are there: off shows what the plugin knows without asking.
+    assert.ok(fromClaude.models.length > 0 && fromGemini.models.length > 0)
+    return { webAddresses: asked.length, geminiStarted: gemini.runs() - before }
+  }
+  assert.deepEqual(await lists({ allowOnlineModelLists: false }), { webAddresses: 0, geminiStarted: 0 })
+  const on = await lists({})
+  assert.ok(on.webAddresses >= 1 && on.geminiStarted >= 1, JSON.stringify(on))
 })
 
 test('history keeps both entries when two runs finish at the same time', async () => {
