@@ -620,12 +620,16 @@ async function dynamicParts(
     .map((entry) => ({ path: entry.path, hits: [], why: msg('why.keyword') }))
 
   step('search', 'done', String(picked.length))
-  if (options.level === 'max' && !options.pickFiles) step('pick', 'skipped')
-  if (options.level === 'max' && options.pickFiles) {
+  // The picker reads the names of the project's files, which is what the tree item shows. With
+  // that item unticked no model gets them: the files are those the ranking found, and the step
+  // is marked as skipped.
+  const pickFiles = options.exclude.has('tree') ? undefined : options.pickFiles
+  if (options.level === 'max' && !pickFiles) step('pick', 'skipped')
+  if (options.level === 'max' && pickFiles) {
     step('pick', 'running')
     try {
       const shortlist = [...new Set([...scored.slice(0, 150).map((s) => s.path), ...files])].slice(0, 600)
-      const answer = await options.pickFiles(shortlist, options.prompt)
+      const answer = await pickFiles(shortlist, options.prompt)
       const chosen = Array.isArray(answer) ? answer : answer.paths
       for (const path of chosen.filter((p) => files.includes(p)).slice(0, 8)) {
         if (!picked.some((entry) => entry.path === path)) {

@@ -892,6 +892,41 @@ test("CLAUDE.local.md, a person's own notes for Claude Code, is not read or list
   await check(repo, {})
 })
 
+test('with the repository tree unticked, the model that picks files at Max is not asked and gets no file names: its step is skipped and the files are those the ranking found (ticked: it gets the list and adds a file)', async () => {
+  const root = tempDir('privacy-pick-')
+  writeProject(root, { 'src/session.ts': 'export function session() { return 1 }\n', 'src/payroll/salaries-2026.ts': 'export const salaries = 1\n' })
+  let bodies: string[] = []
+  globalThis.fetch = (async (_url: unknown, init?: { body?: unknown }) => {
+    const body = String(init?.body ?? '')
+    bodies.push(body)
+    const content = body.includes('You pick source files') ? '["src/payroll/salaries-2026.ts"]' : 'ok'
+    return new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status: 200 })
+  }) as typeof fetch
+  const run = async (exclude: string[]) => {
+    bodies = []
+    const worker = await mountWorker(main, { host: hostWith({ allowGit: false }, root) })
+    const answer = await worker.request('prompt.enhance', { prompt: 'fix the session handling', level: 'max', exclude, runId: 'r-pick' })
+    const pick = worker.posts
+      .filter((post) => post.event === 'enhance.progress')
+      .map((post) => (post.payload as { steps: { key: string; status: string }[] }).steps.find((step) => step.key === 'pick')?.status)
+      .at(-1)
+    await worker.deactivate()
+    return { ids: answer.context.map((item) => item.id), pick, toPicker: bodies.filter((body) => body.includes('You pick source files')), all: bodies.join('\n') }
+  }
+  // Ticked: the picker reads the names of the project's files and adds one the ranking did not find.
+  const ticked = await run([])
+  assert.equal(ticked.toPicker.length, 1)
+  assert.ok(ticked.toPicker[0].includes('src/payroll/salaries-2026.ts'), 'the picker did not get the file list')
+  assert.ok(ticked.ids.includes('tree') && ticked.ids.includes('file:src/session.ts') && ticked.ids.includes('file:src/payroll/salaries-2026.ts'), ticked.ids.join(','))
+  assert.equal(ticked.pick, 'done')
+  // Unticked: no model is asked for files, and no file name the person did not choose leaves.
+  const unticked = await run(['tree'])
+  assert.deepEqual(unticked.toPicker, [])
+  assert.ok(!unticked.all.includes('salaries-2026'), 'a file name of the unticked tree reached a model')
+  assert.ok(unticked.ids.includes('file:src/session.ts') && !unticked.ids.includes('tree') && !unticked.ids.includes('file:src/payroll/salaries-2026.ts'), unticked.ids.join(','))
+  assert.equal(unticked.pick, 'skipped')
+})
+
 test('the default "Exclude patterns" hold back build output and lock files, and no rule file, skill or command, also in a folder named like build output', async () => {
   const manifest = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.meta.url), 'utf8')) as { contributes: { settings: { key: string; default?: unknown }[] } }
   const defaults = String(manifest.contributes.settings.find((entry) => entry.key === 'excludePatterns')?.default ?? '')
