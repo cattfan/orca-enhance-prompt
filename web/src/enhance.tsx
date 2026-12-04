@@ -86,6 +86,7 @@ import {
   enhanceOrSend,
   pickLevel,
   pickQuickMode,
+  pickTarget,
   pickWorkspace,
   previewContext,
   refreshTargets,
@@ -980,7 +981,7 @@ function TargetPicker() {
         value={read(target) ?? undefined}
         placeholder={list.length === 0 ? t('No terminals in this workspace') : t('Choose a terminal')}
         options={list.map((item) => ({ value: item.terminalId, label: targetLabel(item) }))}
-        onChange={(value) => set(target, value)}
+        onChange={pickTarget}
         onOpen={() => void refreshTargets()}
       />
     </div>
@@ -1061,14 +1062,7 @@ function ResultCard({ output }: { output: string }) {
       {/* Whether this text went to the agent: the notice says it for a few seconds, this line stays. */}
       {sentLine ? <p className={cn('text-xs', sentLine.tone === 'warning' ? 'text-warning-foreground' : 'text-muted-foreground')}>{sentLine.text}</p> : null}
       {chatOnly() ? (
-        // Only Orca's chat here: it takes no text from a plugin, so Send becomes Copy (Ctrl+Enter too).
-        <div className="flex items-center gap-1.5">
-          <p className="text-muted-foreground min-w-0 flex-1 text-xs">{t('Orca does not let plugins type into its chat.')}</p>
-          <Button size="sm" onClick={() => void send(output)} disabled={working !== null}>
-            <CopyIcon />
-            {t('Copy')}
-          </Button>
-        </div>
+        <ChatRow output={output} />
       ) : (
         // In a narrow sidebar the picker is on the first line and the Enter switch and Send, kept
         // together, on the second: on one line the picker had 5 to 20 px for its text (a 219 px panel).
@@ -1097,6 +1091,30 @@ function ResultCard({ output }: { output: string }) {
         </div>
       )}
       {allowed('allowAgentLaunch') ? <NewAgent output={output} /> : null}
+    </div>
+  )
+}
+
+/**
+ * Where Send would be while the agent is in Orca's chat, which takes no text from a plugin: Copy
+ * (Ctrl+Enter copies too). A terminal that runs no agent may be open as well: beside a chat agent
+ * it is not picked by itself, and the menu under Copy still offers it.
+ */
+function ChatRow({ output }: { output: string }) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center gap-1.5">
+        <p className="text-muted-foreground min-w-0 flex-1 text-xs">{t('Orca does not let plugins type into its chat.')}</p>
+        <Button size="sm" onClick={() => void send(output)} disabled={read(busy) !== null}>
+          <CopyIcon />
+          {t('Copy')}
+        </Button>
+      </div>
+      {read(targets).length > 0 ? (
+        <div className="flex">
+          <TargetPicker />
+        </div>
+      ) : null}
     </div>
   )
 }

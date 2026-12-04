@@ -152,8 +152,11 @@ const SAMPLE_CONTEXT_SKILLS = [
 let fallbackDemo = false
 /** `?blocked=1`: the first agent is waiting for an answer (Orca's state `waiting`, as Claude Code reports a permission request), so Send asks before it types. */
 let blockedDemo = false
-/** `?chat=1`: the agent runs in Orca's chat view, with no terminal: Send becomes Copy. */
-let chatDemo = false
+/**
+ * `?chat=1`: the agent runs in Orca's chat view, with no terminal: Send becomes Copy.
+ * `?chat=shell`: beside it a terminal that runs no agent, which is not picked by itself.
+ */
+let chatDemo: string | null = null
 /** `?hook=rewritten|appended|skipped`: what auto-enhance last did, for the line in the Settings section. */
 let hookDemo: string | null = null
 /** `?nokeys=1`: a machine without an OS key store. */
@@ -255,7 +258,9 @@ const handlers: Record<string, (input: Record<string, unknown>, signal?: AbortSi
   },
   'targets.list': () => ({
     targets: chatDemo
-      ? []
+      ? chatDemo === 'shell'
+        ? [{ terminalId: 't3', label: 'pnpm dev', agent: null }]
+        : []
       : [
           // Its turn is over (`done`), so it sits at its prompt; `waiting` is an agent that asks something.
           { terminalId: 't1', label: `Claude Code · ${blockedDemo ? 'waiting' : 'done'}`, agent: 'claude', title: 'Claude Code', state: blockedDemo ? 'waiting' : 'done' },
@@ -396,7 +401,7 @@ export async function installMockOrca(): Promise<void> {
   for (const key of (query.get('consent') ?? '').split(',').filter(Boolean)) granted.add(key)
   fallbackDemo = query.get('fallback') === '1'
   blockedDemo = query.get('blocked') === '1'
-  chatDemo = query.get('chat') === '1'
+  chatDemo = query.get('chat') === '1' || query.get('chat') === 'shell' ? query.get('chat') : null
   hookDemo = query.get('hook')
   noKeyStore = query.get('nokeys') === '1'
   skillsDemo = query.get('skills') === '1' || query.get('skills') === 'open'

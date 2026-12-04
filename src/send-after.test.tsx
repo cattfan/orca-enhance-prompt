@@ -436,6 +436,15 @@ test("the one-step send holds back where only Orca's chat runs, and says why", a
   assert.deepEqual(sent, [])
   assert.equal(read(notice)?.text, "Not sent by itself. Orca does not let plugins type into its chat. Read the prompt, then copy it into Orca's chat.")
   assert.equal(read(result), 'Better: fix the login page')
+  // A terminal that runs no agent is open beside the chat agent: it is not picked by itself, so
+  // the run starts with no terminal, and the reason and the advice are the chat's.
+  world.place = { ...world.place, targets: [{ terminalId: 't1', label: 'pwsh', agent: null }] }
+  await refreshTargets()
+  assert.equal(read(target), null)
+  put(draft, 'fix the signup page')
+  await enhanceAndSend()
+  assert.deepEqual(sent, [])
+  assert.equal(read(notice)?.text, "Not sent by itself. Orca does not let plugins type into its chat. Read the prompt, then copy it into Orca's chat.")
   assert.deepEqual(view.errors, [])
   set(sendAfterEnhance, false)
   await view.unmount()

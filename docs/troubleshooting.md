@@ -109,7 +109,7 @@ With **Send right after enhancing** on, a prompt goes to the agent unread, so th
 | … is still working / is waiting for an answer from you | A working agent can ask for an answer at any moment, and what is typed then could be taken as that answer. |
 | Orca does not say whether … is idle | The agent has not reported a state yet. |
 | The text changed while it ran | You edited the request or the result meanwhile, so the result is no longer the one for the box. |
-| Orca does not let plugins type into its chat | The agent runs in Orca's chat view and the workspace has no terminal, so there is nothing the panel can type into. Press **Copy** and paste the prompt into the chat. |
+| Orca does not let plugins type into its chat | The agent runs in Orca's chat view and no terminal is picked: the workspace has none, or only terminals that run no agent, which are not picked by themselves beside an agent in the chat view. Press **Copy** and paste the prompt into the chat. |
 
 ## Save as a file does nothing
 

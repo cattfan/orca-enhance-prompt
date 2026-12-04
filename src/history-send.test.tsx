@@ -3,8 +3,8 @@
 // answer, and the history by project.
 import { plugin, read, set } from 'orca'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
-import { changeUiLanguage, enhanceNow, enhanceOrSend, pressClearHistory, refreshTargets, removeEntry, reuse, runNoticeAction, send } from './panel/actions.ts'
-import { busy, chatOnly, chats, confirmClearHistory, contextShown, draft, filteredHistory, history, historyByProject, historyOpen, historyScope, lastRun, notice, put, result, resultFor, tab, targets } from './panel/state.ts'
+import { changeUiLanguage, enhanceNow, enhanceOrSend, pickTarget, pressClearHistory, refreshTargets, removeEntry, reuse, runNoticeAction, send } from './panel/actions.ts'
+import { busy, chatOnly, chats, confirmClearHistory, contextShown, draft, filteredHistory, history, historyByProject, historyOpen, historyScope, lastRun, notice, put, result, resultFor, tab, target, targets, type Target } from './panel/state.ts'
 import { mountPanel } from './panel/testing.ts'
 import { targetLabel } from './panel/view.ts'
 import { msg, withMessage } from './messages.ts'
@@ -100,6 +100,70 @@ test("with only Orca's chat, Send and Ctrl+Enter copy the prompt and say where t
   await send('Better, edited')
   assert.equal(copied.length, 2)
   assert.deepEqual(typed, [])
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test("beside an agent in Orca's chat view, a terminal that runs no agent is not picked by itself: Send and Ctrl+Enter copy until the person chooses it", async () => {
+  const copied: string[] = []
+  const typed: { terminalId: string; text: string }[] = []
+  const shell: Target = { terminalId: 't1', label: 'pwsh', agent: null }
+  let place: { targets: Target[]; chats: { agent: string | null; state: string }[]; workspace: string; project: string; workspaceId: string } = { targets: [shell], chats: [], workspace: 'main', project: 'Shop', workspaceId: 'w1' }
+  const host = mockHost({
+    requests: {
+      'models.get': models,
+      'targets.list': () => place,
+      'prompt.enhance': (input) => answer(`Clean the build:\nrm -rf dist\nnpm run build (${input.prompt})`),
+      'prompt.copy': (input) => {
+        copied.push(input.text)
+        return { copied: true }
+      },
+      'prompt.send': (input) => {
+        typed.push({ terminalId: input.terminalId, text: input.text })
+        return { accepted: true }
+      }
+    }
+  })
+  const view = await mountPanel(host)
+  // No agent anywhere: the only terminal is picked by itself, as it always was.
+  assert.equal(read(target), 't1')
+  assert.equal(chatOnly(), false)
+  // An agent starts in the chat view. The prompt is most likely for it, and the shell would run the
+  // prompt's first line as a command: the shell is no longer the place Send types into.
+  place = { ...place, chats: [{ agent: 'claude', state: 'working' }] }
+  await refreshTargets()
+  assert.equal(read(target), null, 'the plain terminal stayed picked beside the chat agent')
+  assert.equal(chatOnly(), true)
+  // It is still in the menu, for the person to choose.
+  assert.deepEqual(read(targets), [shell])
+  put(draft, 'clean the build')
+  await enhanceOrSend()
+  await enhanceOrSend()
+  assert.deepEqual(typed, [], 'Ctrl+Enter typed the prompt into the shell')
+  assert.deepEqual(copied, ['Clean the build:\nrm -rf dist\nnpm run build (clean the build)'])
+  assert.deepEqual(read(notice), { tone: 'success', text: "Copied: paste it into Orca's chat." })
+  await send('Clean the build, edited')
+  assert.deepEqual([typed.length, copied.length], [0, 2])
+  // The person chooses the shell in the menu: it stays chosen when the terminals are read again,
+  // and Send types into it.
+  pickTarget('t1')
+  await refreshTargets()
+  assert.equal(read(target), 't1')
+  assert.equal(chatOnly(), false)
+  await send('npm run build')
+  assert.deepEqual(typed, [{ terminalId: 't1', text: 'npm run build' }])
+  assert.equal(copied.length, 2)
+  // An agent in a terminal is picked by itself, with or without an agent in the chat view; when it
+  // ends, its terminal is a shell again, which the person did not choose as one.
+  const codex: Target = { terminalId: 't2', label: 'Codex · done', agent: 'codex', title: 'Codex', state: 'done' }
+  place = { ...place, targets: [codex] }
+  await refreshTargets()
+  assert.equal(read(target), 't2')
+  pickTarget('t2')
+  place = { ...place, targets: [{ terminalId: 't2', label: 'pwsh', agent: null }] }
+  await refreshTargets()
+  assert.equal(read(target), null)
+  assert.equal(chatOnly(), true)
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })

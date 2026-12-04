@@ -245,8 +245,13 @@ export const capabilities = atom<ProjectCapability[]>([])
 export const toolkits = atom<string[]>([])
 /** Whether opt-in personal skills (`~/.claude`, `~/.agents`, `~/.codex`, `~/.gemini`) are enabled in the worker. */
 export const personalSkillsEnabled = atom('personalSkillsEnabled', false)
-/** Only Orca's chat to send to, no terminal: Send copies the prompt for the person to paste there. */
-export const chatOnly = () => read(targets).length === 0 && read(chats).length > 0
+/**
+ * Orca's chat is where the prompt goes, so Send copies it for the person to paste there: an agent
+ * runs in the chat view and no listed terminal is picked. Either none is open, or only terminals
+ * that run no agent, which are not picked by themselves beside a chat agent (actions.ts:
+ * refreshTargets) and can still be chosen in the menu.
+ */
+export const chatOnly = () => read(chats).length > 0 && !read(targets).some((item) => item.terminalId === read(target))
 /** The draft the shown result was made from: while the composer still holds it, Ctrl+Enter sends the result. */
 export const resultFor = atom<string | null>(null)
 /**

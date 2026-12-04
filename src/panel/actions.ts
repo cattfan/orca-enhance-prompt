@@ -13,7 +13,7 @@ import { NEEDS_CONSENT, parseOtherAgentsLimits, parsePrivacy } from '../privacy.
 import { stepPercent, totalPercent, type Step } from '../progress.ts'
 import { needsPerson, PANEL_REQUEST_LIMIT_MS, type ProfileInput } from '../protocol.ts'
 import { pathInWorkspaceId, pathKey } from '../workspaces.ts'
-import { capabilities, capabilitiesOpen, consents, feedbackAsk, feedbackOff, feedbackShown, files, ruleDraft, ruleScope, structureDraft, type Form, terminalWorkspaces, workspaceChoices, tick, workspaceKey, projectName, parked, MAX_PARKED, type Slot, rulesState, structureChoice, workspaceName, tab, draft, result, style, level, profileChoice, modelChoice, outputChoice, excluded, target, historyRaw, confirmClearHistory, form, detected, catalogs, catalogLoading, customModel, type Run, run, dataSummary, privacy, confirmWipe, busy, notice, lastRun, contextShown, contextNotes, KEPT, mayKeep, put, forgetSaved, targets, chats, chatOnly, models, defaults, effectiveStyle, effectiveLevel, effectiveEnter, say, message, errorMessage, historyOpen, hookLast, resultFor, sendAfterEnhance, filteredHistory, personalSkillsEnabled, toolkits, composerTerminals, modelsBusy, confirmDelete, sendNote, type NoticeAction } from './state.ts'
+import { capabilities, capabilitiesOpen, consents, feedbackAsk, feedbackOff, feedbackShown, files, ruleDraft, ruleScope, structureDraft, type Form, terminalWorkspaces, workspaceChoices, tick, workspaceKey, projectName, parked, MAX_PARKED, type Slot, rulesState, structureChoice, workspaceName, tab, draft, result, style, level, profileChoice, modelChoice, outputChoice, excluded, target, historyRaw, confirmClearHistory, form, detected, catalogs, catalogLoading, customModel, type Run, run, dataSummary, privacy, confirmWipe, busy, notice, lastRun, contextShown, contextNotes, KEPT, mayKeep, put, forgetSaved, targets, chats, chatOnly, models, defaults, effectiveStyle, effectiveLevel, effectiveEnter, say, message, errorMessage, historyOpen, hookLast, resultFor, sendAfterEnhance, filteredHistory, personalSkillsEnabled, toolkits, composerTerminals, modelsBusy, confirmDelete, sendNote, type NoticeAction, type Target } from './state.ts'
 
 let inFlight: AbortController | null = null
 /** The enhance-and-send in flight (enhanceAndSend), so that Cancel and a closing panel stop its send too. */
@@ -264,6 +264,22 @@ export function formCatalogInput(current: Form) {
   }
 }
 
+/** A row with neither an agent's kind nor a state: a terminal with no agent in it (a shell, a dev server). */
+const runsNoAgent = (item: Target) => !item.agent && !item.state
+
+/** The terminal with no agent in it that the person chose in the menu (pickTarget), or null: see refreshTargets. */
+let pickedShell: string | null = null
+
+/**
+ * The person chooses a terminal in the "Send to" menu. A terminal that runs no agent is remembered
+ * as their choice: beside an agent in Orca's chat view it is never picked by itself (refreshTargets).
+ */
+export function pickTarget(terminalId: string): void {
+  const item = read(targets).find((entry) => entry.terminalId === terminalId)
+  pickedShell = item && runsNoAgent(item) ? terminalId : null
+  set(target, terminalId)
+}
+
 export async function refreshTargets(): Promise<void> {
   try {
     const { targets: list, chats: chatList, workspace, project, workspaceId, workspacePath, choices } = await plugin.request('targets.list', { known: read(terminalWorkspaces) })
@@ -280,9 +296,16 @@ export async function refreshTargets(): Promise<void> {
     set(projectName, project ?? null)
     set(targets, list)
     set(chats, chatList ?? [])
-    const current = read(target)
-    if (!current || !list.some((item) => item.terminalId === current)) {
-      set(target, list.find((item) => item.agent)?.terminalId ?? list[0]?.terminalId ?? null)
+    // Beside an agent in Orca's chat view the prompt is most likely for that agent, and a terminal
+    // that runs no agent would run the prompt's first line as a command. So such a terminal is the
+    // place Send types into only when the person chose it (pickTarget); picked by itself earlier,
+    // or not at all, it leaves nothing picked and Copy comes first (state.ts: chatOnly).
+    const besideChat = (chatList ?? []).length > 0
+    const current = list.find((item) => item.terminalId === read(target))
+    if (!current || (besideChat && runsNoAgent(current) && pickedShell !== current.terminalId)) {
+      const first = list.find((item) => item.agent) ?? (besideChat ? list.find((item) => !runsNoAgent(item)) : list[0])
+      set(target, first?.terminalId ?? null)
+      pickedShell = null
     }
     void refreshCapabilities()
   } catch {
@@ -544,6 +567,7 @@ export async function send(text: string): Promise<void> {
   const terminalId = read(target)
   if (!text.trim()) return
   // Orca's chat view takes no text from a plugin: the prompt is copied, for the person to paste.
+  // So too while a terminal that runs no agent is open beside the chat agent and was not chosen.
   if (!terminalId) return chatOnly() ? copy(text, t("Copied: paste it into Orca's chat.")) : undefined
   await sendTo(terminalId, text, false)
 }
@@ -624,7 +648,7 @@ function heldBack(start: { terminalId: string | null; key: string | null }, done
   if (!item || read(target) !== start.terminalId) return t('The terminal picked when you started is closed or no longer the one picked.')
   // A plain terminal would run the prompt's first line as a command. Orca lists an agent with a
   // state, sometimes without saying which kind it is; a row with neither is a terminal with no agent.
-  if (!item.agent && !item.state) return t('{label} is a plain terminal, not an agent.', { label: targetLabel(item) })
+  if (runsNoAgent(item)) return t('{label} is a plain terminal, not an agent.', { label: targetLabel(item) })
   // A working agent can ask for an answer at any moment, and what is typed then could be taken as it.
   const name = item.title ?? item.agent ?? item.label
   if (item.state === 'working') return t('{name} is still working.', { name })

@@ -140,7 +140,10 @@ the result card, with the time, after the note has gone. It needs **Send to term
 
 **Agent in Orca's chat view?** Orca gives a plugin no way to type into its chat. When the workspace
 has an agent there and no terminal, the row under the result says so and has **Copy** where **Send**
-would be (Ctrl+Enter copies too): paste the prompt into the chat yourself. **Send right after
+would be (Ctrl+Enter copies too): paste the prompt into the chat yourself. A terminal that runs no
+agent (a shell, a dev server) does not change that: beside an agent in the chat view it is not
+picked by itself, since a shell would run the prompt's first line as a command, and the **Send
+to** menu under **Copy** still lets you choose it. **Send right after
 enhancing** cannot send there either: the prompt is enhanced, held back, and the note says why
 (**Not sent by itself. Orca does not let plugins type into its chat. …**).
 
