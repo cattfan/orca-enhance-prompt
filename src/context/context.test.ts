@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, test } from 'orca/testing'
-import { compilePatterns, isExcluded, isSensitive, readText, snippet, treeSummary } from './files.ts'
+import { compilePatterns, isExcluded, isSensitive, readText, snippet, treeSummary, walkFiles } from './files.ts'
+import { isIgnored, parseIgnore } from './gitignore.ts'
 import { cachedStatic, fitBudget, staticParts, type ContextItem } from './index.ts'
 import { readmeDigest } from './instructions.ts'
 import { contentScores, extractKeywords, scoreFiles, weightedKeywords } from './relevance.ts'
@@ -153,6 +154,86 @@ test('snippet numbers lines around hits', () => {
   const out = snippet(text, [25], 2000)
   assert.match(out, /^21: line 21/)
   assert.match(out, /27: line 27$/)
+})
+
+test('the reader of .gitignore files knows comments, negation (the last matching line wins), folder-only and anchored patterns, the wildcards and nested files, and brings nothing back from an ignored folder', async () => {
+  const atRoot = [
+    '# a comment, then a blank line',
+    '',
+    '*.log',
+    '!keep.log',
+    'exports/',
+    '/TODO',
+    'docs/drafts',
+    'tmp?.txt',
+    'data[0-9].csv',
+    'cache-[!a]/',
+    '**/generated',
+    'assets/**/raw',
+    'logs/**',
+    'vendor/*',
+    '!vendor/ours',
+    'private/',
+    '!private/open.txt',
+    '\\#hash.txt',
+    '\\!bang.txt',
+    'broken[',
+    'spaced.txt   ',
+    'node_modules'
+  ].join('\r\n')
+  // A .gitignore in a folder speaks for that folder, and after the one above it.
+  const inFolder = '*.tmp\n/local.json\n!important.log\n'
+  const files = [parseIgnore(atRoot), parseIgnore(inFolder, 'packages/app/')]
+  const table: [path: string, ignored: boolean, folder?: true][] = [
+    // A name without a slash is ignored at any depth; a later line brings one back.
+    ['debug.log', true], ['src/deep/trace.log', true], ['keep.log', false], ['src/keep.log', false],
+    // A trailing slash names folders only, and everything in them.
+    ['exports', true, true], ['exports', false], ['exports/billing.ts', true], ['src/exports/billing.ts', true],
+    // A slash at the start or inside ties the pattern to the folder of its file.
+    ['TODO', true], ['docs/TODO', false], ['docs/drafts/a.md', true], ['other/docs/drafts/a.md', false],
+    // ?, [...] and [!...] stand for one character of a name.
+    ['tmp1.txt', true], ['tmp12.txt', false], ['data7.csv', true], ['dataX.csv', false], ['cache-b', true, true], ['cache-a', false, true],
+    // ** stands for any folders, or none.
+    ['generated', true], ['a/b/generated/client.ts', true], ['assets/raw', true], ['assets/img/big/raw/a.txt', true], ['assets/rawish', false],
+    ['logs/today/a.txt', true],
+    // A folder brought back is listed again; a file inside an ignored folder is not, as in git.
+    ['vendor/theirs/lib.js', true], ['vendor/ours/lib.js', false], ['private/open.txt', true],
+    // An escaped first character is part of the name; spaces at the end of a line are not; a line that cannot be read is skipped.
+    ['#hash.txt', true], ['!bang.txt', true], ['spaced.txt', true], ['broken[', false], ['src/broken.ts', false],
+    ['node_modules/pkg/index.js', true], ['src/app.ts', false],
+    // The nested file: its own folder only, and its lines win over those above.
+    ['packages/app/build.tmp', true], ['packages/app/src/x.tmp', true], ['other/build.tmp', false],
+    ['packages/app/local.json', true], ['packages/app/src/local.json', false], ['local.json', false],
+    ['packages/app/important.log', false], ['packages/important.log', true]
+  ]
+  const wrong = table.filter(([path, ignored, folder]) => isIgnored(files, path, folder === true) !== ignored).map(([path, ignored, folder]) => `${path}${folder ? '/' : ''} should ${ignored ? '' : 'not '}be ignored`)
+  assert.deepEqual(wrong, [])
+
+  // The walk that lists a project without git reads these files itself, each for its own folder.
+  const root = mkdtempSync(join(tmpdir(), 'walk-ignore-'))
+  try {
+    const project: Record<string, string> = {
+      '.gitignore': 'exports/\n*.log\n!keep.log\n/TODO\n',
+      'TODO': 'mine',
+      'keep.log': 'kept',
+      'debug.log': 'noise',
+      'exports/customers.csv': 'name',
+      'src/app.ts': 'export const app = 1\n',
+      'src/TODO': 'part of the project',
+      'src/exports/customers.csv': 'name',
+      'packages/app/.gitignore': 'generated/\n!debug.log\n',
+      'packages/app/generated/client.ts': 'export const client = 1\n',
+      'packages/app/debug.log': 'kept here',
+      'packages/app/src/form.ts': 'export const form = 1\n'
+    }
+    for (const [path, text] of Object.entries(project)) {
+      mkdirSync(join(root, path, '..'), { recursive: true })
+      writeFileSync(join(root, path), text)
+    }
+    assert.deepEqual((await walkFiles(root)).sort(), ['.gitignore', 'keep.log', 'packages/app/.gitignore', 'packages/app/debug.log', 'packages/app/src/form.ts', 'src/TODO', 'src/app.ts'])
+  } finally {
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  }
 })
 
 test('treeSummary and fitBudget', () => {

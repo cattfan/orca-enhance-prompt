@@ -927,6 +927,42 @@ test('with the repository tree unticked, the model that picks files at Max is no
   assert.equal(unticked.pick, 'skipped')
 })
 
+test('with "Run git" off, or in a folder that is no repository, the files the project\'s .gitignore files name are not listed, searched or quoted; an agent folder they name still gives its skills, and a secret file they bring back stays refused', async () => {
+  const root = tempDir('privacy-ignore-')
+  writeProject(root, {
+    '.gitignore': '# local data\nexports/\n*.dump\n/notes.md\n.claude/\n!.env\n',
+    '.env': 'BILLING_EXPORT_TOKEN=MARK-ENV-FILE\n',
+    'AGENTS.md': 'Use pnpm.\n',
+    'src/billing.ts': 'export const billing = "MARK-KEPT-CODE"\n',
+    'docs/notes.md': 'How the billing export is laid out.\n',
+    'exports/billing-export.ts': 'export const customers = "MARK-IGNORED-FOLDER"\n',
+    'data/billing-export.dump': 'MARK-IGNORED-ENDING billing export\n',
+    'notes.md': 'MARK-IGNORED-AT-ROOT billing export\n',
+    'packages/app/.gitignore': 'generated/\n',
+    'packages/app/generated/billing-export-client.ts': 'export const client = "MARK-IGNORED-NESTED"\n',
+    'packages/app/src/billing-export-form.ts': 'export const form = "MARK-KEPT-NESTED"\n',
+    '.claude/skills/billing/SKILL.md': '---\nname: billing\ndescription: How the billing export is made\n---\nBody.\n'
+  })
+  const bodies = capture()
+  const ignored = ['MARK-IGNORED-FOLDER', 'MARK-IGNORED-ENDING', 'MARK-IGNORED-AT-ROOT', 'MARK-IGNORED-NESTED', 'MARK-ENV-FILE', 'billing-export.ts', 'billing-export.dump', 'billing-export-client.ts']
+  // "Run git" off; and on, in a folder git knows nothing about.
+  for (const allowGit of [false, true]) {
+    const worker = await mountWorker(main, { host: hostWith({ allowGit }, root) })
+    const preview = (await worker.request('context.preview', { prompt: 'fix the billing export', level: 'deep' })).context.map((item) => item.id)
+    await worker.request('prompt.enhance', { prompt: 'fix the billing export', level: 'deep' })
+    await worker.deactivate()
+    const sent = textIn(bodies.at(-1))
+    const parts = cachedStatic(root)
+    // The list the tree, the search and the quoted files are made from.
+    assert.deepEqual([...(parts?.files ?? [])].sort(), ['.gitignore', 'AGENTS.md', 'docs/notes.md', 'packages/app/.gitignore', 'packages/app/src/billing-export-form.ts', 'src/billing.ts'])
+    assert.deepEqual(preview.filter((id) => id.startsWith('file:')).sort(), ['file:packages/app/src/billing-export-form.ts', 'file:src/billing.ts'])
+    assert.deepEqual(ignored.filter((mark) => sent.includes(mark)), [], 'sent to the model')
+    assert.ok(sent.includes('MARK-KEPT-CODE') && sent.includes('MARK-KEPT-NESTED') && sent.includes('Use pnpm.'), 'the rest of the project is not in the run')
+    // The skill in the ignored agent folder is still offered, as it is when git lists the files.
+    assert.deepEqual(parts?.capabilities.map((entry) => entry.trigger), ['/billing'])
+  }
+})
+
 test('the default "Exclude patterns" hold back build output and lock files, and no rule file, skill or command, also in a folder named like build output', async () => {
   const manifest = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.meta.url), 'utf8')) as { contributes: { settings: { key: string; default?: unknown }[] } }
   const defaults = String(manifest.contributes.settings.find((entry) => entry.key === 'excludePatterns')?.default ?? '')

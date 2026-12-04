@@ -1,6 +1,7 @@
 // File listing (git or a bounded walk), path filters, tree summaries and snippets.
 import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
+import { ignoresEntry, parseIgnore, type IgnoreFile } from './gitignore.ts'
 
 const WALK_SKIP = new Set([
   '.git', 'node_modules', '.orca', 'dist', 'build', 'out', 'target', '.next', '.nuxt', '.venv', 'venv',
@@ -134,9 +135,15 @@ export function isExcluded(path: string, patterns: RegExp[]): boolean {
  */
 const AGENT_WORKTREES = 'worktrees'
 
+/**
+ * The project's files when git does not list them ("Run git" off, or no repository). What the
+ * project's .gitignore files name is left out, as git would leave it out: each folder's own file is
+ * read (gitignore.ts) and holds for that folder and those below it, so turning git off does not
+ * widen what is listed.
+ */
 export async function walkFiles(root: string, maxFiles = 8000, maxDepth = 6, signal?: AbortSignal): Promise<string[]> {
   const out: string[] = []
-  async function visit(dir: string, depth: number, agentDir = false): Promise<void> {
+  async function visit(dir: string, depth: number, agentDir = false, above: readonly IgnoreFile[] = []): Promise<void> {
     if (out.length >= maxFiles || depth > maxDepth || signal?.aborted) {
       return
     }
@@ -146,17 +153,23 @@ export async function walkFiles(root: string, maxFiles = 8000, maxDepth = 6, sig
     } catch {
       return
     }
+    const here = relative(root, dir).split(sep).join('/')
+    const prefix = here ? `${here}/` : ''
+    // Read like any file of the project: a link that leads out of it is not followed.
+    const own = entries.some((entry) => entry.isFile() && entry.name === '.gitignore') ? await readText(root, `${prefix}.gitignore`) : null
+    const ignore = own ? [...above, parseIgnore(own, prefix)] : above
     for (const entry of entries) {
       if (out.length >= maxFiles) {
         return
       }
+      const path = prefix + entry.name
       if (entry.isDirectory()) {
         if (agentDir && entry.name === AGENT_WORKTREES) continue
-        if (!WALK_SKIP.has(entry.name) && (!entry.name.startsWith('.') || (depth === 0 && AGENT_DOTDIRS.has(entry.name)))) {
-          await visit(join(dir, entry.name), depth + 1, depth === 0 && AGENT_DOTDIRS.has(entry.name))
+        if (!WALK_SKIP.has(entry.name) && (!entry.name.startsWith('.') || (depth === 0 && AGENT_DOTDIRS.has(entry.name))) && !ignoresEntry(ignore, path, true)) {
+          await visit(join(dir, entry.name), depth + 1, depth === 0 && AGENT_DOTDIRS.has(entry.name), ignore)
         }
-      } else if (entry.isFile()) {
-        out.push(relative(root, join(dir, entry.name)).split(sep).join('/'))
+      } else if (entry.isFile() && !ignoresEntry(ignore, path, false)) {
+        out.push(path)
       }
     }
   }

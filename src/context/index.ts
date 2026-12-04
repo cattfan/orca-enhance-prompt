@@ -329,19 +329,14 @@ export async function staticParts(
   const allowed = (file: string) => !isExcluded(file, patterns)
   const isGit = allowGit && (await isGitRepo(root, signal))
   onProgress(0.15)
-  let listed: string[]
   // Rule files, skills, commands and the names of MCP servers are also looked for in the agent
   // folders, which git often ignores (a local `.claude/`, `.mcp.json`). What that walk finds
   // serves this discovery only: it is not added to the project's file list, which feeds the tree,
   // the relevance pick and the quoted files, so a file git ignores is never listed or quoted.
-  let agentListed: string[] = []
-  if (isGit) {
-    const [gitListed, walked] = await Promise.all([gitFiles(root, signal), walkAgentDirs(root, signal)])
-    agentListed = walked
-    listed = gitListed ?? (await walkFiles(root, undefined, undefined, signal))
-  } else {
-    listed = await walkFiles(root, undefined, undefined, signal)
-  }
+  // Without git the list comes from a walk that keeps out what the project's .gitignore files
+  // name, so the same holds there.
+  const [gitListed, agentListed] = await Promise.all([isGit ? gitFiles(root, signal) : null, walkAgentDirs(root, signal)])
+  const listed = gitListed ?? (await walkFiles(root, undefined, undefined, signal))
   // A cancelled read is incomplete: never cache it.
   stopIfCancelled(signal)
   onProgress(0.5)
