@@ -232,7 +232,9 @@ and, in a muted line, under its result.
 ![The Rules tab: a rule for every project, a rule for this project only, the built-in structures and one of your own](assets/guide/6-rules-and-structures.png)
 
 - **Your rules** are followed in every enhanced prompt and by AI auto-enhance, in the project you
-  add them in. The switch pauses one.
+  add them in. The switch pauses one. The pencil rewords one where it is: its row becomes the box a
+  rule is typed in, holding its words; Enter keeps the new words, in the same place, for the same
+  project and paused or not as before, and Escape leaves the rule as it was.
 - **Prompt structures** are the headings a prompt is written under. The four built-in ones (Task
   brief, Steps, Feature spec (SDD), Technical plan (SDD)) can be edited (and restored); add your
   own with one heading per line, in any language.

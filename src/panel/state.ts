@@ -56,6 +56,8 @@ export const historyRaw = atom<JsonValue>(HISTORY_KEY, [], { persist: 'storage' 
 export const rulesState = atom<RulesConfig>({ rules: [], structures: [] })
 export const ruleDraft = atom('')
 export const ruleScope = atom('all')
+/** The rule being reworded in its own row (its pencil): its id and what its box holds. Null: none. */
+export const ruleEdit = atom<{ id: string; text: string } | null>(null)
 export const structureDraft = atom({ name: '', sections: '' })
 /** The rule or structure whose Delete was pressed once (`rule:<id>`, `structure:<id>`): its row asks for the second press. */
 export const confirmDelete = atom<string | null>(null)

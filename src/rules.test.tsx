@@ -1,8 +1,8 @@
 // Your own rules and prompt structures: stored once, used by every run and by auto-enhance.
 import { read, set } from 'orca'
 import { afterEach, assert, mockHost, mountWorker, test, type MockRequests } from 'orca/testing'
-import { addRule, addStructure, deleteArmed, pressDelete, saveRules } from './panel/actions.ts'
-import { ruleDraft, ruleScope, structureDraft, workspaceChoices } from './panel/state.ts'
+import { addRule, addStructure, cancelRuleEdit, deleteArmed, editRule, pressDelete, saveRuleEdit, saveRules } from './panel/actions.ts'
+import { ruleDraft, ruleEdit, ruleScope, structureDraft, workspaceChoices } from './panel/state.ts'
 import { mountPanel } from './panel/testing.ts'
 import { newRuleLabel, rulesConfig, rulesHere, ruleScopeLabel, structureOptions, unknownProjectNote } from './panel/view.ts'
 import { PRESETS } from './presets.ts'
@@ -302,6 +302,68 @@ test('Delete on a rule or on a structure of your own asks for a second press, on
   assert.deepEqual(kept(), [['one'], []])
   await new Promise((resolve) => setTimeout(resolve, 100))
   assert.deepEqual([savedConfig.rules.map((rule) => rule.id), savedConfig.structures.map((structure) => structure.id)], [['one'], []])
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('a rule is reworded where it is: its pencil puts its text in the box, Enter keeps the new words in its place, for its project and as on or off as it was; Escape leaves it as it was', async () => {
+  savedConfig = parseRulesConfig({
+    rules: [
+      { id: 'one', text: 'Always run pnpm test.', enabled: true, scope: '' },
+      { id: 'two', text: 'Use pnpm, never npm.', enabled: false, scope: 'project:Web' },
+      { id: 'three', text: 'Keep commits small.', enabled: true, scope: '' }
+    ],
+    structures: []
+  })
+  focus = { workspace: 'main', project: 'Web' }
+  let saves = 0
+  const counted: MockRequests = {
+    ...requests,
+    'rules.save': async ({ config }: { config: RulesConfig }) => {
+      saves++
+      savedConfig = parseRulesConfig(config)
+      return savedConfig
+    }
+  }
+  const view = await mountPanel(mockHost({ requests: counted }))
+  const rows = () => rulesConfig().rules.map((rule) => [rule.id, rule.text, rule.scope, rule.enabled])
+  const before = rows()
+  // The pencil: the row's box holds the rule's words; a Delete pressed once on that row asks no more.
+  pressDelete('rule', 'one')
+  editRule('one')
+  assert.deepEqual(read(ruleEdit), { id: 'one', text: 'Always run pnpm test.' })
+  assert.equal(deleteArmed('rule', 'one'), false)
+  // Escape: whatever was typed, the rule stays as it was and nothing is saved.
+  set(ruleEdit, { id: 'one', text: 'Something else entirely.' })
+  cancelRuleEdit()
+  assert.equal(read(ruleEdit), null)
+  assert.deepEqual(rows(), before)
+  // Enter: the new words, in the rule's place, still for its project and still paused.
+  editRule('two')
+  set(ruleEdit, { id: 'two', text: '  Use pnpm, never npm; run pnpm -w for the workspace.  ' })
+  saveRuleEdit()
+  assert.equal(read(ruleEdit), null)
+  const reworded = [
+    ['one', 'Always run pnpm test.', '', true],
+    ['two', 'Use pnpm, never npm; run pnpm -w for the workspace.', 'project:Web', false],
+    ['three', 'Keep commits small.', '', true]
+  ]
+  assert.deepEqual(rows(), reworded)
+  assert.deepEqual(rulesHere().map((rule) => rule.id), ['one', 'two', 'three'])
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  assert.deepEqual(savedConfig.rules.map((rule) => [rule.id, rule.text, rule.scope, rule.enabled]), reworded)
+  assert.equal(saves, 1)
+  // An emptied box saves nothing and stays open; the same words close it without a save.
+  editRule('three')
+  set(ruleEdit, { id: 'three', text: '   ' })
+  saveRuleEdit()
+  assert.equal(read(ruleEdit)?.id, 'three')
+  set(ruleEdit, { id: 'three', text: 'Keep commits small. ' })
+  saveRuleEdit()
+  assert.equal(read(ruleEdit), null)
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  assert.deepEqual(rows(), reworded)
+  assert.equal(saves, 1)
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })

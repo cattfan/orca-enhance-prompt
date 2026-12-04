@@ -1,6 +1,6 @@
 // History, Models, Rules and Settings (privacy) sections of the web panel: the panel's state and
 // actions (src/panel/*), drawn with shadcn/ReUI.
-import { Fragment, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { read, set, update } from 'orca'
 import { ArrowDownIcon, ArrowUpIcon, ChevronRightIcon, RotateCcwIcon, CheckIcon, CopyIcon, DownloadIcon, EllipsisVerticalIcon, ExternalLinkIcon, PencilIcon, PlugZapIcon, PlusIcon, RefreshCwIcon, Settings2Icon, Trash2Icon } from 'lucide-react'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -8,7 +8,7 @@ import { currentLanguage, t } from '../../src/i18n.ts'
 import { presetById, type ProfileView } from '../../src/presets.ts'
 import type { HookRecord } from '../../src/protocol.ts'
 import { isStyle, STYLE_LABELS } from '../../src/prompts.ts'
-import { allStructures, BUILT_IN_STRUCTURES, MAX_RULES, MAX_STRUCTURES } from '../../src/rules.ts'
+import { allStructures, BUILT_IN_STRUCTURES, MAX_RULES, MAX_STRUCTURES, type Rule } from '../../src/rules.ts'
 import {
   capabilities,
   catalogLoading,
@@ -39,6 +39,7 @@ import {
   privacy,
   projectName,
   ruleDraft,
+  ruleEdit,
   ruleScope,
   say,
   sendAfterEnhance,
@@ -54,11 +55,13 @@ import {
   allowed,
   addStructure,
   applyPreset,
+  cancelRuleEdit,
   clearData,
   confirmSwitch,
   turnSwitchOff,
   pressClearHistory,
   deleteArmed,
+  editRule,
   pressDelete,
   copy,
   exportHistory,
@@ -73,6 +76,7 @@ import {
   removeStructure,
   reuse,
   saveForm,
+  saveRuleEdit,
   saveRules,
   setFeedbackNotes,
   setPersonalSkills,
@@ -527,6 +531,57 @@ function RuleComposer({ project, full }: { project: string | null; full: boolean
   )
 }
 
+/**
+ * A rule's row while it is reworded (its pencil): the box a new rule is typed in, holding the rule's
+ * words. Enter saves them in the rule's place, Escape leaves the rule as it was.
+ */
+function RuleEditor({ rule }: { rule: Rule }) {
+  const text = read(ruleEdit)?.text ?? ''
+  const box = useRef<HTMLTextAreaElement>(null)
+  // Once, when the row turns into the box: the caret after the rule's last word.
+  useEffect(() => {
+    const node = box.current
+    if (!node) return
+    node.focus()
+    node.setSelectionRange(node.value.length, node.value.length)
+  }, [])
+  return (
+    <Row>
+      <Textarea
+        ref={box}
+        rows={2}
+        aria-label={t('Edit rule')}
+        value={text}
+        onChange={(event) => set(ruleEdit, { id: rule.id, text: event.target.value })}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return
+          if (event.key === 'Enter' && !event.shiftKey) {
+            event.preventDefault()
+            saveRuleEdit()
+          } else if (event.key === 'Escape') {
+            event.preventDefault()
+            event.stopPropagation()
+            cancelRuleEdit()
+          }
+        }}
+        className="min-h-12 resize-none border-0 bg-transparent p-0 shadow-none focus-visible:ring-0 dark:bg-transparent"
+      />
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-muted-foreground min-w-0 truncate text-xs">{ruleScopeLabel(rule)}</span>
+        <div className="flex shrink-0 gap-1.5">
+          <Button size="sm" variant="ghost" onClick={cancelRuleEdit}>
+            {t('Cancel')}
+          </Button>
+          <Button size="sm" onClick={saveRuleEdit} disabled={!text.trim()}>
+            <CheckIcon />
+            {t('Save')}
+          </Button>
+        </div>
+      </div>
+    </Row>
+  )
+}
+
 /** The structure form: a new structure, or (with an id) an edit of one, built-in ones included. */
 function StructureForm({ id, onDone }: { id?: string; onDone: () => void }) {
   const draft = read(structureDraft)
@@ -585,6 +640,7 @@ export function RulesSection() {
   const config = rulesConfig()
   const project = read(projectName)
   const shownRules = rulesHere()
+  const reworded = read(ruleEdit)?.id ?? null
   const unknownProject = unknownProjectNote()
   // The structure being edited: 'new', an id, or none.
   const [editing, setEditing] = useState<string | null>(null)
@@ -611,24 +667,31 @@ export function RulesSection() {
             <p className="text-muted-foreground text-sm">{t('No rules yet. Example: "Always tell the agent to run pnpm test before finishing."')}</p>
           </Row>
         ) : null}
-        {shownRules.map((rule) => (
-          <Row
-            key={rule.id}
-            className={cn(!rule.enabled && 'opacity-60')}
-            title={<span className="font-normal break-words">{rule.text}</span>}
-            description={<DeleteAsks armed={deleteArmed('rule', rule.id)}>{ruleScopeLabel(rule)}</DeleteAsks>}
-            control={
-              <div className="flex items-center gap-1">
-                <Switch
-                  checked={rule.enabled}
-                  aria-label={rule.enabled ? t('Disable') : t('Enable')}
-                  onCheckedChange={(enabled) => saveRules((current) => ({ ...current, rules: current.rules.map((entry) => (entry.id === rule.id ? { ...entry, enabled } : entry)) }))}
-                />
-                <DeleteButton armed={deleteArmed('rule', rule.id)} onClick={() => pressDelete('rule', rule.id)} />
-              </div>
-            }
-          />
-        ))}
+        {shownRules.map((rule) =>
+          rule.id === reworded ? (
+            <RuleEditor key={rule.id} rule={rule} />
+          ) : (
+            <Row
+              key={rule.id}
+              className={cn(!rule.enabled && 'opacity-60')}
+              title={<span className="font-normal break-words">{rule.text}</span>}
+              description={<DeleteAsks armed={deleteArmed('rule', rule.id)}>{ruleScopeLabel(rule)}</DeleteAsks>}
+              control={
+                <div className="flex items-center gap-1">
+                  <Switch
+                    checked={rule.enabled}
+                    aria-label={rule.enabled ? t('Disable') : t('Enable')}
+                    onCheckedChange={(enabled) => saveRules((current) => ({ ...current, rules: current.rules.map((entry) => (entry.id === rule.id ? { ...entry, enabled } : entry)) }))}
+                  />
+                  <IconAction label={t('Edit')} onClick={() => editRule(rule.id)}>
+                    <PencilIcon />
+                  </IconAction>
+                  <DeleteButton armed={deleteArmed('rule', rule.id)} onClick={() => pressDelete('rule', rule.id)} />
+                </div>
+              }
+            />
+          )
+        )}
         <RuleComposer project={project} full={config.rules.length >= MAX_RULES} />
       </Group>
       <Group

@@ -24,6 +24,10 @@ the agent to run `pnpm test` before finishing", "Keep code identifiers in Englis
 - Type a rule and press Enter (Shift+Enter for a new line), or **Add rule**.
 - The switch pauses a rule; the trash icon deletes it, on the second press: after the first the
   trash turns red and the row says **Press again to delete**.
+- **Edit** (pencil) rewords a rule in place: its row becomes the box a rule is typed in, holding its
+  words. Enter saves them (Shift+Enter for a new line); Escape or **Cancel** leaves the rule as it
+  was. The rule keeps its place in the list, its project and its switch, so one that reads almost
+  right need not be deleted and typed again.
 - Rules are used by every Enhance and by [AI auto-enhance](auto-enhance.md).
 - They win over the style's shape when the two disagree.
 

@@ -13,7 +13,7 @@ import { NEEDS_CONSENT, parseOtherAgentsLimits, parsePrivacy } from '../privacy.
 import { stepPercent, totalPercent, type Step } from '../progress.ts'
 import { needsPerson, PANEL_REQUEST_LIMIT_MS, type ProfileInput } from '../protocol.ts'
 import { pathInWorkspaceId, pathKey } from '../workspaces.ts'
-import { capabilities, capabilitiesKnown, capabilitiesOpen, pickedTrigger, consents, feedbackAsk, feedbackOff, feedbackShown, files, ruleDraft, ruleScope, structureDraft, type Form, terminalWorkspaces, workspaceChoices, tick, workspaceKey, projectName, parked, MAX_PARKED, type Slot, rulesState, structureChoice, workspaceName, tab, draft, result, style, level, profileChoice, modelChoice, outputChoice, excluded, target, historyRaw, confirmClearHistory, form, detected, catalogs, catalogLoading, customModel, type Run, run, dataSummary, privacy, confirmWipe, busy, notice, lastRun, contextShown, contextNotes, KEPT, mayKeep, put, forgetSaved, targets, chats, chatOnly, models, defaults, effectiveStyle, effectiveLevel, effectiveEnter, say, message, errorMessage, historyOpen, hookLast, resultFor, sendAfterEnhance, filteredHistory, personalSkillsEnabled, toolkits, composerTerminals, modelsBusy, confirmDelete, sendNote, type NoticeAction, type Target } from './state.ts'
+import { capabilities, capabilitiesKnown, capabilitiesOpen, pickedTrigger, consents, feedbackAsk, feedbackOff, feedbackShown, files, ruleDraft, ruleEdit, ruleScope, structureDraft, type Form, terminalWorkspaces, workspaceChoices, tick, workspaceKey, projectName, parked, MAX_PARKED, type Slot, rulesState, structureChoice, workspaceName, tab, draft, result, style, level, profileChoice, modelChoice, outputChoice, excluded, target, historyRaw, confirmClearHistory, form, detected, catalogs, catalogLoading, customModel, type Run, run, dataSummary, privacy, confirmWipe, busy, notice, lastRun, contextShown, contextNotes, KEPT, mayKeep, put, forgetSaved, targets, chats, chatOnly, models, defaults, effectiveStyle, effectiveLevel, effectiveEnter, say, message, errorMessage, historyOpen, hookLast, resultFor, sendAfterEnhance, filteredHistory, personalSkillsEnabled, toolkits, composerTerminals, modelsBusy, confirmDelete, sendNote, type NoticeAction, type Target } from './state.ts'
 
 let inFlight: AbortController | null = null
 /** The enhance-and-send in flight (enhanceAndSend), so that Cancel and a closing panel stop its send too. */
@@ -1173,6 +1173,37 @@ export function addRule(): void {
   const scope = read(ruleScope) === 'workspace' && project ? projectScope(project) : ''
   saveRules((config) => ({ ...config, rules: [...config.rules, { id: newId('rule'), text, enabled: true, scope }].slice(0, MAX_RULES) }))
   set(ruleDraft, '')
+}
+
+/**
+ * A rule's pencil: its row becomes the box a new rule is typed in, holding the rule's words, so a
+ * rule that reads almost right is reworded rather than deleted (which cannot be undone) and typed again.
+ */
+export function editRule(id: string): void {
+  const rule = read(rulesState).rules.find((entry) => entry.id === id)
+  if (!rule) return
+  set(confirmDelete, null)
+  set(ruleEdit, { id, text: rule.text })
+}
+
+/**
+ * Enter in that box: the rule takes the new words and keeps its place, its project and its switch.
+ * An emptied box saves nothing and stays open; the same words close it without a save.
+ */
+export function saveRuleEdit(): void {
+  const editing = read(ruleEdit)
+  if (!editing) return
+  const text = editing.text.trim().slice(0, MAX_RULE_CHARS)
+  if (!text) return
+  set(ruleEdit, null)
+  const rule = read(rulesState).rules.find((entry) => entry.id === editing.id)
+  if (!rule || rule.text === text) return
+  saveRules((config) => ({ ...config, rules: config.rules.map((entry) => (entry.id === editing.id ? { ...entry, text } : entry)) }))
+}
+
+/** Escape (or Cancel): the rule stays as it was. */
+export function cancelRuleEdit(): void {
+  set(ruleEdit, null)
 }
 
 /** Saves the structure form: a new structure, or (with an id) an edit of one, built-in ones included. */
