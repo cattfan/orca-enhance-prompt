@@ -150,7 +150,7 @@ const SAMPLE_CONTEXT_SKILLS = [
 
 /** `?fallback=1`: the first model fails and the next one answers (a picture of the fallback at work). */
 let fallbackDemo = false
-/** `?blocked=1`: the first agent is waiting for an answer, so Send asks before it types. */
+/** `?blocked=1`: the first agent is waiting for an answer (Orca's state `waiting`, as Claude Code reports a permission request), so Send asks before it types. */
 let blockedDemo = false
 /** `?chat=1`: the agent runs in Orca's chat view, with no terminal: Send becomes Copy. */
 let chatDemo = false
@@ -257,11 +257,12 @@ const handlers: Record<string, (input: Record<string, unknown>, signal?: AbortSi
     targets: chatDemo
       ? []
       : [
-          { terminalId: 't1', label: `Claude Code · ${blockedDemo ? 'blocked' : 'waiting'}`, agent: 'claude', title: 'Claude Code', state: blockedDemo ? 'blocked' : 'waiting' },
+          // Its turn is over (`done`), so it sits at its prompt; `waiting` is an agent that asks something.
+          { terminalId: 't1', label: `Claude Code · ${blockedDemo ? 'waiting' : 'done'}`, agent: 'claude', title: 'Claude Code', state: blockedDemo ? 'waiting' : 'done' },
           { terminalId: 't2', label: 'Codex · working', agent: 'codex', title: 'Codex', state: 'working' },
           { terminalId: 't3', label: 'pnpm dev', agent: null }
         ],
-    chats: chatDemo ? [{ agent: 'claude', state: 'waiting' }] : [],
+    chats: chatDemo ? [{ agent: 'claude', state: 'done' }] : [],
     workspace: CHECKOUT,
     project: PROJECT,
     workspaceId: 'identity:wt2:local:mock',

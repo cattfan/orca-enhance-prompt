@@ -38,8 +38,13 @@ The test suite usually finishes in seconds, but some tests start real processes 
 - **Every new read checks its Privacy switch** (`settings.privacy.*` in the worker: project files,
   git, terminal output, environment keys, online model lists, history). The Preview, the run and
   the auto-enhance hook must all go through the same check. Add a test in `src/privacy.test.ts`.
-- **Nothing is typed into an agent that is waiting for an answer** (Orca's state `blocked`): what
-  is typed there could be taken as the answer, and Enter could approve what it asked.
+- **Nothing is typed into an agent that is waiting for an answer** (Orca's states `blocked` and
+  `waiting`): what is typed there could be taken as the answer, and Enter could approve what it
+  asked. Orca says both states mean the agent needs a person, and which one appears depends on the
+  agent: Claude Code and Codex report a permission request, an elicitation and a question as
+  `waiting`, and the end of a turn as `done`. So only `done` is an agent at its prompt, and
+  `needsPerson` (`src/protocol.ts`) is the one place that says which states ask for the person,
+  for the worker and the panel alike.
   `prompt.send` refuses with `error.agent_blocked` until the panel sends `force`, which it does
   only from the notice's button, and then Enter is never pressed. A result is sent only by a press
   or a key of the person who has it in front of them (`enhanceOrSend`: Ctrl+Enter sends only the
@@ -54,8 +59,9 @@ The test suite usually finishes in seconds, but some tests start real processes 
   its dialog, and it needs "Send to terminals". The terminal and the project are fixed when the run
   starts; after the run the terminals are read again, and `heldBack` gives the reason not to send:
   a project Orca could not tell from another (a `name:` key, at the start or now), another project
-  in focus, a terminal that closed or is no longer the picked one, a plain terminal, an agent that
-  is not `waiting` or `done`, or a text that changed meanwhile. A cancel, a closing panel or the
+  in focus, a terminal that closed or is no longer the picked one, a plain terminal, an agent in
+  any state but `done` (working, or needing the person: `blocked`, `waiting`) or with no state at
+  all, or a text that changed meanwhile. A cancel, a closing panel or the
   switch turned off while the run goes stops the send as well. What is sent is the run's own
   answer, never what the result box holds. A new way to send unread text goes through `heldBack`,
   and a new condition gets a case in `src/send-after.test.tsx`. The switch is the panel's own

@@ -89,6 +89,8 @@ Orca takes at most 4,096 characters as the prompt a new agent starts with, so **
 
 The agent in that terminal asked you something (a permission, a question), and whatever is typed now could be taken as the answer. Answer it in the terminal first, or press **Type it without Enter** in the note: the prompt is put in its input and you press Enter when it is ready.
 
+The terminal menu shows such an agent as **needs you**. Orca reports it in one of two states, "blocked" or "waiting", and the panel treats both this way: Claude Code and Codex report a permission request or a question as "waiting". If an agent of another kind reports "waiting" while it only sits at its prompt, the note comes on every send to it, since nothing Orca gives tells the two apart: press **Type it without Enter**, then Enter in the terminal.
+
 ## Send says "Typed into …, without Enter" although Enter is on
 
 Orca could not say what the agent in that terminal is doing: its list of agents could not be read, or the terminal is neither one of the listed agents nor a terminal of the workspace in focus. An agent that is asking something would take Enter as its answer, so the prompt is put in its input and the Enter is left to you: look at the terminal, then press Enter there.

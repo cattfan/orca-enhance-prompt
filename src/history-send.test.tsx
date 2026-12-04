@@ -2,7 +2,7 @@
 // a notice that carries a button (Undo, send anyway), Ctrl+Enter, an agent that is waiting for an
 // answer, and the history by project.
 import { plugin, read, set } from 'orca'
-import { assert, mockHost, test } from 'orca/testing'
+import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { changeUiLanguage, enhanceNow, enhanceOrSend, pressClearHistory, refreshTargets, removeEntry, reuse, runNoticeAction, send } from './panel/actions.ts'
 import { busy, chatOnly, chats, confirmClearHistory, contextShown, draft, filteredHistory, history, historyByProject, historyOpen, historyScope, lastRun, notice, put, result, resultFor, tab, targets } from './panel/state.ts'
 import { mountPanel } from './panel/testing.ts'
@@ -10,6 +10,7 @@ import { targetLabel } from './panel/view.ts'
 import { msg, withMessage } from './messages.ts'
 import { PRESETS } from './presets.ts'
 import type { HistoryEntry } from './history.ts'
+import * as main from './worker.ts'
 
 const models = { profiles: [], hookProfileId: null, selectorProfileId: null, fromEnv: false, presets: PRESETS }
 const answer = (enhanced: string) => ({ enhanced, model: 'm', profileName: 'P', ms: 900, attempts: [], context: [], notes: [] })
@@ -30,7 +31,7 @@ test('Ctrl+Enter sends the result while it is the one for what the composer hold
   const host = mockHost({
     requests: {
       'models.get': models,
-      'targets.list': { targets: [{ terminalId: 't1', label: 'Claude · waiting', agent: 'claude', title: 'Claude', state: 'waiting' }], workspace: 'main', project: 'Shop', workspaceId: 'w1' },
+      'targets.list': { targets: [{ terminalId: 't1', label: 'Claude · done', agent: 'claude', title: 'Claude', state: 'done' }], workspace: 'main', project: 'Shop', workspaceId: 'w1' },
       'prompt.enhance': (input) => {
         runs += 1
         return answer(`Better ${runs}: ${input.prompt}`)
@@ -137,6 +138,54 @@ test('an agent waiting for an answer is not typed into unasked: the notice offer
   assert.deepEqual(view.errors, [])
   await changeUiLanguage('en')
   await view.unmount()
+})
+
+test('Send and Ctrl+Enter type nothing into an agent Orca reports as waiting until the person says so, and then without Enter', async () => {
+  // The panel on the plugin's own worker, so both see what Orca lists: one agent in state `waiting`,
+  // which is how Claude Code and Codex report a permission request or a question.
+  const orca = mockHost({
+    settings: { sendPressEnter: true },
+    results: {
+      'workspace.readContext': { branch: 'main', displayName: 'demo', terminals: [{ id: 't1', title: 'Claude' }] },
+      'agents.list': { agents: [{ terminalId: 't1', title: 'Claude', agent: 'claude', state: 'waiting', stateStartedAt: 0 }] },
+      'terminal.sendText': { accepted: true }
+    }
+  })
+  const worker = await mountWorker(main, { host: orca })
+  const typed = () => (orca.callsOf('terminal.sendText') as { text: string }[]).map((call) => call.text)
+  const host = mockHost({
+    settings: { sendPressEnter: true },
+    requests: {
+      'models.get': models,
+      'targets.list': (input) => worker.request('targets.list', input),
+      'prompt.enhance': (input) => answer(`Better: ${input.prompt}`),
+      'prompt.send': (input) => worker.request('prompt.send', input)
+    }
+  })
+  const view = await mountPanel(host)
+  // The picker says of it what it says of a blocked agent.
+  assert.equal(targetLabel(read(targets)[0]), 'Claude · needs you')
+  // The Send button: asked first, nothing typed.
+  await send('yes, and then do the next task')
+  assert.deepEqual(typed(), [], 'Send typed into an agent that is asking for a permission or an answer')
+  assert.equal(read(notice)?.tone, 'warning')
+  assert.equal(read(notice)?.text, 'Claude is waiting for an answer from you, and what is typed now could be taken as that answer.')
+  assert.equal(read(notice)?.action?.run.kind, 'send.anyway')
+  // Ctrl+Enter on the result that is the one for the composer's text: the same question.
+  put(draft, 'fix the login page')
+  await enhanceOrSend()
+  set(notice, null)
+  await enhanceOrSend()
+  assert.deepEqual(typed(), [], 'Ctrl+Enter typed into an agent that is asking for a permission or an answer')
+  const asked = read(notice)
+  assert.deepEqual(asked?.action?.run, { kind: 'send.anyway', terminalId: 't1', text: 'Better: fix the login page' })
+  // The notice's button: the text is typed, and Enter is left to the person although its switch is on.
+  await runNoticeAction(asked!.action!.run)
+  assert.deepEqual(typed(), ['Better: fix the login page'])
+  assert.equal(read(notice)?.text, 'Typed into Claude · needs you, without Enter.')
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+  await worker.deactivate()
 })
 
 test('a history entry removed by mistake comes back with Undo', async () => {
@@ -293,7 +342,7 @@ test('Ctrl+Enter never sends what belongs to another project or was opened from 
   const host = mockHost({
     requests: {
       'models.get': models,
-      'targets.list': () => ({ targets: [{ terminalId: 't1', label: 'Claude · waiting', agent: 'claude', title: 'Claude', state: 'waiting' }], ...focus }),
+      'targets.list': () => ({ targets: [{ terminalId: 't1', label: 'Claude · done', agent: 'claude', title: 'Claude', state: 'done' }], ...focus }),
       'prompt.enhance': (input) => answer(`Better: ${input.prompt}`),
       'prompt.send': (input) => {
         sent.push(input.text)

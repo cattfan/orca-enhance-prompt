@@ -17,14 +17,14 @@ const answer = (enhanced: string) => ({ enhanced, model: 'm', profileName: 'P', 
 const agent = (state: string, terminalId = 't1'): Target => ({ terminalId, label: `Claude · ${state}`, agent: 'claude', title: 'Claude', state })
 
 /**
- * A panel in project Shop (workspace w1) with one idle agent. `place` is what `targets.list`
+ * A panel in project Shop (workspace w1) with one idle agent (`done`: its turn is over). `place` is what `targets.list`
  * answers and `during` runs while the model writes: a test changes either to say what happened
  * meanwhile.
  */
 async function panel(options: { settings?: Record<string, boolean>; fail?: boolean } = {}) {
   const sent: { terminalId: string; text: string }[] = []
   const world = {
-    place: { targets: [agent('waiting')], workspace: 'main', project: 'Shop', workspaceId: 'w1' } as { targets: Target[]; chats?: { agent: string | null; state: string }[]; workspace: string | null; project: string | null; workspaceId?: string },
+    place: { targets: [agent('done')], workspace: 'main', project: 'Shop', workspaceId: 'w1' } as { targets: Target[]; chats?: { agent: string | null; state: string }[]; workspace: string | null; project: string | null; workspaceId?: string },
     during: () => undefined as void,
     /** Runs each time the panel reads the terminals. */
     listed: () => undefined as void,
@@ -81,8 +81,7 @@ test('the one-step send is off until it is turned on; on, Ctrl+Enter enhances an
   assert.equal(world.runs, 3)
   assert.deepEqual(sent, [{ terminalId: 't1', text: 'Better: fix the signup page' }])
   assert.equal(read(notice)?.tone, 'success')
-  // An agent that has finished its task is idle too.
-  world.place = { ...world.place, targets: [agent('done')] }
+  // The button next to Enhance does the same.
   put(draft, 'fix the cart page')
   await enhanceAndSend()
   assert.equal(sent.length, 2)
@@ -97,12 +96,13 @@ test('the one-step send holds back, and says why, whenever the agent is not idle
   const cases: [string, Target, RegExp][] = [
     ['working', agent('working'), /Claude is still working\./],
     ['waiting for an answer', agent('blocked'), /Claude is waiting for an answer from you\./],
+    ['asking for a permission, which Orca reports as waiting', agent('waiting'), /Claude is waiting for an answer from you\./],
     ['a state Orca did not give', { terminalId: 't1', label: 'Claude', agent: 'claude' }, /Orca does not say whether claude is idle\./],
     ['a plain terminal', { terminalId: 't1', label: 'pwsh', agent: null }, /plain terminal, not an agent/]
   ]
   for (const [name, item, why] of cases) {
     // Idle when the run starts, and this by the time it is over: the state is read after the run.
-    world.place = { ...world.place, targets: [agent('waiting')] }
+    world.place = { ...world.place, targets: [agent('done')] }
     put(draft, `fix it (${name})`)
     world.during = () => {
       world.place = { ...world.place, targets: [item] }
@@ -120,6 +120,33 @@ test('the one-step send holds back, and says why, whenever the agent is not idle
   await view.unmount()
 })
 
+test('the one-step send never goes to an agent Orca reports as waiting, by the button or by Ctrl+Enter: only an agent whose turn is over is idle', async () => {
+  const { view, sent, world } = await panel()
+  setSendAfterEnhance(true)
+  const { refreshTargets } = await import('./panel/actions.ts')
+  // `waiting` is how Claude Code and Codex report a permission request or a question of theirs: a
+  // prompt nobody has read, typed there with Enter, would be the answer.
+  world.place = { ...world.place, targets: [agent('waiting')] }
+  await refreshTargets()
+  await enhanceAndSend()
+  assert.deepEqual(sent, [], 'the button sent an unread prompt to an agent that is asking something')
+  assert.equal(read(notice)?.text, 'Not sent by itself. Claude is waiting for an answer from you. Read the prompt and send it yourself.')
+  assert.equal(read(result), 'Better: fix the login page')
+  put(draft, 'fix the signup page')
+  await enhanceOrSend()
+  assert.equal(world.runs, 2)
+  assert.deepEqual(sent, [], 'Ctrl+Enter sent an unread prompt to an agent that is asking something')
+  assert.match(sendLine()?.text ?? '', /Not sent by itself\. Claude is waiting for an answer from you\.$/)
+  // The person answered it and its turn ended: now it is idle.
+  world.place = { ...world.place, targets: [agent('done')] }
+  put(draft, 'fix the cart page')
+  await enhanceOrSend()
+  assert.deepEqual(sent, [{ terminalId: 't1', text: 'Better: fix the cart page' }])
+  assert.deepEqual(view.errors, [])
+  set(sendAfterEnhance, false)
+  await view.unmount()
+})
+
 test('the one-step send holds back when the terminal, the project or the text is not what it was at the start', async () => {
   const { view, sent, world } = await panel()
   setSendAfterEnhance(true)
@@ -127,14 +154,14 @@ test('the one-step send holds back when the terminal, the project or the text is
 
   // The terminal closed while the model wrote.
   world.during = () => {
-    world.place = { ...start, targets: [agent('waiting', 't2')] }
+    world.place = { ...start, targets: [agent('done', 't2')] }
   }
   await enhanceAndSend()
   assert.deepEqual(sent, [])
   assert.match(read(notice)?.text ?? '', /closed or no longer the one picked/)
 
   // Another terminal was picked meanwhile: the prompt was written for the first one.
-  world.place = { ...start, targets: [agent('waiting'), agent('waiting', 't2')] }
+  world.place = { ...start, targets: [agent('done'), agent('done', 't2')] }
   set(target, 't1')
   world.during = () => set(target, 't2')
   put(draft, 'fix it (other terminal)')
@@ -153,7 +180,7 @@ test('the one-step send holds back when the terminal, the project or the text is
 
   // The focus moved to another project: its terminals are not this prompt's.
   world.during = () => {
-    world.place = { targets: [agent('waiting', 't9')], workspace: 'main', project: 'Blog', workspaceId: 'w2' }
+    world.place = { targets: [agent('done', 't9')], workspace: 'main', project: 'Blog', workspaceId: 'w2' }
   }
   put(draft, 'fix it (moved)')
   await enhanceAndSend()
@@ -167,7 +194,7 @@ test('the one-step send holds back when the terminal, the project or the text is
 test('the one-step send never sends while Orca cannot tell which project this is', async () => {
   const { view, sent, world } = await panel()
   // Several projects share this name and branch, so the panel knows this one by its name only.
-  world.place = { targets: [agent('waiting')], workspace: 'main', project: null }
+  world.place = { targets: [agent('done')], workspace: 'main', project: null }
   const { refreshTargets } = await import('./panel/actions.ts')
   await refreshTargets()
   setSendAfterEnhance(true)
@@ -178,7 +205,7 @@ test('the one-step send never sends while Orca cannot tell which project this is
   // Orca learnt which project it is while the run went: still not sent, since the terminal was
   // picked before that was known.
   world.during = () => {
-    world.place = { targets: [agent('waiting')], workspace: 'main', project: 'Shop', workspaceId: 'w1' }
+    world.place = { targets: [agent('done')], workspace: 'main', project: 'Shop', workspaceId: 'w1' }
   }
   put(draft, 'fix the signup page')
   await enhanceAndSend()
@@ -250,7 +277,7 @@ test('the one-step send stops when the person stops it after the model has answe
   sent.length = 0
 
   // Orca lists the terminals but names no workspace: there is no project to be sure of.
-  world.place = { targets: [agent('waiting')], workspace: null, project: null }
+  world.place = { targets: [agent('done')], workspace: null, project: null }
   await refreshTargets()
   put(draft, 'fix the footer')
   await enhanceAndSend()
@@ -263,7 +290,7 @@ test('the one-step send stops when the person stops it after the model has answe
 
 test('a second Ctrl+Enter while the model writes leaves the one-step run its cancel: stopped after the answer, nothing goes out', async () => {
   const sent: { terminalId: string; text: string }[] = []
-  const place = { targets: [agent('waiting')], workspace: 'main', project: 'Shop', workspaceId: 'w1' }
+  const place = { targets: [agent('done')], workspace: 'main', project: 'Shop', workspaceId: 'w1' }
   let release: (() => void) | null = null
   let answered = false
   let listedAfter = 0
@@ -324,7 +351,7 @@ test('what became of the result stays on its card once the notice is gone: sent 
   await enhanceAndSend()
   assert.equal(sent.length, 1)
   set(notice, null)
-  assert.deepEqual([sendLine()?.tone, sendLine()?.text.replace(/^\d\d:\d\d · /, '')], ['success', 'Sent to Claude · waiting.'])
+  assert.deepEqual([sendLine()?.tone, sendLine()?.text.replace(/^\d\d:\d\d · /, '')], ['success', 'Sent to Claude · done.'])
   assert.match(sendLine()?.text ?? '', /^\d\d:\d\d · /)
   // Held back: the same picture a moment later, were it not for the line, which gives the reason.
   world.during = () => {
@@ -341,7 +368,7 @@ test('what became of the result stays on its card once the notice is gone: sent 
   put(result, `${read(result)} (edited)`)
   assert.equal(sendLine(), null)
   // Sent by hand, as it reads now.
-  world.place = { ...world.place, targets: [agent('waiting')] }
+  world.place = { ...world.place, targets: [agent('done')] }
   world.during = () => undefined
   const { refreshTargets, send } = await import('./panel/actions.ts')
   await refreshTargets()
@@ -381,8 +408,8 @@ test('the one-step send goes to an idle agent Orca lists without its kind, and n
   const { view, sent, world } = await panel()
   setSendAfterEnhance(true)
   const { refreshTargets } = await import('./panel/actions.ts')
-  // Orca knows an agent runs there and that it waits, but not which CLI it is.
-  world.place = { ...world.place, targets: [{ terminalId: 't1', label: 'Agent · waiting', agent: null, title: 'Agent', state: 'waiting' }] }
+  // Orca knows an agent runs there and that its turn is over, but not which CLI it is.
+  world.place = { ...world.place, targets: [{ terminalId: 't1', label: 'Agent · done', agent: null, title: 'Agent', state: 'done' }] }
   await refreshTargets()
   await enhanceAndSend()
   assert.deepEqual(sent, [{ terminalId: 't1', text: 'Better: fix the login page' }])
@@ -403,7 +430,7 @@ test("the one-step send holds back where only Orca's chat runs, and says why", a
   setSendAfterEnhance(true)
   const { refreshTargets } = await import('./panel/actions.ts')
   // The chat view has no terminal: an idle agent there still cannot be typed into.
-  world.place = { ...world.place, targets: [], chats: [{ agent: 'claude', state: 'waiting' }] }
+  world.place = { ...world.place, targets: [], chats: [{ agent: 'claude', state: 'done' }] }
   await refreshTargets()
   await enhanceAndSend()
   assert.deepEqual(sent, [])
@@ -432,7 +459,7 @@ test('with no terminal picked when the run began, the one-step run says so, and 
 
   // A terminal that opens while the model writes was not picked at the start either: nothing goes to it unread.
   world.during = () => {
-    world.place = { ...world.place, targets: [agent('waiting', 't5')] }
+    world.place = { ...world.place, targets: [agent('done', 't5')] }
   }
   put(draft, 'fix it (a terminal opened)')
   await enhanceAndSend()
@@ -469,7 +496,7 @@ test("held back where only Orca's chat runs, the notice says to copy the prompt 
   const { view, world } = await panel()
   setSendAfterEnhance(true)
   const { refreshTargets } = await import('./panel/actions.ts')
-  world.place = { ...world.place, targets: [], chats: [{ agent: 'claude', state: 'waiting' }] }
+  world.place = { ...world.place, targets: [], chats: [{ agent: 'claude', state: 'done' }] }
   await refreshTargets()
   await enhanceAndSend()
   // The result's own row offers Copy here, not Send (web/src/enhance.tsx).

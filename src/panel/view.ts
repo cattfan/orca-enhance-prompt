@@ -467,8 +467,11 @@ export function stepShare(entry: Step, now: number): string {
 /** The word before ":" in a level label: "Deep: + git…" → "Deep". */
 export const shortLabel = (label: string) => label.split(/[:：]/)[0].trim()
 
-/** An agent's state as Orca reports it, in words for the terminal picker. */
-export const AGENT_STATE_LABELS: Record<string, string> = { working: 'working', blocked: 'needs you', waiting: 'waiting', done: 'done' }
+/**
+ * An agent's state as Orca reports it, in words for the terminal picker. `blocked` and `waiting`
+ * both mean the agent needs the person (protocol.ts: needsPerson), so they read the same.
+ */
+export const AGENT_STATE_LABELS: Record<string, string> = { working: 'working', blocked: 'needs you', waiting: 'needs you', done: 'done' }
 
 /** A terminal as the picker and the notices name it: an agent by its title and its state, in the panel's language. */
 export function targetLabel(item: Target): string {

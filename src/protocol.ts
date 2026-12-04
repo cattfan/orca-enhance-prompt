@@ -6,6 +6,14 @@ import type { ContextItemView, ProfileView, Preset, Provider } from './presets.t
 /** The longest a panel may wait for its worker (Orca caps `timeoutMs` at 120000). */
 export const PANEL_REQUEST_LIMIT_MS = 120_000
 
+/**
+ * Whether an agent in this state (Orca's: working, blocked, waiting, done) needs the person. Orca
+ * reports an agent that asks for a permission or an answer as `blocked` or as `waiting`, depending
+ * on the agent (Claude Code and Codex: `waiting`), and the end of a turn as `done`. What is typed
+ * into such an agent could be taken as its answer, so the worker and the panel both ask this.
+ */
+export const needsPerson = (state: string | null | undefined): boolean => state === 'blocked' || state === 'waiting'
+
 export type AttemptView = { profileId: string; name: string; model: string; ok: boolean; error?: string; errorText?: Message; ms: number }
 export type CapabilityKind = 'skill' | 'command' | 'agent'
 /** A project-local skill, slash command or subagent discovered from `.claude/`, `.agents/`, `.codex/` or `.gemini/`. */
@@ -102,7 +110,7 @@ declare module 'orca' {
     }
     /** Types `text` into an agent terminal. */
     'prompt.send': {
-      /** `force`: the person was told the agent is waiting for an answer from them and sends anyway (Enter is never pressed then). */
+      /** `force`: the person was told the agent is waiting for an answer from them (`needsPerson`) and sends anyway (Enter is never pressed then). */
       input: { terminalId: string; text: string; enter?: boolean; force?: boolean }
       /** `withoutEnter`: Enter was asked for and not pressed, because Orca could not say whether the agent waits for an answer. */
       output: { accepted: boolean; withoutEnter?: true }

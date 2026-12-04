@@ -29,7 +29,7 @@ auto-enhance, stored data and feedback). The language menu sits just left of the
 4. Read and edit the result, pick the agent terminal, then press **Send**. Nothing reaches the agent
    before you press Send; turn on the **Enter** switch next to Send to submit it too. After a send,
    a line on the result card keeps when the prompt went and where (**14:02 · Sent to Claude Code ·
-   waiting.**: the time, then the agent as the terminal menu names it), until you change the text
+   done.**: the time, then the agent as the terminal menu names it), until you change the text
    or enhance again.
 
 Without the mouse: **Enter** enhances, you read the result, **Ctrl+Enter** (⌘+Enter on a Mac) sends
@@ -37,9 +37,11 @@ it. Ctrl+Enter sends only a result that was made from the text still in the box 
 it sends what the box holds, your edits included); after you change the request it enhances again
 instead, so an old prompt never goes out by a slip of the hand.
 
-The terminal menu names each agent with its state (working, waiting, needs you, done). An agent
-that **needs you** is waiting for an answer, a permission for example, and would take whatever is
-typed as that answer. Send does not type into it: a note says so and offers **Type it without
+The terminal menu names each agent with its state (working, needs you, done). An agent that is
+**done** has ended its turn and sits at its prompt. One that **needs you** is waiting for an
+answer, a permission for example, and would take whatever is typed as that answer (Orca reports
+this as "blocked" or as "waiting", depending on the agent; the panel treats the two alike). Send
+does not type into it: a note says so and offers **Type it without
 Enter**, which puts the prompt in its input and leaves the Enter to you. When Orca cannot say what
 the agent in the picked terminal is doing, Send types the prompt without Enter too, also with the
 **Enter** switch on, and says so (**Typed into …, without Enter.**): the agent may be asking

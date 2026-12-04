@@ -11,7 +11,7 @@ import { isStyle } from '../prompts.ts'
 import { t, uiLanguageSetting } from '../i18n.ts'
 import { NEEDS_CONSENT, parseOtherAgentsLimits, parsePrivacy } from '../privacy.ts'
 import { stepPercent, totalPercent, type Step } from '../progress.ts'
-import { PANEL_REQUEST_LIMIT_MS, type ProfileInput } from '../protocol.ts'
+import { needsPerson, PANEL_REQUEST_LIMIT_MS, type ProfileInput } from '../protocol.ts'
 import { pathInWorkspaceId, pathKey } from '../workspaces.ts'
 import { capabilities, capabilitiesOpen, consents, feedbackAsk, feedbackOff, feedbackShown, files, ruleDraft, ruleScope, structureDraft, type Form, terminalWorkspaces, workspaceChoices, tick, workspaceKey, projectName, parked, MAX_PARKED, type Slot, rulesState, structureChoice, workspaceName, tab, draft, result, style, level, profileChoice, modelChoice, outputChoice, excluded, target, historyRaw, confirmClearHistory, form, detected, catalogs, catalogLoading, customModel, type Run, run, dataSummary, privacy, confirmWipe, busy, notice, lastRun, contextShown, contextNotes, KEPT, mayKeep, put, forgetSaved, targets, chats, chatOnly, models, defaults, effectiveStyle, effectiveLevel, effectiveEnter, say, message, errorMessage, historyOpen, hookLast, resultFor, sendAfterEnhance, filteredHistory, personalSkillsEnabled, toolkits, composerTerminals, modelsBusy, confirmDelete, sendNote, type NoticeAction } from './state.ts'
 
@@ -598,8 +598,12 @@ export async function enhanceOrSend(): Promise<void> {
 /** Whether a one-step send is on: its own switch, and "Send to terminals", which it needs. */
 export const sendsAfterEnhance = () => read(sendAfterEnhance) && allowed('allowTerminalSend')
 
-/** The agent states in which nothing is going on in the terminal: it sits at its prompt. */
-const IDLE_STATES = new Set(['waiting', 'done'])
+/**
+ * The agent states in which nothing is going on in the terminal: its turn is over and it sits at
+ * its prompt. `waiting` is not one of them: it is how an agent that asks for a permission or an
+ * answer is reported (`needsPerson`).
+ */
+const IDLE_STATES = new Set(['done'])
 
 /**
  * Why a prompt that was just enhanced is not sent by itself, as a sentence for the person, or null
@@ -624,7 +628,7 @@ function heldBack(start: { terminalId: string | null; key: string | null }, done
   // A working agent can ask for an answer at any moment, and what is typed then could be taken as it.
   const name = item.title ?? item.agent ?? item.label
   if (item.state === 'working') return t('{name} is still working.', { name })
-  if (item.state === 'blocked') return t('{name} is waiting for an answer from you.', { name })
+  if (needsPerson(item.state)) return t('{name} is waiting for an answer from you.', { name })
   if (!item.state || !IDLE_STATES.has(item.state)) return t('Orca does not say whether {name} is idle.', { name })
   if (read(draft).trim() !== done.prompt || read(result) !== done.enhanced) return t('The text changed while it ran.')
   return null

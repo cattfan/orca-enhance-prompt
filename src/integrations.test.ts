@@ -247,7 +247,7 @@ test('an agent that is waiting for an answer is not typed into unasked, and neve
   assert.ok(typed.length > 0 && typed.every((call) => call.text !== '\r'), 'Enter was pressed for an agent that is waiting for an answer')
   // The person answers the agent in its terminal, then presses "Type it without Enter": the
   // agent is no longer blocked by then, and still no Enter is pressed for them.
-  blockedHost.respond('agents.list', { agents: [{ terminalId: 't1', title: 'Claude', agent: 'claude', state: 'waiting', stateStartedAt: 0 }] })
+  blockedHost.respond('agents.list', { agents: [{ terminalId: 't1', title: 'Claude', agent: 'claude', state: 'done', stateStartedAt: 0 }] })
   const sofar = blockedHost.callsOf('terminal.sendText').length
   await worker.request('prompt.send', { terminalId: 't1', text: 'do the next task', enter: true, force: true })
   const later = (blockedHost.callsOf('terminal.sendText') as { text: string }[]).slice(sofar)
@@ -263,6 +263,45 @@ test('an agent that is waiting for an answer is not typed into unasked, and neve
   await worker.request('prompt.send', { terminalId: 't2', text: 'do the next task' })
   const after = (blockedHost.callsOf('terminal.sendText') as { terminalId: string; text: string }[]).slice(before)
   assert.equal(after.at(-1)?.text, '\r')
+  await worker.deactivate()
+})
+
+test('an agent Orca reports as waiting needs the person as a blocked one does: asked first, then typed without Enter; done takes Enter', async () => {
+  // Claude Code and Codex report a permission request, an elicitation and a question of theirs as
+  // `waiting`, and the end of a turn as `done` (Orca: "blocked and waiting both mean the agent needs
+  // a person").
+  const waitingHost = mockHost({
+    settings: { sendPressEnter: true },
+    results: {
+      'workspace.readContext': { branch: 'main', displayName: 'demo', terminals: [{ id: 't1', title: 'Codex' }, { id: 't2', title: 'Claude' }] },
+      'agents.list': {
+        agents: [
+          { terminalId: 't1', title: 'Codex', agent: 'codex', state: 'waiting', stateStartedAt: 0 },
+          { terminalId: 't2', title: 'Claude', agent: 'claude', state: 'done', stateStartedAt: 0 }
+        ]
+      },
+      'terminal.sendText': { accepted: true }
+    }
+  })
+  const worker = await mountWorker(main, { host: waitingHost })
+  const typed = () => (waitingHost.callsOf('terminal.sendText') as { terminalId: string; text: string }[]).map((call) => `${call.terminalId}: ${call.text}`)
+  const text = 'yes, and then do the next task'
+  // As the Send button and Ctrl+Enter ask, with the Enter switch as the setting has it or on.
+  for (const input of [{ terminalId: 't1', text }, { terminalId: 't1', text, enter: true }]) {
+    const refused: (Error & { code?: string }) | null = await worker.request('prompt.send', input).then(
+      () => null,
+      (error: Error) => error
+    )
+    assert.equal(refused?.code, 'conflict', 'the text was typed into an agent that is asking for a permission or an answer')
+    assert.match(refused?.message ?? '', /Codex is waiting for an answer from you/)
+  }
+  assert.deepEqual(typed(), [])
+  // Told, and sent anyway: the text, and no Enter.
+  assert.deepEqual(await worker.request('prompt.send', { terminalId: 't1', text, enter: true, force: true }), { accepted: true })
+  assert.deepEqual(typed(), [`t1: ${text}`])
+  // An agent whose turn has ended sits at its prompt: the text, and Enter as the switch says.
+  assert.deepEqual(await worker.request('prompt.send', { terminalId: 't2', text: 'do the next task' }), { accepted: true })
+  assert.deepEqual(typed().slice(1), ['t2: do the next task', 't2: \r'])
   await worker.deactivate()
 })
 

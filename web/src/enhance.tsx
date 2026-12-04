@@ -968,7 +968,7 @@ function ContextList() {
 
 /**
  * The terminal to send to; the list reloads each time it opens (and on Orca's workspace events).
- * It asks for the width of an agent's name and state ("Claude Code · waiting"): where its row has
+ * It asks for the width of an agent's name and state ("Claude Code · needs you"): where its row has
  * less left, the row wraps and the picker takes a line of its own.
  */
 function TargetPicker() {

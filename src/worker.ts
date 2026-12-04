@@ -33,7 +33,7 @@ import {
 } from './models.ts'
 import { isContextLevel, newProfileId, normalizeProfile, presetById, PRESETS, type ContextLevel, type ModelProfile, type ModelsConfig } from './presets.ts'
 import { buildSystemPrompt, buildUserMessage, cleanOutput, isBareCommand, isStyle, PASTE_END, PASTE_START, restoreLeadCommand, splitLeadCommand, terminalChunks, terminalSafe, type Style } from './prompts.ts'
-import { PANEL_REQUEST_LIMIT_MS, type HookRecord, type ModelsView } from './protocol.ts'
+import { needsPerson, PANEL_REQUEST_LIMIT_MS, type HookRecord, type ModelsView } from './protocol.ts'
 import { CONSENTS_KEY, NEEDS_CONSENT, parseConsents, parseOtherAgentsLimits, parsePrivacy, type OtherAgentsLimits, type Privacy, type PrivacyKey } from './privacy.ts'
 import { createProgress, planSteps, type StepReporter } from './progress.ts'
 import { MODELS_KEY } from './presets.ts'
@@ -175,16 +175,17 @@ export function withHistory<T>(change: () => Promise<T>): Promise<T> {
 }
 
 /**
- * What Orca says of the agent in this terminal. `blocked`: its name when it is blocked (waiting for
- * the person), else null. `known` is false when Orca could not say: the list failed, or the
- * terminal is neither one of the listed agents nor a terminal of the focused workspace (`agents.list`
- * answers for the focused workspace only, and the focus may have moved since the terminal was picked).
+ * What Orca says of the agent in this terminal. `blocked`: its name when it needs the person (the
+ * states `blocked` and `waiting`: a permission request, a question), else null. `known` is false
+ * when Orca could not say: the list failed, or the terminal is neither one of the listed agents
+ * nor a terminal of the focused workspace (`agents.list` answers for the focused workspace only,
+ * and the focus may have moved since the terminal was picked).
  */
 async function agentState(orca: OrcaWorkerApi, terminalId: string): Promise<{ blocked: string | null; known: boolean }> {
   const list = await orca.host.call('agents.list', {}).catch(() => null)
   if (!list) return { blocked: null, known: false }
   const agent = list.agents.find((entry) => entry.terminalId === terminalId)
-  if (agent) return { blocked: agent.state === 'blocked' ? (agent.title ?? agent.agent ?? 'agent') : null, known: true }
+  if (agent) return { blocked: needsPerson(agent.state) ? (agent.title ?? agent.agent ?? 'agent') : null, known: true }
   const focus = await orca.host.call('workspace.readContext', {}).catch(() => null)
   return { blocked: null, known: focus?.terminals.some((terminal) => terminal.id === terminalId) ?? false }
 }
