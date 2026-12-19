@@ -5,7 +5,8 @@ All notable changes to Enhance Prompt are documented in this file.
 The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/). Versions are
 \`MAJOR.MINOR.PATCH\`, where \`MINOR\` and \`PATCH\` are single digits that roll over (1.9.9 is followed by
 2.0.0). Each version has a \`vX.Y.Z\` tag and a [GitHub release](https://github.com/cattfan/orca-enhance-prompt/releases).
-Translations: [Tiếng Việt](docs/changelog/CHANGELOG.vi.md), [中文](docs/changelog/CHANGELOG.zh-CN.md).
+Translations: [Tiếng Việt](docs/changelog/CHANGELOG.vi.md), [中文](docs/changelog/CHANGELOG.zh-CN.md),
+[繁體中文](docs/changelog/CHANGELOG.zh-TW.md).
 
 ## [2.9.0] - 2026-12-04
 

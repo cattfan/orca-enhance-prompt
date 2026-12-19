@@ -116,7 +116,7 @@ export function cliName(label: string): string {
   return /\bCLI$/.test(tool) ? tool : `${tool} CLI`
 }
 
-export const UI_LANGUAGE_LABELS: Record<string, string> = { auto: 'Auto', en: 'EN', es: 'ES', vi: 'VI', zh: '中文' }
+export const UI_LANGUAGE_LABELS: Record<string, string> = { auto: 'Auto', en: 'EN', es: 'ES', vi: 'VI', zh: '中文', 'zh-TW': '繁中' }
 export const OUTPUT_LANGUAGE_LABELS: Record<string, string> = {
   auto: 'Output: same as prompt',
   en: 'Output: English',

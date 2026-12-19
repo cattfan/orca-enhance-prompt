@@ -1,6 +1,6 @@
 // Usage: node scripts/release.mjs 1.2.0
 // Before anything is committed it checks: on main, nothing changed but the release files (the
-// version in orca-plugin.json and src/version.ts, the three changelogs), the version follows the
+// version in orca-plugin.json and src/version.ts, the four changelogs), the version follows the
 // last tag (odometer rule) and those files name it. It builds the panel (src/web-dist bundles the
 // version and the notes), runs tsc, the tests, check and validate, then makes one commit,
 // chore(release): vX.Y.Z, of the release files and the built panel, tags vX.Y.Z, pushes, and
@@ -51,7 +51,7 @@ const section = new RegExp(`## \\[${escaped}\\][^\\n]*\\n([\\s\\S]*?)(?=\\n## \\
 if (!section) fail(`CHANGELOG.md has no "## [${version}]" section`)
 if (!changelog.includes(`[${version}]: `)) fail(`CHANGELOG.md has no "[${version}]: <link>" line at the bottom`)
 // What's new reads the translated changelogs, bundled into the built panel: both need this version.
-for (const path of ['docs/changelog/CHANGELOG.vi.md', 'docs/changelog/CHANGELOG.zh-CN.md']) {
+for (const path of ['docs/changelog/CHANGELOG.vi.md', 'docs/changelog/CHANGELOG.zh-CN.md', 'docs/changelog/CHANGELOG.zh-TW.md']) {
   if (!readFileSync(path, 'utf8').includes(`## [${version}]`)) fail(`${path} has no "## [${version}]" section`)
 }
 // Orca runs the committed build of the panel, not web/ and src/: the release builds it from the

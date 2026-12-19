@@ -1,5 +1,5 @@
 // What's new shows the changelog in the panel's language: every release needs its Vietnamese and
-// Chinese notes (docs/changelog), with the same versions in the same order.
+// Chinese (Simplified and Traditional) notes (docs/changelog), with the same versions in the same order.
 import { readFileSync } from 'node:fs'
 import { assert, test } from 'orca/testing'
 
@@ -11,4 +11,5 @@ test('the translated changelogs have every release of CHANGELOG.md', () => {
   assert.ok(english.length > 10)
   assert.deepEqual(versions('docs/changelog/CHANGELOG.vi.md'), english)
   assert.deepEqual(versions('docs/changelog/CHANGELOG.zh-CN.md'), english)
+  assert.deepEqual(versions('docs/changelog/CHANGELOG.zh-TW.md'), english)
 })

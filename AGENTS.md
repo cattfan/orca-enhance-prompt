@@ -19,8 +19,8 @@ The test suite usually finishes in seconds, but some tests start real processes 
 
 ## Rules that must keep holding
 
-- **Every UI string goes through `t('...')`** from `src/i18n.ts`, with its Vietnamese, Chinese and
-  Spanish entries in the same change. `src/i18n.test.tsx` fails on a missing key, and on an entry nothing
+- **Every UI string goes through `t('...')`** from `src/i18n.ts`, with its Vietnamese, Chinese
+  (Simplified `ZH` and Traditional `ZH_TW`) and Spanish entries in the same change. `src/i18n.test.tsx` fails on a missing key, and on an entry nothing
   shows any more: it reads every `t('…')` in `src/panel/` and `web/src/`, and the tables of texts
   passed to `t()` by variable (a new table is added to its list). Worker messages the panel shows
   are translated there too, so keep their wording in step. Key names as a keyboard prints them (Enter,
@@ -249,7 +249,7 @@ The test suite usually finishes in seconds, but some tests start real processes 
   every language and mode.
 - **Never commit temporary files**: scratch tests or measurements (`src/zz-*.test.ts`, timing
   scripts) stay out of git. `scripts/release.mjs` refuses to run while anything but the version,
-  the three changelogs and `src/web-dist` is changed or untracked.
+  the four changelogs and `src/web-dist` is changed or untracked.
 
 ## End-to-end in the real Orca
 
@@ -310,14 +310,14 @@ window and cut out, and a dialog, which centres in its window, is shot at 500 px
 2. Add a section at the top of `CHANGELOG.md` and its link at the bottom, in the form
    CONTRIBUTING.md sets (Keep a Changelog: Added, Changed, Deprecated, Removed, Fixed, Security;
    one change per bullet, for the person using the plugin). `scripts/changelog.test.mjs` checks it.
-3. Translate that section into `docs/changelog/CHANGELOG.vi.md` and `CHANGELOG.zh-CN.md` (What's new
-   reads them): the same groups and bullets, in the same order. Leave all five files uncommitted.
+3. Translate that section into `docs/changelog/CHANGELOG.vi.md`, `CHANGELOG.zh-CN.md` and
+   `CHANGELOG.zh-TW.md` (What's new reads them): the same groups and bullets, in the same order. Leave all six files uncommitted.
 4. Run `node scripts/release.mjs X.Y.Z`. It refuses to start unless you are on `main`, nothing but
-   those five files (and `src/web-dist`) is changed or untracked, and X.Y.Z is exactly the next
+   those six files (and `src/web-dist`) is changed or untracked, and X.Y.Z is exactly the next
    patch, minor or major after the latest `v*` tag (odometer rule; see `scripts/release-lib.mjs`).
    It builds the panel (it bundles the version and the notes), runs tsc, the tests,
    `orca plugin check` and `orca plugin validate`, makes one commit `chore(release): vX.Y.Z` of the
-   five files and `src/web-dist` with the section as body, tags, pushes `main` and the tag, and
+   six files and `src/web-dist` with the section as body, tags, pushes `main` and the tag, and
    creates the GitHub release `vX.Y.Z` from the changelog section and a link to the full diff since
    the previous tag.
 5. The catalog picks up the new tag by itself, so there is nothing to wait for. Open the listing

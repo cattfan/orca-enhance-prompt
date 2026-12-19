@@ -22,8 +22,8 @@ test('versions count like an odometer and must follow the last tag', () => {
   assert.equal(latestTag([]), null)
 })
 
-test('a release commits only the version, the three changelogs and the panel it builds', () => {
-  const edited = ' M orca-plugin.json\n M src/version.ts\n M CHANGELOG.md\n M docs/changelog/CHANGELOG.vi.md\n M docs/changelog/CHANGELOG.zh-CN.md\n'
+test('a release commits only the version, the four changelogs and the panel it builds', () => {
+  const edited = ' M orca-plugin.json\n M src/version.ts\n M CHANGELOG.md\n M docs/changelog/CHANGELOG.vi.md\n M docs/changelog/CHANGELOG.zh-CN.md\n M docs/changelog/CHANGELOG.zh-TW.md\n'
   assert.deepEqual(unexpectedChanges(edited), [])
   // The release builds the panel itself, so a panel already rebuilt is no obstacle.
   assert.deepEqual(unexpectedChanges(`${edited} M src/web-dist/assets/app.js\n?? src/web-dist/assets/new-chunk.js\n`), [])

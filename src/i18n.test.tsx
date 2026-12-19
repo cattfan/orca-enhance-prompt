@@ -56,7 +56,7 @@ function uiStrings(): Set<string> {
   return keys
 }
 
-test('every UI string has a translation in every language (Vietnamese, Chinese, Spanish)', () => {
+test('every UI string has a translation in every language (Vietnamese, Simplified and Traditional Chinese, Spanish)', () => {
   const keys = uiStrings()
   for (const [lang, dict] of Object.entries(dictionaries)) {
     const missing = [...keys].filter((key) => !(key in dict))
@@ -158,6 +158,10 @@ const ONE_NAME: Record<keyof typeof dictionaries, [kept: string, also: string[]]
     ['spec', ['规范']],
     ['遮盖', ['脱敏']]
   ],
+  'zh-TW': [
+    ['spec', ['規範']],
+    ['遮蓋', ['脫敏']]
+  ],
   es: [
     ['caracteres', [' car.']],
     ['esta máquina', ['este equipo']],
@@ -180,7 +184,7 @@ test('each language calls one thing by one name: the word its released texts alr
 test('the worker has its own words in every language the dictionaries have: none falls back to the English ones', async () => {
   const tooltips: Record<string, string> = {}
   // With "Auto" the worker speaks the language Orca runs in, which a panel told it.
-  for (const [language, locale] of Object.entries({ en: 'en-US', es: 'es-ES', vi: 'vi-VN', zh: 'zh-CN' })) {
+  for (const [language, locale] of Object.entries({ en: 'en-US', es: 'es-ES', vi: 'vi-VN', zh: 'zh-CN', 'zh-TW': 'zh-TW' })) {
     const host = mockHost({ settings: { uiLanguage: 'auto' }, storage: { [main.LOCALE_KEY]: locale }, results: { 'statusBar.update': { ok: true } } })
     const worker = await mountWorker(main, { host })
     await new Promise((resolve) => setTimeout(resolve, 30))
@@ -189,11 +193,12 @@ test('the worker has its own words in every language the dictionaries have: none
   }
   assert.deepEqual(Object.keys(tooltips).sort(), ['en', ...Object.keys(dictionaries)].sort())
   // A language the worker has no words for gets the English ones (src/worker.ts): the same tooltip twice.
-  assert.equal(new Set(Object.values(tooltips)).size, 4, JSON.stringify(tooltips))
+  assert.equal(new Set(Object.values(tooltips)).size, 5, JSON.stringify(tooltips))
   assert.match(tooltips.en, /^Click: open the right sidebar/)
   assert.match(tooltips.es, /^Clic: abre la barra lateral derecha/)
   assert.match(tooltips.vi, /^Bấm: mở thanh bên phải/)
   assert.match(tooltips.zh, /^点击：打开右侧边栏/)
+  assert.match(tooltips['zh-TW'], /^點選：開啟右側邊欄/)
 })
 
 test('placeholders survive translation; auto follows the Orca locale', () => {
@@ -208,7 +213,10 @@ test('placeholders survive translation; auto follows the Orca locale', () => {
     }
   }
   assert.equal(resolveLanguage('auto', 'vi-VN'), 'vi')
-  assert.equal(resolveLanguage('auto', 'zh-CN'), 'zh')
+  for (const locale of ['zh', 'zh-CN', 'zh-SG', 'zh-Hans', 'zh-Hans-HK']) assert.equal(resolveLanguage('auto', locale), 'zh', locale)
+  // Traditional Chinese, like Spanish, comes with Auto.
+  for (const locale of ['zh-TW', 'zh_TW', 'zh-HK', 'zh-MO', 'zh-Hant', 'zh-Hant-TW']) assert.equal(resolveLanguage('auto', locale), 'zh-TW', locale)
+  assert.equal(translate('zh-TW', 'Saved {name}.', { name: 'GPT' }), '已儲存 GPT。')
   // Spanish comes with Auto when Orca runs in Spanish (Orca has an es locale).
   assert.equal(resolveLanguage('auto', 'es-ES'), 'es')
   assert.equal(translate('es', 'Send'), 'Enviar')
@@ -318,6 +326,7 @@ test('"Read project files" says what is read and what is sent, where the switch 
   const words: Record<string, RegExp[]> = {
     vi: [/mọi mức ngữ cảnh/, /trên máy này/, /mức Chuẩn/],
     zh: [/每个上下文级别/, /本机/, /标准级别/],
+    'zh-TW': [/每個上下文級別/, /本機/, /標準級別/],
     es: [/todos los niveles de contexto/, /en esta máquina/, /nivel Estándar/]
   }
   for (const [lang, dict] of Object.entries(dictionaries)) {
@@ -347,12 +356,12 @@ test('Chinese: the second point of the personal-skills consent says which file i
 test('"Read personal skills" says what is read: every listed file, for its name and description; only the text of an invoked one is sent', () => {
   // The switch's line and the second point of its confirmation said a file "is read only when your
   // prompt invokes it". Sent only then, yes; but every listed file is read when the list is made.
-  const said = { en: /read on this machine for its name and description/, vi: /được đọc ngay trên máy này để lấy tên và mô tả/, zh: /在本机读取/, es: /se lee en esta máquina para obtener su nombre y descripción/ }
+  const said = { en: /read on this machine for its name and description/, vi: /được đọc ngay trên máy này để lấy tên và mô tả/, zh: /在本机读取/, 'zh-TW': /在本機讀取/, es: /se lee en esta máquina para obtener su nombre y descripción/ }
   for (const english of [PERSONAL_SKILLS_ROW.hint, DISCLOSURES.personalSkills?.[1] ?? '']) {
     assert.ok(!/read only when|read and sent to your model only when/.test(english), `"read only when invoked" is not what the code does: "${english}"`)
     assert.match(english, said.en)
     assert.match(english, /sent to your model only when your prompt/)
-    for (const language of ['vi', 'zh', 'es'] as const) {
+    for (const language of ['vi', 'zh', 'zh-TW', 'es'] as const) {
       const text = (dictionaries[language] as Record<string, string>)[english] ?? ''
       assert.match(text, said[language], `${language} does not say that the file is read on this machine: "${text}"`)
     }
@@ -379,7 +388,7 @@ test('with no model saved, the Models tab points to the subscription CLIs where 
   assert.ok(at > 0 && group > at, 'the sentence does not say "below", or is no longer drawn before the group it names')
   const all = dictionaries as Record<string, Record<string, string>>
   const key = Object.keys(all.vi).find((text) => text.startsWith(sentence)) ?? ''
-  for (const [lang, word] of Object.entries({ vi: 'bên dưới', zh: '下面', es: 'de abajo' })) assert.ok((all[lang][key] ?? '').includes(word), `${lang}: "${all[lang][key]}"`)
+  for (const [lang, word] of Object.entries({ vi: 'bên dưới', zh: '下面', 'zh-TW': '下面', es: 'de abajo' })) assert.ok((all[lang][key] ?? '').includes(word), `${lang}: "${all[lang][key]}"`)
 })
 
 test('"Delete everything" says, before it is pressed, what it deletes beyond the four things counted above it', () => {

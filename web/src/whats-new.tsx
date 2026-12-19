@@ -87,7 +87,8 @@ const SEEN_KEY = 'enhance-prompt:seen-version'
 
 const CHANGELOG_TRANSLATIONS: Partial<Record<UiLanguage, () => Promise<{ default: string }>>> = {
   vi: () => import('../../docs/changelog/CHANGELOG.vi.md?raw'),
-  zh: () => import('../../docs/changelog/CHANGELOG.zh-CN.md?raw')
+  zh: () => import('../../docs/changelog/CHANGELOG.zh-CN.md?raw'),
+  'zh-TW': () => import('../../docs/changelog/CHANGELOG.zh-TW.md?raw')
 }
 
 /**

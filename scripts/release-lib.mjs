@@ -47,8 +47,8 @@ export function versionProblem(latest, version) {
   return `${version} does not follow ${latest}: use ${next.patch} (fix), ${next.minor} (feature) or ${next.major} (breaking)`
 }
 
-/** The files a release edits by hand: the version, and the notes in the three changelogs. */
-export const RELEASE_FILES = ['orca-plugin.json', 'src/version.ts', 'CHANGELOG.md', 'docs/changelog/CHANGELOG.vi.md', 'docs/changelog/CHANGELOG.zh-CN.md']
+/** The files a release edits by hand: the version, and the notes in the four changelogs. */
+export const RELEASE_FILES = ['orca-plugin.json', 'src/version.ts', 'CHANGELOG.md', 'docs/changelog/CHANGELOG.vi.md', 'docs/changelog/CHANGELOG.zh-CN.md', 'docs/changelog/CHANGELOG.zh-TW.md']
 /** The built panel: the release builds it again (it bundles the version and the notes) and commits it. */
 export const BUILD_DIR = 'src/web-dist/'
 

@@ -10,9 +10,10 @@ const STANDARD_SINCE = '2.8.1'
 const GROUPS = {
   en: ['Added', 'Changed', 'Deprecated', 'Removed', 'Fixed', 'Security'],
   vi: ['Thêm mới', 'Thay đổi', 'Ngừng hỗ trợ', 'Gỡ bỏ', 'Sửa lỗi', 'Bảo mật'],
-  zh: ['新增', '变更', '弃用', '移除', '修复', '安全']
+  zh: ['新增', '变更', '弃用', '移除', '修复', '安全'],
+  'zh-TW': ['新增', '變更', '棄用', '移除', '修正', '安全性']
 }
-const FILES = { en: 'CHANGELOG.md', vi: 'docs/changelog/CHANGELOG.vi.md', zh: 'docs/changelog/CHANGELOG.zh-CN.md' }
+const FILES = { en: 'CHANGELOG.md', vi: 'docs/changelog/CHANGELOG.vi.md', zh: 'docs/changelog/CHANGELOG.zh-CN.md', 'zh-TW': 'docs/changelog/CHANGELOG.zh-TW.md' }
 const REPO = 'https://github.com/cattfan/orca-enhance-prompt'
 
 const parts = (version) => version.split('.').map(Number)
@@ -52,7 +53,7 @@ test('every version is "## [X.Y.Z] - YYYY-MM-DD", newest first, with its release
 })
 
 test('the translations carry the same versions and dates', () => {
-  for (const lang of ['vi', 'zh']) {
+  for (const lang of ['vi', 'zh', 'zh-TW']) {
     assert.deepEqual(
       changelogs[lang].map((release) => release.heading),
       english.map((release) => release.heading),
@@ -80,7 +81,7 @@ test(`from ${STANDARD_SINCE} on, a version has only Keep a Changelog groups, in 
 test(`from ${STANDARD_SINCE} on, the translations have the same groups and as many bullets`, () => {
   for (const release of english.filter((entry) => newer(entry.version, STANDARD_SINCE) >= 0)) {
     const shape = (entry) => entry.groups.map((group) => [GROUPS.en[GROUPS[entry.lang].indexOf(group.name)], group.bullets.length])
-    for (const lang of ['vi', 'zh']) {
+    for (const lang of ['vi', 'zh', 'zh-TW']) {
       const translated = changelogs[lang].find((entry) => entry.version === release.version)
       assert.deepEqual(shape({ ...translated, lang }), shape({ ...release, lang: 'en' }), `${FILES[lang]} ${release.version}`)
     }

@@ -95,7 +95,7 @@ Commits follow [Conventional Commits 1.0.0](https://www.conventionalcommits.org/
   one or two sentences. UI names in **bold** as the panel shows them, code and settings in
   `backticks`. No implementation detail, no test or refactor that changes nothing for them.
 - A change that makes Orca ask to approve the update again says so in its bullet.
-- `docs/changelog/CHANGELOG.vi.md` and `CHANGELOG.zh-CN.md` carry the same sections, translated,
+- `docs/changelog/CHANGELOG.vi.md`, `CHANGELOG.zh-CN.md` and `CHANGELOG.zh-TW.md` carry the same sections, translated,
   with the same bullets in the same order (the panel's What's new shows them).
 
 ## Pull requests and releases
