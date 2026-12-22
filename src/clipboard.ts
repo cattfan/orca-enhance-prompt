@@ -1,6 +1,8 @@
 // Copies text to the clipboard of the machine the worker runs on, with the OS's own tool.
 // Fixed commands only; the text is written to the tool's stdin, never put on a command line.
 import { spawn } from 'node:child_process'
+import { readdirSync, statSync } from 'node:fs'
+import { join } from 'node:path'
 
 type Tool = { command: string; args: string[]; encode: (text: string) => Buffer }
 
@@ -23,12 +25,32 @@ export function clipboardTools(platform: NodeJS.Platform): Tool[] {
   ]
 }
 
-function run(tool: Tool, text: string): Promise<void> {
+/**
+ * The Wayland displays to try when the environment names no display. Orca starts plugin workers
+ * without WAYLAND_DISPLAY and DISPLAY but with XDG_RUNTIME_DIR, the folder that holds the
+ * compositor's socket (`wayland-0`, `wayland-1`...). Empty when a display is named already, or
+ * when there is no socket. Exported for tests.
+ */
+export function waylandDisplays(env: NodeJS.ProcessEnv): string[] {
+  const folder = env.XDG_RUNTIME_DIR
+  if (env.WAYLAND_DISPLAY || env.DISPLAY || !folder) {
+    return []
+  }
+  try {
+    return readdirSync(folder)
+      .filter((name) => /^wayland-\d+$/.test(name) && statSync(join(folder, name)).isSocket())
+      .sort((a, b) => Number(a.slice(8)) - Number(b.slice(8)))
+  } catch {
+    return []
+  }
+}
+
+function run(tool: Tool, text: string, extraEnv: NodeJS.ProcessEnv = {}): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawn(tool.command, tool.args, {
       stdio: ['pipe', 'ignore', 'ignore'],
       windowsHide: true,
-      env: { ...process.env, LANG: process.env.LANG || 'en_US.UTF-8' }
+      env: { ...process.env, LANG: process.env.LANG || 'en_US.UTF-8', ...extraEnv }
     })
     const timer = setTimeout(() => {
       child.kill()
@@ -56,11 +78,17 @@ export async function copyToClipboard(
 ): Promise<{ copied: boolean; error?: string }> {
   let lastError = 'no clipboard tool found'
   for (const tool of clipboardTools(platform)) {
-    try {
-      await run(tool, text)
-      return { copied: true }
-    } catch (error) {
-      lastError = (error as Error).message
+    const displays = tool.command === 'wl-copy' ? waylandDisplays(process.env) : []
+    // More than one socket can be there (a nested compositor, one left by a crash): the first that
+    // takes the text wins.
+    const envs = displays.length ? displays.map((name) => ({ WAYLAND_DISPLAY: name })) : [{}]
+    for (const env of envs) {
+      try {
+        await run(tool, text, env)
+        return { copied: true }
+      } catch (error) {
+        lastError = (error as Error).message
+      }
     }
   }
   return { copied: false, error: lastError }

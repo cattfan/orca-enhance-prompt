@@ -1,12 +1,13 @@
 // Paths that had no test: the hook's 2 s budget, Anthropic answers, Codex and Gemini model lists,
 // and the clipboard tools.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:net'
 import { after } from 'node:test'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, assert, mockHost, mountWorker, test } from 'orca/testing'
 import { codexCatalog, geminiCatalog } from './catalog.ts'
-import { clipboardTools, copyToClipboard } from './clipboard.ts'
+import { clipboardTools, copyToClipboard, waylandDisplays } from './clipboard.ts'
 import { complete } from './llm.ts'
 import * as main from './worker.ts'
 
@@ -143,6 +144,45 @@ test('clipboard: the right tool per OS, UTF-16 with a BOM for clip.exe; no tool 
     const result = await copyToClipboard('x', 'linux')
     assert.equal(result.copied, false)
     assert.ok(result.error)
+  }
+})
+
+test('clipboard: without a display in the environment, wl-copy gets the Wayland socket Orca left out', async () => {
+  if (process.platform === 'win32') return // Unix sockets and the Linux tools
+  const runtime = tempDir('run-')
+  const bin = tempDir('fake-bin-')
+  const seen = join(bin, 'seen.txt')
+  // Fakes only, so the test never touches the real clipboard. wayland-2 stands for a stale socket.
+  writeFileSync(join(bin, 'wl-copy'), `#!/bin/sh\n[ "$WAYLAND_DISPLAY" = wayland-10 ] || exit 1\n{ echo "$WAYLAND_DISPLAY"; cat; } > '${seen}'\n`, { mode: 0o755 })
+  for (const name of ['xclip', 'xsel']) writeFileSync(join(bin, name), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+  writeFileSync(join(runtime, 'wayland-1'), 'not a socket')
+  writeFileSync(join(runtime, 'wayland-2.lock'), '')
+  const servers = await Promise.all(['wayland-10', 'wayland-2'].map((name) => new Promise<ReturnType<typeof createServer>>((resolve, reject) => {
+    const server = createServer()
+    server.once('error', reject)
+    server.listen(join(runtime, name), () => resolve(server))
+  })))
+  const names = ['PATH', 'XDG_RUNTIME_DIR', 'WAYLAND_DISPLAY', 'DISPLAY']
+  const before = names.map((name) => [name, process.env[name]] as const)
+  try {
+    process.env.PATH = `${bin}:${process.env.PATH}`
+    process.env.XDG_RUNTIME_DIR = runtime
+    delete process.env.WAYLAND_DISPLAY
+    delete process.env.DISPLAY
+    assert.deepEqual(waylandDisplays(process.env), ['wayland-2', 'wayland-10'])
+    assert.deepEqual(await copyToClipboard('Sửa lỗi', 'linux'), { copied: true })
+    assert.equal(readFileSync(seen, 'utf8'), 'wayland-10\nSửa lỗi')
+    // A display that is named is used as it is, and no socket or folder is no failure of its own.
+    assert.deepEqual(waylandDisplays({ XDG_RUNTIME_DIR: runtime, WAYLAND_DISPLAY: 'wayland-2' }), [])
+    assert.deepEqual(waylandDisplays({ XDG_RUNTIME_DIR: runtime, DISPLAY: ':0' }), [])
+    assert.deepEqual(waylandDisplays({ XDG_RUNTIME_DIR: join(runtime, 'missing') }), [])
+    assert.deepEqual(waylandDisplays({}), [])
+  } finally {
+    for (const [name, value] of before) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+    for (const server of servers) server.close()
   }
 })
 
