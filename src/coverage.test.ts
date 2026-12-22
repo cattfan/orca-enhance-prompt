@@ -186,6 +186,20 @@ test('clipboard: without a display in the environment, wl-copy gets the Wayland 
   }
 })
 
+test('clipboard: a tool that ends before it read the text is a clear failure, not a broken pipe', async () => {
+  if (process.platform === 'win32') return // shell scripts stand for the Linux tools
+  const bin = tempDir('fake-bin-')
+  for (const name of ['wl-copy', 'xclip', 'xsel']) writeFileSync(join(bin, name), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+  const path = process.env.PATH
+  try {
+    process.env.PATH = `${bin}:${path}`
+    // More than a pipe holds, so the write is still going when the tool ends.
+    assert.deepEqual(await copyToClipboard('x'.repeat(1_000_000), 'linux'), { copied: false, error: 'xsel exited with 1' })
+  } finally {
+    process.env.PATH = path
+  }
+})
+
 test('Gemini model list comes from `gemini models list` when the CLI can list, else the known models', async () => {
   fakeHome()
   const listing = JSON.stringify([

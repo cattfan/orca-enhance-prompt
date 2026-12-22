@@ -68,6 +68,9 @@ function run(tool: Tool, text: string, extraEnv: NodeJS.ProcessEnv = {}): Promis
         reject(new Error(`${tool.command} exited with ${code}`))
       }
     })
+    // A tool that ends before it read the text breaks the pipe: its exit code is the answer, and an
+    // error nobody listens to would end the worker.
+    child.stdin.on('error', () => {})
     child.stdin.end(tool.encode(text))
   })
 }
