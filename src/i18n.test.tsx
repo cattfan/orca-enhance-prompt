@@ -214,7 +214,7 @@ test('placeholders survive translation; auto follows the Orca locale', () => {
   }
   assert.equal(resolveLanguage('auto', 'vi-VN'), 'vi')
   for (const locale of ['zh', 'zh-CN', 'zh-SG', 'zh-Hans', 'zh-Hans-HK']) assert.equal(resolveLanguage('auto', locale), 'zh', locale)
-  // Traditional Chinese, like Spanish, comes with Auto.
+  // Auto picks Traditional Chinese by its script or by the places that write it.
   for (const locale of ['zh-TW', 'zh_TW', 'zh-HK', 'zh-MO', 'zh-Hant', 'zh-Hant-TW']) assert.equal(resolveLanguage('auto', locale), 'zh-TW', locale)
   assert.equal(translate('zh-TW', 'Saved {name}.', { name: 'GPT' }), '已儲存 GPT。')
   // Spanish comes with Auto when Orca runs in Spanish (Orca has an es locale).

@@ -14,7 +14,7 @@ this plugin started as someone saying what did not work for them.
 
 Issues are public: remove keys, tokens, private code and anything about your project you would not
 publish. The plugin sends nothing by itself, so what you write is all that is seen. Any language is
-fine: English, Tiếng Việt, 中文, Español.
+fine: English, Tiếng Việt, 中文, 繁體中文, Español.
 
 ## Adding a language
 
@@ -33,7 +33,7 @@ model to follow:
 itself runs in it (the panel's language is Auto by default). The language menu lists it once the
 `uiLanguage` setting in `orca-plugin.json` and `UI_LANGUAGES` in `src/i18n.ts` do: changing that
 setting makes every user approve the update again, so the maintainer adds it with a release that
-changes the manifest anyway (as Spanish was, with 3.0.0). Leave
+changes the manifest anyway (as Spanish and Traditional Chinese were, with 3.0.0). Leave
 `orca-plugin.json` as it is in your pull request.
 
 The translated READMEs (`docs/readme/README.vi.md` and `README.zh-CN.md`) are shorter than

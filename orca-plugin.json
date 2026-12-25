@@ -92,7 +92,7 @@
     "settings": [
       {
         "key": "uiLanguage",
-        "title": "Panel language / Ngôn ngữ / 界面语言 / Idioma",
+        "title": "Panel language / Ngôn ngữ / 界面语言 / 介面語言 / Idioma",
         "description": "Language of the Enhance Prompt panel. Auto follows Orca.",
         "type": "string",
         "enum": [
@@ -100,6 +100,7 @@
           "en",
           "vi",
           "zh",
+          "zh-TW",
           "es"
         ],
         "enumLabels": [
@@ -107,6 +108,7 @@
           "English",
           "Tiếng Việt",
           "中文",
+          "繁體中文",
           "Español"
         ],
         "default": "auto"

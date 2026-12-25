@@ -10,7 +10,7 @@ export { resolveLanguage, translate, type UiLanguage }
  * does not list. A new language joins both in one release, a changed setting being one every user
  * must approve again (AGENTS.md).
  */
-export const UI_LANGUAGES = ['auto', 'en', 'vi', 'zh', 'es'] as const
+export const UI_LANGUAGES = ['auto', 'en', 'vi', 'zh', 'zh-TW', 'es'] as const
 
 /** The `uiLanguage` setting: 'auto' follows Orca's own language. */
 export const uiLanguageSetting = atom<string>('uiLanguage', 'auto')

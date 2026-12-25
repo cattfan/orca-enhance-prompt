@@ -688,7 +688,7 @@ export const LOCALE_KEY = 'uiLocale'
 async function workerLanguage(orca: OrcaWorkerApi, setting?: string): Promise<UiLanguage> {
   const chosen = setting ?? (await orca.settings.get()).uiLanguage
   const value = typeof chosen === 'string' ? chosen : 'auto'
-  if (value === 'en' || value === 'vi' || value === 'zh' || value === 'es') return value
+  if (value === 'en' || value === 'vi' || value === 'zh' || value === 'zh-TW' || value === 'es') return value
   const locale = await orca.storage.get(LOCALE_KEY).catch(() => null)
   return resolveLanguage('auto', typeof locale === 'string' ? locale : 'en')
 }

@@ -88,7 +88,7 @@ OpenAI、Anthropic、OpenRouter、Gemini、Groq、DeepSeek、Mistral、Ollama、
 <tr>
 <td width="50%" valign="middle">
 
-### English、Tiếng Việt、中文、Español
+### English、Tiếng Việt、中文、繁體中文、Español
 
 面板跟随 Orca 的语言或你的选择。优化结果可以与需求同语言，也可以按次选择英文、越南语或中文。
 
@@ -187,7 +187,7 @@ orca plugin update cattfan.enhance-prompt
 - **提示词写得不对：**[反馈](https://github.com/cattfan/orca-enhance-prompt/issues/new?template=1-prompt-came-out-wrong.yml)你输入的内容和得到的结果。这类反馈最有帮助。
 - **出错、太慢或难以理解：**[提交 bug](https://github.com/cattfan/orca-enhance-prompt/issues/new?template=2-something-is-broken.yml)。
 - **想法或愿望**，小的也欢迎：[分享](https://github.com/cattfan/orca-enhance-prompt/issues/new?template=3-idea.yml)。
-- **翻译：**面板支持英文、越南语、中文和西班牙语（感谢 [@YuniorGlez](https://github.com/YuniorGlez)）。改进措辞或添加语言：见 [CONTRIBUTING.md](../../CONTRIBUTING.md)。
+- **翻译：**面板支持英文、越南语、简体中文、繁体中文（感谢 [@TW199501](https://github.com/TW199501)）和西班牙语（感谢 [@YuniorGlez](https://github.com/YuniorGlez)）。改进措辞或添加语言：见 [CONTRIBUTING.md](../../CONTRIBUTING.md)。
 - **在面板里：**齿轮图标 → 反馈，或每次更新后 What's new 下方的按钮。用中文写也可以。
 - **更新日志：**[CHANGELOG.zh-CN.md](../changelog/CHANGELOG.zh-CN.md) 和[发布页](https://github.com/cattfan/orca-enhance-prompt/releases)。
 - **隐私：**无追踪、无统计。参见 [Privacy & permissions](../privacy.md)。

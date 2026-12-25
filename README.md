@@ -90,7 +90,7 @@ Add OpenAI, Anthropic, OpenRouter, Gemini, Groq, DeepSeek, Mistral, Ollama, LM S
 <tr>
 <td width="50%" valign="middle">
 
-### English, Tiếng Việt, 中文, Español
+### English, Tiếng Việt, 中文, 繁體中文, Español
 
 The panel follows Orca's language or your pick. The enhanced prompt can be written in the language of your request, or in English, Vietnamese or Chinese, per prompt.
 
@@ -207,7 +207,7 @@ The plugin collects nothing about how you use it, so what you tell us is how it 
 - **A prompt came out wrong:** [report it](https://github.com/cattfan/orca-enhance-prompt/issues/new?template=1-prompt-came-out-wrong.yml) with what you typed and what came out. These help the most.
 - **Something broken, slow or confusing:** [open a bug report](https://github.com/cattfan/orca-enhance-prompt/issues/new?template=2-something-is-broken.yml).
 - **An idea or a wish**, small ones too: [share it](https://github.com/cattfan/orca-enhance-prompt/issues/new?template=3-idea.yml).
-- **Translations:** the panel speaks English, Tiếng Việt, 中文 and Español (thanks to [@YuniorGlez](https://github.com/YuniorGlez)). Better wording or a new language: see [CONTRIBUTING.md](CONTRIBUTING.md).
+- **Translations:** the panel speaks English, Tiếng Việt, 中文, 繁體中文 (thanks to [@TW199501](https://github.com/TW199501)) and Español (thanks to [@YuniorGlez](https://github.com/YuniorGlez)). Better wording or a new language: see [CONTRIBUTING.md](CONTRIBUTING.md).
 - **In the panel:** gear icon → Feedback, or the button under What's new after each update.
 - **Changelog:** [CHANGELOG.md](CHANGELOG.md) and [releases](https://github.com/cattfan/orca-enhance-prompt/releases).
 - **Privacy:** no tracking or analytics. See [Privacy &amp; permissions](docs/privacy.md).
