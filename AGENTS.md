@@ -194,9 +194,10 @@ The test suite usually finishes in seconds, but some tests start real processes 
   again (`resume`) until it is done, `RUN_LIMITS.totalMs` at most (`enhanceRequest` in
   `src/worker.ts`). A run lives only while a panel waits for it: cancelled, or not asked about for
   `RUN_LIMITS.orphanMs`, it is stopped and nothing is saved. A caller that does not say it keeps
-  waiting gets its answer within one request (`RUN_LIMITS.budgetMs`). The auto-enhance hook has 2 s
-  (`HOOK_BUDGET_MS`). The per-model timeout keeps time for the model that comes next; the last
-  model of a chain has no next and may use the rest of the run (`runChain` in `src/models.ts`).
+  waiting gets its answer within one request (`RUN_LIMITS.budgetMs`). Orca waits 2 s for the
+  auto-enhance hook, so its work ends within 1.7 s (`HOOK_BUDGET_MS`). The per-model timeout keeps
+  time for the model that comes next; the last model of a chain has no next and may use the rest of
+  the run (`runChain` in `src/models.ts`).
 - **A thrown error reaches the panel as its code and its text, nothing else**: Orca passes no other
   field of the error on (the test host does, which hid this). A worker error for the panel is made
   with `hostError`, whose text carries the message after the English sentence (`withMessage` in
@@ -293,7 +294,8 @@ window and cut out, and a dialog, which centres in its window, is shot at 500 px
    five files and `src/web-dist` with the section as body, tags, pushes `main` and the tag, and
    creates the GitHub release `vX.Y.Z` from the changelog section and a link to the full diff since
    the previous tag.
-5. Check the listing: <https://orca.dev/plugins/cattfan/orca-enhance-prompt>
+5. The catalog picks up the new tag by itself, so there is nothing to wait for. Open the listing
+   (<https://orca.dev/plugins/cattfan/orca-enhance-prompt>) only when something suggests it is broken.
 
 Commits follow Conventional Commits (`fix(panel): …`, `feat(prompts): …`, `docs: …`): the types,
 scopes and rules are in CONTRIBUTING.md. Changes reach `main` through a pull request, merged with
