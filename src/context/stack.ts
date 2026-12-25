@@ -124,3 +124,45 @@ export async function detectStack(root: string, fileList: string[], lockFiles: r
 
   return out.length > 0 ? out.join('\n') : null
 }
+
+/** The lock files that tell a package manager. */
+export const isPackageLock = (file: string) => /(?:^|\/)(?:pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|package-lock\.json|npm-shrinkwrap\.json|uv\.lock|poetry\.lock)$/.test(file)
+
+const MANIFEST = /^(?:package\.json|deno\.jsonc?|pyproject\.toml|requirements\.txt|go\.mod|Cargo\.toml|pom\.xml|build\.gradle(?:\.kts)?|composer\.json|Gemfile|pubspec\.yaml|.+\.csproj)$/
+
+/**
+ * The folders of the packages these files belong to, inside the project (a monorepo's
+ * `packages/ui`): for each file the nearest folder above it with a manifest. The project's own
+ * folder is not one: its stack is read already.
+ */
+export function packagesOf(paths: readonly string[], files: readonly string[]): string[] {
+  const manifests = new Set<string>()
+  for (const file of files) {
+    const slash = file.lastIndexOf('/')
+    if (slash > 0 && MANIFEST.test(file.slice(slash + 1))) manifests.add(file.slice(0, slash))
+  }
+  const out = new Set<string>()
+  for (const path of paths) {
+    for (let folder = path; folder.includes('/'); ) {
+      folder = folder.slice(0, folder.lastIndexOf('/'))
+      if (!manifests.has(folder)) continue
+      out.add(folder)
+      break
+    }
+  }
+  return [...out]
+}
+
+/** The stack of one of those packages. Its package manager is told by the nearest lock file: beside it, or in a folder above. */
+export async function packageStack(root: string, folder: string, files: readonly string[], lockFiles: readonly string[]): Promise<string | null> {
+  const inside = (list: readonly string[]) => list.filter((file) => file.startsWith(`${folder}/`)).map((file) => file.slice(folder.length + 1))
+  const nearest = (locks: readonly string[]): string[] => {
+    for (let at = `${folder}/`; ; at = at.slice(0, at.lastIndexOf('/', at.length - 2) + 1)) {
+      const here = locks.filter((file) => file.startsWith(at) && !file.slice(at.length).includes('/')).map((file) => file.slice(at.length))
+      if (here.length > 0 || !at) return here
+    }
+  }
+  // Each language by itself: a Python lock file beside the package says nothing of its Node manager.
+  const python = (file: string) => /(?:uv|poetry)\.lock$/.test(file)
+  return detectStack(`${root}/${folder}`, inside(files), [...nearest(lockFiles.filter(python)), ...nearest(lockFiles.filter((file) => !python(file)))])
+}

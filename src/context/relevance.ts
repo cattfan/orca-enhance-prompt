@@ -33,8 +33,10 @@ export function extractKeywords(prompt: string, max = 12): string[] {
   return weightedKeywords(prompt, max).map((entry) => entry.word)
 }
 
+export type Keyword = { word: string; weight: number }
+
 /** Same, with weights: 5 paths/backticks/dotted names, 4 identifiers/file names, 2 long words, 1 short words. */
-export function weightedKeywords(prompt: string, max = 12): { word: string; weight: number }[] {
+export function weightedKeywords(prompt: string, max = 12): Keyword[] {
   const found = new Map<string, number>()
   // One spelling for a letter, whether typed as itself or as a base letter and its marks.
   prompt = prompt.normalize('NFC')
@@ -112,7 +114,9 @@ export function scoreFiles(
   keywordList: (string | { word: string; weight: number })[],
   content: Map<string, number>,
   changed: Set<string>,
-  promptMentionsTests: boolean
+  promptMentionsTests: boolean,
+  /** Content scores of the lines that declare a name with a keyword in it (`gitGrepDeclared`). */
+  declared: Map<string, number> = new Map()
 ): Scored[] {
   const keywords = keywordList.map((entry) => (typeof entry === 'string' ? { word: entry, weight: 4 } : entry))
   const out: Scored[] = []
@@ -132,6 +136,8 @@ export function scoreFiles(
       else if (lower.includes(word)) score += 1 * k
     }
     score += Math.min(24, content.get(path) ?? 0)
+    // The file that defines the thing says more than one that mentions it.
+    score += Math.min(15, declared.get(path) ?? 0)
     if (changed.has(path)) score += score > 0 ? 4 : 1.5
     if (score <= 0) continue
     if (LOW_VALUE.test(path)) score *= 0.4
@@ -139,4 +145,93 @@ export function scoreFiles(
     out.push({ path, score, hits: [] })
   }
   return out.sort((a, b) => b.score - a.score || a.path.length - b.path.length)
+}
+
+// ---- the list of files the Max level's picker chooses from ----
+
+/** How long that list may be, as it is written for the model (`byFolder`). */
+export const PICKER_LIST_CHARS = 36_000
+/** The best of the search come first; the rest of the list shows the picker what else there is. */
+const PICKER_RANKED = 450
+const NOT_CODE = /\.(json|ya?ml|svg|snap|css|html)$/i
+
+const folderOf = (path: string) => path.slice(0, path.lastIndexOf('/') + 1)
+const fileName = (path: string) => path.slice(path.lastIndexOf('/') + 1)
+
+/**
+ * The paths for the picker: what the search ranked, then code files taken in turn from every folder,
+ * so a large repository is not shown by the first folders of its alphabet alone, then all others.
+ */
+export function pickerList(ranked: readonly string[], files: readonly string[], maxChars = PICKER_LIST_CHARS): string[] {
+  const parts = new Map<string, string[]>()
+  const code = files.filter((file) => !LOW_VALUE.test(file) && !NOT_CODE.test(file))
+  for (const file of code) {
+    const part = file.split('/').slice(0, -1).slice(0, 3).join('/')
+    const list = parts.get(part)
+    if (list) list.push(file)
+    else parts.set(part, [file])
+  }
+  // One at a time, only as many as fit: a huge project has far more files than the list has room for.
+  function* candidates(): Generator<string> {
+    yield* ranked.slice(0, PICKER_RANKED)
+    let queues = [...parts.values()]
+    for (let round = 0; queues.length > 0; round++) {
+      for (const queue of queues) yield queue[round]
+      queues = queues.filter((queue) => queue.length > round + 1)
+    }
+    yield* files
+  }
+  const out = new Set<string>()
+  const folders = new Set<string>()
+  let size = 0
+  for (const path of candidates()) {
+    if (out.has(path)) continue
+    const folder = folderOf(path)
+    const cost = fileName(path).length + 2 + (folders.has(folder) ? 0 : folder.length + 3)
+    if (size + cost > maxChars) break
+    size += cost
+    folders.add(folder)
+    out.add(path)
+  }
+  return [...out]
+}
+
+/** Paths written folder by folder, each folder once: a third shorter, so more of them fit. */
+export function byFolder(paths: readonly string[]): string {
+  const folders = new Map<string, string[]>()
+  for (const path of paths) {
+    const folder = folderOf(path) || './'
+    const list = folders.get(folder)
+    if (list) list.push(fileName(path))
+    else folders.set(folder, [fileName(path)])
+  }
+  return [...folders].map(([folder, names]) => `${folder}\n${names.map((name) => ` ${name}`).join('\n')}`).join('\n')
+}
+
+/** Names many files of one project have: a test elsewhere with that name is another file's. */
+const COMMON_NAME = /^(?:index|page|layout|route|main|app|mod|lib|utils?|helpers?|types?|constants?|config|common|store|styles?|client|server|service|model|schema|__init__)$/
+/** `packages/ui` of `packages/ui/src/button.tsx`: a package's files are not tested in the one beside it. */
+const packageFolder = (path: string) => /^(?:packages|apps|services|libs|crates|modules|plugins|projects|examples)\/[^/]+\//.exec(path)?.[0]
+
+/** The tests of a file, by the names test files are given: `login.test.ts`, `test_login.py`, `login_test.go`, `LoginTest.java`. */
+export function testsOf(path: string, files: readonly string[], max = 2): string[] {
+  if (TEST_FILE.test(path)) return []
+  const original = fileName(path).replace(/\.[^.]+$/, '')
+  const stem = original.toLowerCase()
+  if (stem.length < 3 || stem === 'index') return []
+  const names = [`${stem}.test.`, `${stem}.spec.`, `test_${stem}.`, `${stem}_test.`, `${stem}_spec.`]
+  const joined = [`${original}Test.`, `${original}Tests.`]
+  const folder = folderOf(path)
+  const own = path.split('/')
+  const shared = (file: string) => file.split('/').findIndex((part, index) => part !== own[index])
+  const found = files.filter((file) => {
+    const name = fileName(file)
+    const lower = name.toLowerCase()
+    if (lower.endsWith('.snap') || !(names.some((start) => lower.startsWith(start)) || joined.some((start) => name.startsWith(start)))) return false
+    const [mine, its] = [packageFolder(path), packageFolder(file)]
+    return !mine || !its || mine === its
+  })
+  const beside = found.filter((file) => file.startsWith(folder) && /^(?:(?:__tests__|tests?)\/)?[^/]+$/.test(file.slice(folder.length)))
+  // The one beside the file is its test, also when others have its name; without one, the nearest.
+  return (beside.length > 0 || COMMON_NAME.test(stem) ? beside : found).sort((a, b) => shared(b) - shared(a) || a.length - b.length).slice(0, max)
 }

@@ -202,37 +202,34 @@ export async function gitGrepCount(root: string, word: string, signal?: AbortSig
   return counts
 }
 
-/** Line numbers in `paths` matching any keyword. */
-export async function gitGrep(
-  root: string,
-  keywords: string[],
-  paths: string[],
-  maxLines = 600,
-  signal?: AbortSignal
-): Promise<Map<string, number[]>> {
-  const hits = new Map<string, number[]>()
-  if (keywords.length === 0 || paths.length === 0) {
-    return hits
+/** The words that begin a declaration, in the languages people mostly write. */
+const DECLARES = '(function|class|interface|type|enum|const|let|def|fn|func|fun|struct|trait|impl|module|namespace|object|record|protocol)'
+
+/**
+ * Per word, how many lines of each file declare a name that holds it (`export function loginForm` for
+ * "login"), in one search for all of them. Only words that can be part of a name are looked for.
+ */
+export async function gitGrepDeclared(root: string, words: readonly string[], signal?: AbortSignal): Promise<Map<string, number>[]> {
+  const counts = words.map(() => new Map<string, number>())
+  const names = words.filter((word) => /^\w+$/.test(word))
+  if (names.length === 0) return counts
+  // (A method in Go has its receiver between the word and the name.)
+  const pattern = `(^|[^[:alnum:]_])${DECLARES}[[:space:]]+(mut[[:space:]]+)?(\\([^)]*\\)[[:space:]]*)?[[:alnum:]_$]*(${names.join('|')})`
+  const out = await git(root, ['grep', '-n', '-I', '-i', '-E', '--untracked', '--exclude-standard', '-e', pattern, '--', ...SAFE_PATHSPECS], {
+    maxBytes: 4_000_000,
+    timeoutMs: 5000,
+    signal
+  })
+  // (The name is after the last of such words: `enum class LoginState`, `let mut login_count`.)
+  const declared = new RegExp(`(?:^|\\W)${DECLARES}\\s+(?:(?:${DECLARES.slice(1, -1)}|mut)\\s+)*(?:\\([^)]*\\)\\s*)?([\\w$]+)`, 'gi')
+  // (The lines of a file with Windows line ends come with their carriage return.)
+  for (const line of (out ?? '').split(/\r?\n/)) {
+    const match = /^(.+?):\d+:(.*)$/.exec(line)
+    if (!match) continue
+    const found = [...match[2].slice(0, 400).matchAll(declared)].map((entry) => entry[2].toLowerCase())
+    words.forEach((word, index) => {
+      if (found.some((name) => name.includes(word))) counts[index].set(match[1], (counts[index].get(match[1]) ?? 0) + 1)
+    })
   }
-  const args = ['grep', '-n', '-I', '-i', '-F', '--untracked', '--exclude-standard']
-  for (const word of keywords.slice(0, 12)) {
-    args.push('-e', word)
-  }
-  args.push('--', ...paths.map((path) => `:(literal)${path}`))
-  const out = await git(root, args, { maxBytes: 3_000_000, timeoutMs: 5000, signal })
-  if (!out) {
-    return hits
-  }
-  for (const line of out.split('\n').slice(0, maxLines * 4)) {
-    const match = /^(.+?):(\d+):/.exec(line)
-    if (!match) {
-      continue
-    }
-    const list = hits.get(match[1]) ?? []
-    if (list.length < 20) {
-      list.push(Number(match[2]))
-    }
-    hits.set(match[1], list)
-  }
-  return hits
+  return counts
 }

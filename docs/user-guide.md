@@ -231,7 +231,7 @@ The copy icon at the top of the list, beside its refresh, is **Copy what will be
 the context exactly as a run sends it to the model, the ticked items only (attached text files
 included), masked and cut as they will go, so you can paste it anywhere and check that it holds no
 key or customer data before you enhance. The list is read again as it copies. At the Max level the
-files the AI file picker would add are not in it, since the copy asks no model.
+files the AI file picker would add or find are not in it, since the copy asks no model.
 
 ## 5. Your rules and prompt structures
 

@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, test } from 'orca/testing'
-import { compilePatterns, isExcluded, isSensitive, readText, snippet, treeSummary, walkFiles } from './files.ts'
+import { compilePatterns, isExcluded, isSensitive, readText, treeSummary, walkFiles } from './files.ts'
 import { isIgnored, parseIgnore } from './gitignore.ts'
 import { cachedStatic, fitBudget, staticParts, type ContextItem } from './index.ts'
 import { readmeDigest } from './instructions.ts'
@@ -147,13 +147,6 @@ test('readmeDigest keeps intro and setup/test sections', () => {
   assert.match(digest, /npm i/)
   assert.match(digest, /npm test/)
   assert.ok(!/MIT|Screenshots/.test(digest))
-})
-
-test('snippet numbers lines around hits', () => {
-  const text = Array.from({ length: 50 }, (_, i) => `line ${i + 1}`).join('\n')
-  const out = snippet(text, [25], 2000)
-  assert.match(out, /^21: line 21/)
-  assert.match(out, /27: line 27$/)
 })
 
 test('the reader of .gitignore files knows comments, negation (the last matching line wins), folder-only and anchored patterns, the wildcards and nested files, and brings nothing back from an ignored folder', async () => {

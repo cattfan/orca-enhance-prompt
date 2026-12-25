@@ -23,6 +23,7 @@ export const MESSAGES = {
   'label.workspace': 'Workspace',
   'label.agent': 'Target agent',
   'label.stack': 'Stack & commands',
+  'label.package': 'Stack & commands of {path}',
   'label.log': 'Recent commits',
   'label.diff': 'Uncommitted changes',
   'label.tree': 'Repository tree ({count} files)',

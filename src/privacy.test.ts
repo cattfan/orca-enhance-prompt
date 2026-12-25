@@ -1074,7 +1074,7 @@ test('with the repository tree unticked, the model that picks files at Max is no
   // Ticked: the picker reads the names of the project's files and adds one the ranking did not find.
   const ticked = await run([])
   assert.equal(ticked.toPicker.length, 1)
-  assert.ok(ticked.toPicker[0].includes('src/payroll/salaries-2026.ts'), 'the picker did not get the file list')
+  assert.ok(ticked.toPicker[0].includes('src/payroll/\\n salaries-2026.ts'), 'the picker did not get the file list')
   assert.ok(ticked.ids.includes('tree') && ticked.ids.includes('file:src/session.ts') && ticked.ids.includes('file:src/payroll/salaries-2026.ts'), ticked.ids.join(','))
   assert.equal(ticked.pick, 'done')
   assert.ok(!ticked.notes.includes('note.picker_tree_unticked'), ticked.notes.join(','))

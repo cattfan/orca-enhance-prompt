@@ -50,7 +50,7 @@ Write what you want in a sentence. Enhance rewrites it into a prompt with a goal
 
 ### Grounded in Your Repo
 
-Five context levels, from the prompt alone to your agent rules, stack, git changes and the code that matches the request. See every item that was sent, and untick what you don't want.
+Five context levels, from the prompt alone to your agent rules, stack, git changes and the code that matches the request: the functions it is about, an outline of the rest of the file, its tests. See every item that was sent, and untick what you don't want.
 
 [Docs →](docs/context-levels.md)
 

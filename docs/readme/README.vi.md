@@ -48,7 +48,7 @@ Gõ một câu mô tả việc cần làm. Enhance viết lại thành prompt c�
 
 ### Hiểu đúng repo của bạn
 
-Năm mức ngữ cảnh, từ chỉ prompt tới luật agent, stack, thay đổi git và đoạn code khớp với yêu cầu. Xem từng mục đã gửi và bỏ tick mục không muốn.
+Năm mức ngữ cảnh, từ chỉ prompt tới luật agent, stack, thay đổi git và đoạn code khớp với yêu cầu: hàm liên quan, dàn ý phần còn lại của file, và test của nó. Xem từng mục đã gửi và bỏ tick mục không muốn.
 
 [Hướng dẫn →](../context-levels.md)
 

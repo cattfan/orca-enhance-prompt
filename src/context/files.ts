@@ -286,34 +286,3 @@ async function readConfined(root: string, path: string, maxBytes: number, refuse
     return null
   }
 }
-
-/** Lines around each hit (or the head of the file), numbered, within `maxChars`. */
-export function snippet(text: string, hits: number[], maxChars: number): string {
-  const lines = text.split(/\r?\n/)
-  const keep = new Set<number>()
-  if (hits.length === 0) {
-    for (let i = 0; i < Math.min(lines.length, 40); i++) keep.add(i)
-  } else {
-    for (const hit of hits.slice(0, 6)) {
-      // `hit` is 1-based: keep 4 lines above it, the line itself and 2 below.
-      for (let i = Math.max(0, hit - 5); i < Math.min(lines.length, hit + 2); i++) keep.add(i)
-    }
-  }
-  const out: string[] = []
-  let last = -2
-  let size = 0
-  for (const i of [...keep].sort((a, b) => a - b)) {
-    const line = `${i + 1}: ${lines[i].slice(0, 240)}`
-    if (size + line.length > maxChars) {
-      out.push('…')
-      break
-    }
-    if (i !== last + 1 && out.length > 0) {
-      out.push('…')
-    }
-    out.push(line)
-    size += line.length + 1
-    last = i
-  }
-  return out.join('\n')
-}

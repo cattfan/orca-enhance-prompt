@@ -215,9 +215,9 @@ async function addHistory(orca: OrcaWorkerApi, settings: Settings, entry: Omit<H
 }
 
 /**
- * Asks a model to choose relevant files from a list (it answers a JSON array of paths). Answers the
- * paths, and as `by` the model that chose them, named as the progress card names a model; `asking`
- * hears each model when it is asked, since the prompt and the file list go to it.
+ * Asks a model to choose relevant files from a list, and for the names it would search the code for.
+ * Answers both, and as `by` the model that chose them, named as the progress card names a model;
+ * `asking` hears each model when it is asked, since the prompt and the file list go to it.
  */
 async function pickFilesWithModel(
   orca: OrcaWorkerApi,
@@ -228,10 +228,14 @@ async function pickFilesWithModel(
   signal?: AbortSignal,
   totalMs: number = RUN_LIMITS.pickerMs,
   asking?: (model: string) => void
-): Promise<{ paths: string[]; by: string }> {
-  const system =
-    'You pick source files relevant to a coding task. Answer ONLY a JSON array of up to 8 file paths copied exactly from the list, most relevant first. No prose.'
-  const user = `<task>\n${prompt}\n</task>\n<files>\n${tree.join('\n')}\n</files>`
+): Promise<{ paths: string[]; terms: string[]; by: string }> {
+  const system = [
+    'You pick source files relevant to a coding task. The list names each folder once, ending in "/", with the files in it below.',
+    'Answer ONLY a JSON object, no prose: {"files": [...], "terms": [...]}.',
+    '"files": up to 8 full paths (folder and file name joined, exactly as in the list), most relevant first.',
+    '"terms": up to 6 single words or identifiers that the code of this task most likely contains, in the language of the code (English for a request in another language).'
+  ].join('\n')
+  const user = `<task>\n${prompt}\n</task>\n<files>\n${byFolder(tree)}\n</files>`
   const result = await runChain(
     orca,
     list,
@@ -244,15 +248,24 @@ async function pickFilesWithModel(
     })
   )
   const by = `${result.profile.name} · ${result.attempts.find((attempt) => attempt.ok)?.model ?? ''}`
-  const match = /\[[\s\S]*\]/.exec(result.text)
-  if (!match) return { paths: [], by }
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(match[0])
-  } catch {
-    return { paths: [], by }
+  return { ...pickerAnswer(result.text), by }
+}
+
+/** What the picker answered: the object asked for, or (a small model does so) only an array of paths. Exported for tests. */
+export function pickerAnswer(text: string): { paths: string[]; terms: string[] } {
+  const strings = (value: unknown, max: number) => (Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string').map((entry) => entry.trim()).slice(0, max) : [])
+  for (const shape of [/\{[\s\S]*\}/, /\[[\s\S]*\]/]) {
+    const match = shape.exec(text)
+    if (!match) continue
+    try {
+      const parsed = JSON.parse(match[0]) as unknown
+      const { files, terms } = Array.isArray(parsed) ? { files: parsed, terms: [] } : (parsed as { files?: unknown; terms?: unknown })
+      return { paths: strings(files, 8).map((path) => path.replace(/^\.\//, '')), terms: strings(terms, 6).filter((term) => term.length <= 60) }
+    } catch {
+      // not JSON in this shape
+    }
   }
-  return { paths: Array.isArray(parsed) ? parsed.filter((p): p is string => typeof p === 'string').slice(0, 8) : [], by }
+  return { paths: [], terms: [] }
 }
 
 /**

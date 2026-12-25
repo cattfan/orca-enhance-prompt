@@ -2,7 +2,8 @@
 //   off       nothing
 //   basic     workspace name/branch, target agent
 //   standard  + agent rule files, README digest, stack & commands, repo tree
-//   deep      + git status/log/diff, files relevant to the prompt (paths, grep, snippets)
+//   deep      + git status/log/diff, files relevant to the prompt (paths, grep, excerpts), the
+//             commands of the packages they are in
 //   max       + AI-picked files from the tree, recent output of the agent terminal, and (Privacy
 //             "Read other agents' sessions", off by default) the other agents and their sessions
 import type { OrcaWorkerApi } from 'orca/worker'
@@ -23,11 +24,12 @@ import {
   readCapabilityBody,
   type ScopedRule
 } from './ecosystem.ts'
-import { compileExcludes, isAgentConfig, isBinaryPath, isExcluded, isPersonalNotes, isSensitive, readText, snippet, treeSummary, walkAgentDirs, walkFiles } from './files.ts'
-import { changedPaths, gitDiff, gitFiles, gitGrep, gitGrepCount, gitLog, gitStatus, isGitRepo, statusLinePaths } from './git.ts'
+import { compileExcludes, isAgentConfig, isBinaryPath, isExcluded, isPersonalNotes, isSensitive, readText, treeSummary, walkAgentDirs, walkFiles } from './files.ts'
+import { changedPaths, gitDiff, gitFiles, gitGrepCount, gitGrepDeclared, gitLog, gitStatus, isGitRepo, statusLinePaths } from './git.ts'
 import { readProjectRules } from './instructions.ts'
-import { contentScores, scoreFiles, weightedKeywords } from './relevance.ts'
-import { detectStack } from './stack.ts'
+import { excerpt } from './excerpt.ts'
+import { contentScores, pickerList, scoreFiles, testsOf, weightedKeywords, type Keyword } from './relevance.ts'
+import { detectStack, isPackageLock, packagesOf, packageStack } from './stack.ts'
 import { agentsSummary, MAX_SESSIONS, otherAgents, readSession, SESSION_LINES, type RunWorkspace } from './agents.ts'
 import { redactCode, redactFile, redactSecrets } from './secrets.ts'
 import { agentActivity, savedFiles } from './activity.ts'
@@ -64,8 +66,11 @@ export type GatherOptions = {
   exclude: Set<string>
   extraFiles: string[]
   excludePatterns: string
-  /** Max level: asks a model to pick files from the tree. `by` names the model that picked them, for the step's line. */
-  pickFiles?: (tree: string[], prompt: string) => Promise<string[] | { paths: string[]; by?: string }>
+  /**
+   * Max level: asks a model to pick files from the list. `terms` are names it would search the code
+   * for (the search runs again with them), `by` names the model that answered, for the step's line.
+   */
+  pickFiles?: (tree: string[], prompt: string) => Promise<string[] | { paths: string[]; terms?: string[]; by?: string }>
   /** Privacy switches: no git commands, no terminal output. */
   allowGit?: boolean
   allowTerminal?: boolean
@@ -295,6 +300,8 @@ export type StaticParts = {
   /** How it was read: whether git might run, and the "Exclude patterns", which no path in it matches. */
   readWith: { git: boolean; patterns: string }
   files: string[]
+  /** Lock files, also those the patterns hold back: only asked whether they are there (`detectStack`). */
+  locks: string[]
   isGit: boolean
   items: ContextItem[]
   capabilities: ProjectCapability[]
@@ -374,6 +381,7 @@ export async function staticParts(
     at: Date.now(),
     readWith: { git: allowGit, patterns: excludePatterns },
     files,
+    locks: listed.filter(isPackageLock),
     isGit,
     items,
     capabilities,
@@ -599,30 +607,33 @@ async function dynamicParts(
 
   stopIfCancelled(signal)
   step('search', 'running')
-  const weighted = weightedKeywords(options.prompt)
-  const keywords = weighted.map((entry) => entry.word)
-  const grepTargets = weighted.filter((entry) => entry.word.length >= 4).slice(0, 8)
-  const grepWords = grepTargets.map((entry) => entry.word)
-  // Each word searched is a share of the step; ranking the files is the last tenth.
-  let searched = 0
-  const perWord = parts.isGit
-    ? await Promise.all(
-        grepWords.map((word) =>
-          gitGrepCount(root, word, signal).then((counts) => {
-            searched++
-            step('search', 'running', undefined, (searched / grepWords.length) * 0.9)
-            return counts
-          })
-        )
-      )
-    : []
-  stopIfCancelled(signal)
-  const content = contentScores(perWord, files.length, grepTargets.map((entry) => entry.weight))
+  let words: Keyword[] = weightedKeywords(options.prompt)
+  /** Each word searched for so far: the files it is in, and those that declare a name with it. */
+  const searched: { weight: number; counts: Map<string, number>; declared: Map<string, number> }[] = []
+  const search = async (targets: Keyword[], onProgress: (fraction: number) => void = () => undefined) => {
+    if (!parts.isGit || targets.length === 0) return
+    let finished = 0
+    const counted = <T>(read: Promise<T>): Promise<T> => read.then((value) => (onProgress(++finished / (targets.length + 1)), value))
+    const [declared, ...counts] = await Promise.all([
+      counted(gitGrepDeclared(root, targets.map((entry) => entry.word), signal)),
+      ...targets.map((entry) => counted(gitGrepCount(root, entry.word, signal)))
+    ])
+    targets.forEach((entry, index) => searched.push({ weight: entry.weight, counts: counts[index], declared: declared[index] }))
+  }
   const mentionsTests = /\btest|spec|kiểm thử/i.test(options.prompt)
-  const scored = scoreFiles(files, weighted, content, changed, mentionsTests)
-  const picked: { path: string; hits: number[]; why: Message }[] = scored
-    .slice(0, RELEVANT_FILES[options.level])
-    .map((entry) => ({ path: entry.path, hits: [], why: msg('why.keyword') }))
+  const rank = () => {
+    const weights = searched.map((entry) => entry.weight)
+    const content = contentScores(searched.map((entry) => entry.counts), files.length, weights)
+    const declared = contentScores(searched.map((entry) => entry.declared), files.length, weights)
+    return scoreFiles(files, words, content, changed, mentionsTests, declared)
+  }
+  type Picked = { path: string; why: Message }
+  const best = (list: { path: string }[]): Picked[] => list.slice(0, RELEVANT_FILES[options.level]).map(({ path }) => ({ path, why: msg('why.keyword') }))
+  // Each word searched is a share of the step; ranking the files is the last tenth.
+  await search(words.filter((entry) => entry.word.length >= 4).slice(0, 8), (fraction) => step('search', 'running', undefined, fraction * 0.9))
+  stopIfCancelled(signal)
+  const scored = rank()
+  let picked = best(scored)
 
   step('search', 'done', String(picked.length))
   // The picker reads the names of the project's files, which is what the tree item shows. With
@@ -637,14 +648,22 @@ async function dynamicParts(
   if (options.level === 'max' && pickFiles) {
     step('pick', 'running')
     try {
-      const shortlist = [...new Set([...scored.slice(0, 150).map((s) => s.path), ...files])].slice(0, 600)
-      const answer = await pickFiles(shortlist, options.prompt)
+      const answer = await pickFiles(pickerList(scored.map((entry) => entry.path), files), options.prompt)
       const chosen = Array.isArray(answer) ? answer : answer.paths
-      for (const path of chosen.filter((p) => files.includes(p)).slice(0, 8)) {
-        if (!picked.some((entry) => entry.path === path)) {
-          picked.push({ path, hits: [], why: msg('why.ai') })
-        }
+      // The names the model would look for are searched too: a request in the person's own language
+      // shares few words with the code. The files the search found are ranked again with them.
+      const known = new Set(words.map((entry) => entry.word))
+      const terms = weightedKeywords((Array.isArray(answer) ? [] : (answer.terms ?? [])).join('\n'), 6).filter((entry) => entry.word.length >= 4 && !known.has(entry.word))
+      if (terms.length > 0) {
+        await search(terms)
+        stopIfCancelled(signal)
+        words = [...words, ...terms]
+        picked = best(rank())
       }
+      // The model's choice comes first: measured on past commits, it holds more of the right files than
+      // the search's best, and the end of the list is what a full context cuts off.
+      const first = [...new Set(chosen)].filter((path) => files.includes(path)).slice(0, 8)
+      picked = [...first.map((path) => picked.find((entry) => entry.path === path) ?? { path, why: msg('why.ai') }), ...picked.filter((entry) => !first.includes(entry.path))]
       // The step's line names the model that got the prompt and the file list, when the caller
       // says which it was (`by`); else how many files are chosen now.
       step('pick', 'done', (Array.isArray(answer) ? undefined : answer.by) || String(picked.length))
@@ -655,11 +674,13 @@ async function dynamicParts(
     }
   }
 
-  // Line numbers of the keywords inside the chosen files, for focused snippets.
+  // In a monorepo the commands that check a change are those of the package it is in, not the root's.
   stopIfCancelled(signal)
-  const lines = parts.isGit ? await gitGrep(root, grepWords, picked.map((entry) => entry.path), undefined, signal) : new Map<string, number[]>()
-  stopIfCancelled(signal)
-  for (const entry of picked) entry.hits = lines.get(entry.path) ?? []
+  for (const folder of packagesOf(picked.slice(0, 3).map((entry) => entry.path), parts.files).slice(0, 2)) {
+    if (options.exclude.has(`stack:${folder}`)) continue
+    const stack = await packageStack(root, folder, parts.files, parts.locks)
+    if (stack) out.push(item(`stack:${folder}`, 'stack', msg('label.package', { path: folder }), stack.length > 1500 ? `${stack.slice(0, stack.lastIndexOf('\n', 1500))}\n…` : stack))
+  }
 
   const perFile = options.level === 'max' ? 1800 : 1400
   for (const entry of picked) {
@@ -671,7 +692,9 @@ async function dynamicParts(
     // names of its values as well. Before the lines are picked and cut to width: a key the cut
     // would split is not recognised (a masked value keeps its line breaks, so the line numbers
     // still hold).
-    out.push(item(`file:${entry.path}`, 'file', raw(entry.path), snippet(redactFile(entry.path, text), entry.hits, perFile), entry.why))
+    const quoted = excerpt(redactFile(entry.path, text), words, perFile)
+    const tests = testsOf(entry.path, parts.files)
+    out.push(item(`file:${entry.path}`, 'file', raw(entry.path), tests.length > 0 ? `(tests: ${tests.join(', ')})\n${quoted}` : quoted, entry.why))
   }
   // Path-scoped modular rules (`.claude/rules/`, `.cursor/rules/`, `.github/instructions/`) matching active files.
   const activeFiles = [...new Set([...picked.map((entry) => entry.path), ...changed])]
@@ -679,7 +702,7 @@ async function dynamicParts(
     if (options.exclude.has(`rules:${rule.path}`)) continue
     out.push(item(`rules:${rule.path}`, 'rules', raw(rule.path), rule.content, msg('why.scoped_rule')))
   }
-  if (keywords.length > 0 && picked.length === 0) {
+  if (words.length > 0 && picked.length === 0) {
     notes.push(msg('note.no_files'))
   }
   return out
