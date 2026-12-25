@@ -83,12 +83,13 @@ import {
   setRoles,
   setSendAfterEnhance,
   setSetting,
+  setUpDetected,
   switchModel,
   testProfile,
   toggleProfile,
   useCapability
 } from '../../src/panel/actions.ts'
-import { AUTO_MODE_HINTS, cliName, DISCLOSURES, FEEDBACK_EVERY_DAYS, hookChoice, hookModels, KEY_LABEL, maxTokenChoices, modelOptions, newRuleLabel, unknownProjectNote, PERSONAL_SKILLS_ROW, PROJECT_LIST_HINT, PRIVACY_GROUPS, PRIVACY_ROWS, rulesConfig, rulesHere, ruleScopeLabel, SEND_AFTER_ROW, switchRow, TOOLKIT_LABELS } from '../../src/panel/view.ts'
+import { addsInOnePress, AUTO_MODE_HINTS, cliName, DISCLOSURES, FEEDBACK_EVERY_DAYS, hookChoice, hookModels, KEY_LABEL, maxTokenChoices, modelOptions, newRuleLabel, plainHttpNote, unknownProjectNote, PERSONAL_SKILLS_ROW, PROJECT_LIST_HINT, PRIVACY_GROUPS, PRIVACY_ROWS, rulesConfig, rulesHere, ruleScopeLabel, SEND_AFTER_ROW, switchRow, TOOLKIT_LABELS } from '../../src/panel/view.ts'
 import { NEEDS_CONSENT, OTHER_AGENTS_LIMITS } from '../../src/privacy.ts'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Alert, AlertDescription, AlertTitle } from '@/components/reui/alert'
@@ -259,14 +260,18 @@ function FormModelPicker({ current }: { current: Form }) {
 function ProfileForm() {
   const current = read(form)
   const view = read(models)
+  // Set up on a CLI found at the bottom of the tab opens this form higher up: bring it into view.
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => box.current?.scrollIntoView({ block: 'nearest' }), [])
   if (!current || !view) return null
   const cli = current.provider === 'cli'
   const editing = Boolean(current.id)
   const preset = presetById(current.preset)
   const keyHint = editing ? t('Leave empty to keep the saved key') : preset.env ? t('Or set {env}', { env: preset.env }) : t('Not needed for local servers')
-  const invalid = !current.name.trim() || (cli ? current.preset === 'custom-cli' && !current.command?.trim() : !(current.baseUrl.trim() || preset.baseUrl))
+  const httpNote = cli ? null : plainHttpNote(current.baseUrl || preset.baseUrl)
+  const invalid = !current.name.trim() || (cli ? current.preset === 'custom-cli' && !current.command?.trim() : !(current.baseUrl.trim() || preset.baseUrl) || Boolean(httpNote?.refused))
   return (
-    <div className="border-primary/40 flex flex-col gap-2 rounded-lg border p-3">
+    <div ref={box} className="border-primary/40 flex flex-col gap-2 rounded-lg border p-3">
       <p className="text-sm font-semibold">{editing ? t('Edit {name}', { name: current.name }) : t('Add a model')}</p>
       <Field label={t('Preset')}>
         <Pick label={t('Preset')} value={current.preset} options={view.presets.map((entry) => ({ value: entry.id, label: entry.label }))} onChange={applyPreset} />

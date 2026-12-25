@@ -13,6 +13,7 @@ import { ESTIMATED_STEPS, stepPercent, type Step } from '../progress.ts'
 import type { PrivacyKey } from '../privacy.ts'
 import type { CapabilityKind, ProjectCapability } from '../protocol.ts'
 import type { Message } from '../messages.ts'
+import { isOwnNetworkUrl, isThisMachineUrl } from '../addresses.ts'
 import { type Catalog, type FeedbackAsk, type LastRun, type Run, type Target, catalogs, contextShown, defaults, enabledProfiles, effectiveLevel, effectiveStyle, files, lastRun, modelChoice, models, outputChoice, pickedTrigger, profileChoice, projectName, result, rulesState, sendNote, structureChoice, say, workspaceChoices, workspaceName } from './state.ts'
 
 /**
@@ -588,6 +589,24 @@ export function unknownProjectNote(): string | null {
   const name = read(workspaceName)
   if (name === null || read(projectName) !== null || read(workspaceChoices).length > 0) return null
   return t("Orca does not say which project {name} is, so no project's own rules are followed here and a rule you add is for every project.", { name })
+}
+
+/**
+ * What the model form says under an API's address that is plain http, as a run checks it
+ * (`endpointUrl`): refused when it is neither this machine nor the person's own network, and
+ * unencrypted on the way when it is on that network but not this machine. Null for https, this
+ * machine, or a text that is not an address yet.
+ */
+export function plainHttpNote(baseUrl: string): { text: string; refused: boolean } | null {
+  let url: URL
+  try {
+    url = new URL(baseUrl.trim())
+  } catch {
+    return null
+  }
+  if (url.protocol !== 'http:' || isThisMachineUrl(url.href)) return null
+  if (!isOwnNetworkUrl(url.href)) return { text: t('The API base URL must use https (http is allowed only for this machine and your own network).'), refused: true }
+  return { text: t('Plain http: what goes to this address (the prompt, its context, a key) crosses your network unencrypted.'), refused: false }
 }
 
 /** "By style" plus every built-in and saved structure. */

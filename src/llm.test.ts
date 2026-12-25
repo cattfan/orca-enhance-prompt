@@ -1,7 +1,10 @@
 // What a model is sent, and what happens to an answer that stopped at the token limit.
 import { afterEach, assert, mockHost, mountWorker, test } from 'orca/testing'
 import { parseHistory } from './history.ts'
+import { isOwnNetworkHost, isThisMachineHost } from './addresses.ts'
 import { complete, LlmError, tokenLimitField, type LlmConfig } from './llm.ts'
+import { needsKey } from './models.ts'
+import { plainHttpNote } from './panel/view.ts'
 import { DEFAULT_MAX_TOKENS, normalizeProfile } from './presets.ts'
 import * as main from './worker.ts'
 
@@ -45,6 +48,59 @@ test('no sampling parameter is sent to any model: current ones refuse a request 
   assert.equal(tokenLimitField('https://api.openai.com/v1'), 'max_completion_tokens')
   assert.equal(tokenLimitField('https://openrouter.ai/api/v1'), 'max_tokens')
   assert.equal(tokenLimitField('not a url'), 'max_tokens')
+})
+
+test('plain http goes to this machine and to the person\'s own network, never further; a server there needs no key (issue #9)', async () => {
+  const sent = answering(() => ({ choices: [{ finish_reason: 'stop', message: { content: 'ok' } }] }))
+  const own = [
+    'http://192.168.1.50:11434/v1',
+    'http://10.0.0.7/v1',
+    'http://172.20.3.4:1234/v1',
+    'http://100.101.102.103:11434/v1',
+    'http://169.254.10.1/v1',
+    'http://[fd12:3456::1]:11434/v1',
+    'http://[fe80::1]/v1',
+    'http://[::ffff:192.168.1.5]/v1',
+    'http://127.0.0.2:11434/v1',
+    'http://gpu-box:11434/v1',
+    'http://ollama.local/v1',
+    'http://ai.home.arpa/v1',
+    'http://studio.lan:1234/v1',
+    'http://box.tail1234.ts.net/v1'
+  ]
+  for (const baseUrl of own) assert.equal(await complete({ ...ollama, baseUrl }, 's', 'u'), 'ok', baseUrl)
+  assert.deepEqual(sent.map(({ url }) => new URL(url).pathname.endsWith('/chat/completions')), own.map(() => true))
+
+  const outside = [
+    'http://example.com/v1',
+    'http://8.8.8.8/v1',
+    'http://172.32.0.1/v1',
+    'http://192.169.1.1/v1',
+    'http://100.128.0.1/v1',
+    'http://[2001:db8::1]/v1',
+    'http://localhost.example.com/v1',
+    'http://studio.lan.example.com/v1'
+  ]
+  for (const baseUrl of outside) {
+    const error = await complete({ ...openai, baseUrl }, 's', 'u').catch((caught: unknown) => caught)
+    assert.ok(error instanceof LlmError && error.message === 'The API base URL must use https (http is allowed only for this machine and your own network).', baseUrl)
+  }
+  assert.equal(sent.length, own.length)
+  assert.equal(await complete({ ...openai, baseUrl: 'https://llm.example.com/v1' }, 's', 'u'), 'ok')
+
+  // A key is asked for only outside: Ollama on a home server runs with none, as on localhost.
+  const profile = { id: 'o', name: 'Ollama', preset: 'custom', provider: 'openai', model: 'qwen', maxTokens: 2000, enabled: true, command: '', args: '' } as const
+  assert.equal(needsKey({ ...profile, baseUrl: 'http://192.168.1.50:11434/v1' }), false)
+  assert.equal(needsKey({ ...profile, baseUrl: 'https://llm.example.com/v1' }), true)
+  assert.equal(isThisMachineHost('[::1]'), true)
+  assert.equal(isOwnNetworkHost('192.168.1.50'), true)
+  assert.equal(isThisMachineHost('192.168.1.50'), false)
+  assert.equal(isOwnNetworkHost(''), false)
+
+  // The model form says it before Save: refused outside, unencrypted on the network, nothing for this machine or https.
+  assert.deepEqual(plainHttpNote('http://example.com/v1'), { text: 'The API base URL must use https (http is allowed only for this machine and your own network).', refused: true })
+  assert.deepEqual(plainHttpNote(' http://192.168.1.50:11434/v1 '), { text: 'Plain http: what goes to this address (the prompt, its context, a key) crosses your network unencrypted.', refused: false })
+  for (const quiet of ['http://localhost:11434/v1', 'http://127.0.0.1:1234/v1', 'https://api.openai.com/v1', 'https://192.168.1.50/v1', '', 'http://']) assert.equal(plainHttpNote(quiet), null, quiet)
 })
 
 test('an answer cut off at the token limit is an error naming the model and the limit, never a half-written prompt', async () => {

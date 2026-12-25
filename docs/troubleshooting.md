@@ -55,6 +55,14 @@ The model took longer than the run could wait. A run in the panel may take up to
 
 The answer stopped at the model's **Max tokens**. Models that think before they answer use part of that limit for thinking. Open the model in the **Models** tab (⋮ → **Edit**) and raise **Max tokens**; models added before 2.5.4 were created with 2,000, new ones get 8,000.
 
+## "The API base URL must use https"
+
+The address of an API model is plain `http` and points outside this machine and your own network.
+A server on your network (Ollama or LM Studio on a home server, `http://192.168.1.50:11434/v1`) is
+allowed, also by a name without a dot or under `.local`, `.lan`, `.home.arpa`, `.internal` or
+`.ts.net`. A name of your own under a public domain is not told apart from a server on the internet:
+use its address, or https. See [Models](models.md).
+
 ## The model list is empty or old
 
 - API presets need a key before they can list models: paste it in the form, or save it and reopen.

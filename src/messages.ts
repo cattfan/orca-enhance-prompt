@@ -69,7 +69,7 @@ export const MESSAGES = {
   // panel puts the words of the model's card there ("key saved"; src/panel/view.ts, testAnswer).
   'result.test_ok': '{name} · {model} answered ({key}).',
   'error.bad_url': 'Invalid API base URL: {url}',
-  'error.https_only': 'The API base URL must use https (http is allowed only for localhost).',
+  'error.https_only': 'The API base URL must use https (http is allowed only for this machine and your own network).',
   'error.key_in_url': 'Put the API key in the Models tab, not in the URL.',
   'error.timeout': 'The request was cancelled or timed out.',
   'error.model_timeout': '{model} did not answer within {seconds} s.',

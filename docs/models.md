@@ -43,7 +43,7 @@ Click **Add model** and pick a preset:
 | Custom | any OpenAI-compatible or Anthropic-style endpoint | optional |
 
 - Keys you paste are stored in Orca's encrypted secrets and never shown again. Leave the field empty and the environment variable in the table is used instead.
-- Endpoints must use `https`, except `http://localhost` for local servers.
+- Endpoints must use `https`, except plain `http` to this machine (`localhost`) or to a machine on your own network: a private address (`192.168.x.x`, `10.x.x.x`, `172.16.x.x` to `172.31.x.x`, Tailscale's `100.64.x.x` to `100.127.x.x`, IPv6 `fd…` and `fe80…`), a name without a dot (`gpu-box`), or a name under `.local`, `.lan`, `.home.arpa`, `.internal` or `.ts.net`. A server there needs no key, as one on `localhost` does. Under a plain `http` address on your network the Models tab says that what goes there crosses the network unencrypted.
 - If you have no saved models, the plugin uses any of those environment variables it finds, and the Models tab says so.
 - **Max tokens** is the most one answer may take: 8,000 for a model you add now. Current models think before they answer, and that thinking counts too. When an answer stops at the limit, the panel says so (and fallback moves on) instead of showing half a prompt; raise the limit for that model then.
 - The plugin sends no sampling settings such as temperature: current models refuse a request that sets them.

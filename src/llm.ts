@@ -1,6 +1,7 @@
 // Minimal clients for OpenAI-compatible /chat/completions and Anthropic /v1/messages.
 // Uses the worker's global fetch; the prompt goes only to the endpoint the person configured.
 
+import { isOwnNetworkUrl } from './addresses.ts'
 import { english, msg, raw, type Message } from './messages.ts'
 import type { Provider } from './presets.ts'
 
@@ -64,19 +65,18 @@ export function isTransient(error: unknown): boolean {
   return error.status !== undefined && (error.status >= 500 || error.status === 408)
 }
 
-/** Whether a base URL points at this machine, where a key is usually not needed (Ollama, LM Studio). */
+/**
+ * Whether a base URL points at this machine or at one on the person's own network (`isOwnNetworkUrl`),
+ * where a server usually needs no key (Ollama, LM Studio) and plain http is allowed.
+ */
 export function isLocalUrl(url: string): boolean {
-  try {
-    const host = new URL(url).hostname
-    return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]'
-  } catch {
-    return false
-  }
+  return isOwnNetworkUrl(url)
 }
 
 /**
  * Validates the person's configured base URL and returns the endpoint URL. Only https is allowed,
- * or plain http to this machine (Ollama, LM Studio); credentials in the URL are refused.
+ * or plain http to this machine or the person's own network (Ollama, LM Studio on a home server);
+ * credentials in the URL are refused.
  */
 export function endpointUrl(base: string, path: '/chat/completions' | '/v1/messages'): URL {
   let url: URL
