@@ -7,10 +7,10 @@ import { ES, resolveLanguage, translate, VI, ZH, type UiLanguage } from './i18n-
 export { resolveLanguage, translate, type UiLanguage }
 /**
  * The picker's choices: the values of the `uiLanguage` setting, since Orca saves no value its enum
- * does not list. Spanish comes with Auto, when Orca runs in Spanish; it joins the picker when the
- * setting lists it, a changed setting being one every user must approve again (AGENTS.md).
+ * does not list. A new language joins both in one release, a changed setting being one every user
+ * must approve again (AGENTS.md).
  */
-export const UI_LANGUAGES = ['auto', 'en', 'vi', 'zh'] as const
+export const UI_LANGUAGES = ['auto', 'en', 'vi', 'zh', 'es'] as const
 
 /** The `uiLanguage` setting: 'auto' follows Orca's own language. */
 export const uiLanguageSetting = atom<string>('uiLanguage', 'auto')

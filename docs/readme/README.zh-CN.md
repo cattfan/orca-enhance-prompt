@@ -90,7 +90,7 @@ OpenAI、Anthropic、OpenRouter、Gemini、Groq、DeepSeek、Mistral、Ollama、
 
 ### English、Tiếng Việt、中文、Español
 
-面板跟随 Orca 的语言或你的选择（Orca 使用西班牙语时显示 Español）。优化结果可以与需求同语言，也可以按次选择英文、越南语或中文。
+面板跟随 Orca 的语言或你的选择。优化结果可以与需求同语言，也可以按次选择英文、越南语或中文。
 
 [文档 →](../settings.md#language)
 

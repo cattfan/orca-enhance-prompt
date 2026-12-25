@@ -90,7 +90,7 @@ OpenAI, Anthropic, OpenRouter, Gemini, Groq, DeepSeek, Mistral, Ollama, LM Studi
 
 ### English, Tiếng Việt, 中文, Español
 
-Panel theo ngôn ngữ của Orca hoặc theo lựa chọn của bạn (Español khi Orca chạy tiếng Tây Ban Nha). Prompt đầu ra có thể cùng ngôn ngữ với yêu cầu, hoặc tiếng Anh, Việt, Trung, chọn riêng cho từng lần.
+Panel theo ngôn ngữ của Orca hoặc theo lựa chọn của bạn. Prompt đầu ra có thể cùng ngôn ngữ với yêu cầu, hoặc tiếng Anh, Việt, Trung, chọn riêng cho từng lần.
 
 [Hướng dẫn →](../settings.md#language)
 

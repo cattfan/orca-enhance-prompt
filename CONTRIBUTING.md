@@ -31,8 +31,9 @@ model to follow:
 
 `src/i18n.test.tsx` fails on a missing entry or a lost placeholder. A new language shows when Orca
 itself runs in it (the panel's language is Auto by default). The language menu lists it once the
-`uiLanguage` setting in `orca-plugin.json` does: changing that setting makes every user approve the
-update again, so the maintainer adds it with a release that changes the manifest anyway. Leave
+`uiLanguage` setting in `orca-plugin.json` and `UI_LANGUAGES` in `src/i18n.ts` do: changing that
+setting makes every user approve the update again, so the maintainer adds it with a release that
+changes the manifest anyway (as Spanish was, with 3.0.0). Leave
 `orca-plugin.json` as it is in your pull request.
 
 The translated READMEs (`docs/readme/README.vi.md` and `README.zh-CN.md`) are shorter than

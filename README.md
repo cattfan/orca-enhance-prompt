@@ -92,7 +92,7 @@ Add OpenAI, Anthropic, OpenRouter, Gemini, Groq, DeepSeek, Mistral, Ollama, LM S
 
 ### English, Tiếng Việt, 中文, Español
 
-The panel follows Orca's language or your pick (Español when Orca runs in Spanish). The enhanced prompt can be written in the language of your request, or in English, Vietnamese or Chinese, per prompt.
+The panel follows Orca's language or your pick. The enhanced prompt can be written in the language of your request, or in English, Vietnamese or Chinese, per prompt.
 
 [Docs →](docs/settings.md#language)
 

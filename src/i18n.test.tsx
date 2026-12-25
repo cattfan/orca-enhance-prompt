@@ -179,8 +179,7 @@ test('each language calls one thing by one name: the word its released texts alr
 
 test('the worker has its own words in every language the dictionaries have: none falls back to the English ones', async () => {
   const tooltips: Record<string, string> = {}
-  // With "Auto" the worker speaks the language Orca runs in, which a panel told it. It is the one
-  // way to Spanish: the language menu does not offer it, and the setting cannot hold it.
+  // With "Auto" the worker speaks the language Orca runs in, which a panel told it.
   for (const [language, locale] of Object.entries({ en: 'en-US', es: 'es-ES', vi: 'vi-VN', zh: 'zh-CN' })) {
     const host = mockHost({ settings: { uiLanguage: 'auto' }, storage: { [main.LOCALE_KEY]: locale }, results: { 'statusBar.update': { ok: true } } })
     const worker = await mountWorker(main, { host })
