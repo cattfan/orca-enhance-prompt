@@ -105,6 +105,7 @@ import {
 } from '../../src/panel/actions.ts'
 import {
   activeLead,
+  addsInOnePress,
   CAPABILITY_KIND_LABELS,
   compactChars,
   contextKind,
@@ -1288,7 +1289,7 @@ export function EnhanceSection({ refresh }: { refresh: () => void }) {
   const warning = modelWarning()
   // With no model yet, an agent CLI found on this machine is one press away: it runs on the
   // subscription the person already has, with no key to paste.
-  const found = warning === 'no-model' ? read(detected).filter((entry) => !entry.added) : []
+  const found = warning === 'no-model' ? read(detected).filter((entry) => !entry.added && addsInOnePress(entry)) : []
   return (
     <div className="flex flex-col gap-2.5">
       <WorkspacePicker />
@@ -1307,7 +1308,7 @@ export function EnhanceSection({ refresh }: { refresh: () => void }) {
                 <span>{t('Found on this machine. It uses your subscription: no API key needed.')}</span>
                 <span className="flex flex-wrap gap-1.5">
                   {found.map((entry) => (
-                    <Button key={entry.preset} size="sm" onClick={() => void addDetected(entry.preset, entry.path)}>
+                    <Button key={entry.path} size="sm" onClick={() => void addDetected(entry.preset, entry.path)}>
                       {t('Use {name}', { name: entry.label.replace(/ \(.*\)$/, '') })}
                     </Button>
                   ))}

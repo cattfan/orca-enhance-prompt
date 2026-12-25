@@ -166,7 +166,7 @@ to** menu under **Copy** still lets you choose it. **Send right after
 enhancing** cannot send there either: the prompt is enhanced, held back, and the note says why
 (**Not sent by itself. Orca does not let plugins type into its chat. …**).
 
-**First time, no model yet?** When Claude Code, Codex or Gemini CLI is installed, the Enhance tab
+**First time, no model yet?** When Claude Code, Codex, Gemini CLI, Antigravity CLI or OMP is installed, the Enhance tab
 offers it right under the box (**Use Claude Code**): one press, and it runs on the subscription you
 already have.
 
@@ -255,7 +255,8 @@ More in [Rules and prompt structures](rules-and-fixes.md).
 ![The Models tab: subscription CLIs and API models, in order](assets/guide/7-models.png)
 
 Add a model in the **Models** tab: a subscription CLI found on your machine (Claude Code, Codex,
-Gemini CLI) in one click, or an API with its key. Models are tried top to bottom when one fails (the
+Gemini CLI, Antigravity CLI, OMP) in one click, or an API with its key. The other agents Orca starts
+are found too, and set up as a Custom CLI. Models are tried top to bottom when one fails (the
 **Fallback** switch). Each card has a test button and, under ⋮, edit, move up or down, and delete. See
 [Models](models.md).
 

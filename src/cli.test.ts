@@ -4,7 +4,7 @@ import { after } from 'node:test'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, assert, mockHost, mountWorker, test } from 'orca/testing'
-import { cliArgs, NOT_THE_PROJECT, runCli } from './cli.ts'
+import { AGY_SETTINGS_FILE, agyResult, CLI_BINARIES, cliArgs, cliInput, NOT_THE_PROJECT, OTHER_AGENT_CLIS, runCli } from './cli.ts'
 import * as main from './worker.ts'
 
 // A test that stubs fetch never leaks it into the next one.
@@ -248,4 +248,127 @@ test('a cancelled CLI run leaves no working folder behind', async () => {
   assert.match(basename(folder), /^enhance-prompt-/)
   for (let i = 0; i < 200 && existsSync(folder); i++) await new Promise((resolve) => setTimeout(resolve, 100))
   assert.ok(!existsSync(folder), folder + ' is still there')
+})
+
+
+/** A stand-in started by a program's name, as the real CLI is: a shim that runs a Node script with its arguments. */
+function standIn(name: string, lines: string[]): string {
+  const js = join(dir, name + '.mjs').replace(/\\/g, '/')
+  writeFileSync(js, lines.join('\n'))
+  if (process.platform === 'win32') {
+    const shim = join(dir, name + '.cmd')
+    writeFileSync(shim, '@"' + node + '" "' + js + '" %*\r\n')
+    return shim
+  }
+  const shim = join(dir, name)
+  writeFileSync(shim, '#!/bin/sh\n"' + node + '" "' + js + '" "$@"\n', { mode: 0o755 })
+  return shim
+}
+
+/**
+ * Antigravity CLI as its print mode answers (agy 1.6): stream-json in on stdin, events out on stdout,
+ * the answer in the last `result` event. It says what it was given: one message, its settings.
+ */
+const AGY = [
+  "import { readFileSync } from 'node:fs'",
+  "let input = ''",
+  "process.stdin.on('data', (c) => (input += c))",
+  "process.stdin.on('end', () => {",
+  '  const args = process.argv.slice(2)',
+  '  const at = (flag) => args[args.indexOf(flag) + 1]',
+  "  const settings = JSON.parse(readFileSync(at('--settings'), 'utf8'))",
+  "  const lines = input.split('\\n').filter(Boolean)",
+  '  const message = JSON.parse(lines[0])',
+  "  const say = (event) => process.stdout.write(JSON.stringify(event) + '\\n')",
+  "  say({ event: 'init', conversation_id: 'c1', init: { cwd: process.cwd() } })",
+  "  if (at('--model') === 'signed-out') {",
+  "    say({ event: 'result', result: { status: 'ERROR', response: '', error: 'Please sign in again' } })",
+  "    process.exit(1)",
+  '  }',
+  "  if (at('--model') === 'quiet-error') return say({ event: 'result', result: { status: 'ERROR', response: '', error: 'quota exhausted' } })",
+  "  const request = /<request>\\n([\\s\\S]*?)\\n<\\/request>/.exec(message.message.content)?.[1] ?? '?'",
+  "  const denied = ['command(*)', 'unsandboxed(*)', 'read_file(*)', 'write_file(*)', 'read_url(*)', 'execute_url(*)', 'download_url(*)', 'mcp(*)']",
+  '  const facts = [',
+  "    lines.length === 1 && message.event === 'user' ? 'one message' : 'not one message',",
+  "    at('--input-format') === 'stream-json' && at('--output-format') === 'stream-json' ? 'stream-json' : 'text',",
+  "    settings.disableSlashCommands === true ? 'no slash commands' : 'slash commands',",
+  "    denied.every((rule) => settings.permissions.deny.includes(rule)) && settings.permissions.allow.length === 0 && settings.permissions.ask.length === 0 && settings.toolPermission === 'strict' && settings.allowNonWorkspaceAccess === false ? 'every tool denied' : 'a tool allowed',",
+  "    message.message.content.includes('<instructions>') ? 'with instructions' : 'no instructions'",
+  '  ]',
+  "  say({ event: 'step_update', step_update: { step_type: 'agent_response', text_delta: 'Rewr' } })",
+  "  say({ event: 'result', result: { status: 'SUCCESS', response: 'Rewritten: ' + request + ' [' + facts.join(', ') + ']\\n' } })",
+  '})'
+]
+
+test('Antigravity CLI gets the prompt as one stream-json message, with every tool denied, and answers with its result', async () => {
+  const agy = standIn('agy', AGY)
+  const out = await runCli({ kind: 'antigravity', command: agy, model: '', customArgs: '' }, 'SYSTEM', '<request>\nfix login\n</request>')
+  assert.equal(out, 'Rewritten: fix login [one message, stream-json, no slash commands, every tool denied, with instructions]')
+  // The error is the one its result names, not the JSON it printed; a sign-in says how to fix it.
+  await assert.rejects(
+    runCli({ kind: 'antigravity', command: agy, model: 'signed-out', customArgs: '' }, 's', '<request>\nx\n</request>'),
+    /antigravity exited with 1: Please sign in again \(run it once in a terminal to sign in\)$/
+  )
+  // An error result with no answer is an error, not "an empty answer".
+  await assert.rejects(runCli({ kind: 'antigravity', command: agy, model: 'quiet-error', customArgs: '' }, 's', '<request>\nx\n</request>'), /quota exhausted/)
+})
+
+test('agyResult reads the last result event and skips what is not an event', () => {
+  const said = ['{"event":"init"}', 'Warning: not JSON', '{"event":"result","result":{"response":"one"}}', '{broken', '{"event":"result","result":{"response":"","error":"two"}}'].join('\n')
+  assert.deepEqual(agyResult(said), { response: '', error: 'two' })
+  assert.equal(agyResult('no events at all'), null)
+})
+
+test('cliArgs: Antigravity and OMP run with their tools off, and pass a model only when one is chosen', () => {
+  const out = join(tmpdir(), 'run', 'last-message.txt')
+  const agy = cliArgs('antigravity', 'gemini-3-pro', out, '')
+  assert.deepEqual(agy.slice(0, 4), ['--input-format', 'stream-json', '--output-format', 'stream-json'])
+  assert.ok(agy.includes('--disable-slash-commands'))
+  // Its settings lie beside the other files of the run, in the run's own folder.
+  assert.equal(agy[agy.indexOf('--settings') + 1], join(tmpdir(), 'run', AGY_SETTINGS_FILE))
+  assert.deepEqual(agy.slice(-2), ['--model', 'gemini-3-pro'])
+  // Its -p takes the prompt from the command line, which is too short for one with context.
+  assert.ok(!agy.includes('-p') && !agy.includes('--print'))
+  const omp = cliArgs('omp', 'opus', out, '')
+  assert.equal(omp[0], '-p')
+  for (const flag of ['--no-session', '--no-tools', '--tools=', '--no-skills', '--no-rules', '--no-context-files', '--no-extensions']) assert.ok(omp.includes(flag), flag)
+  assert.deepEqual(omp.slice(-2), ['--model', 'opus'])
+  assert.equal(cliInput('omp', 'a "b"'), 'a "b"')
+  const line = cliInput('antigravity', 'a\n"b"')
+  assert.ok(line.endsWith('}\n') && line.split('\n').length === 2, 'one line')
+  assert.deepEqual(JSON.parse(line), { event: 'user', message: { content: 'a\n"b"' } })
+})
+
+test("Orca's other agents: each program is named once, and none of them is one that runs one-shot here", () => {
+  const programs = OTHER_AGENT_CLIS.flatMap((cli) => cli.programs)
+  assert.equal(new Set(programs).size, programs.length)
+  for (const program of Object.values(CLI_BINARIES)) assert.ok(!programs.includes(program), program)
+})
+
+test("models.detect offers Antigravity and OMP in one press, and Orca's other agents to set up as a Custom CLI", async () => {
+  const bin = tempDir('agents-bin-')
+  const ext = process.platform === 'win32' ? '.cmd' : ''
+  for (const name of ['agy', 'omp', 'kimi-code', 'cursor-agent', 'opencode']) {
+    writeFileSync(join(bin, name + ext), process.platform === 'win32' ? '@echo off\r\n' : '#!/bin/sh\n', { mode: 0o755 })
+  }
+  const path = (name: string) => join(bin, name + ext)
+  // Cursor was set up before, its program written with the other kind of slash.
+  const cursor = { id: 'cur', name: 'Cursor CLI', preset: 'custom-cli', provider: 'cli', baseUrl: '', model: '', maxTokens: 2000, enabled: true, command: process.platform === 'win32' ? path('cursor-agent').replace(/\\/g, '/') : path('cursor-agent'), args: '-p' }
+  const savedPath = process.env.PATH
+  process.env.PATH = bin
+  try {
+    const worker = await mountWorker(main, { host: mockHost({ storage: { models: { profiles: [cursor] } } }) })
+    const { found } = await worker.request('models.detect')
+    const at = (name: string) => found.find((entry) => entry.path === path(name))
+    assert.deepEqual(at('agy'), { preset: 'antigravity', label: 'Antigravity CLI (Google account)', path: path('agy'), added: false })
+    assert.equal(at('omp')?.preset, 'omp')
+    // Kimi Code by its second program; each agent once, by the first program found.
+    assert.deepEqual(at('kimi-code'), { preset: 'custom-cli', label: 'Kimi Code', path: path('kimi-code'), added: false })
+    assert.equal(found.filter((entry) => entry.label === 'Kimi Code').length, 1)
+    assert.equal(at('cursor-agent')?.added, true)
+    assert.equal(at('opencode')?.preset, 'custom-cli')
+    await worker.deactivate()
+  } finally {
+    process.env.PATH = savedPath
+  }
 })

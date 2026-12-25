@@ -965,6 +965,18 @@ export async function detectClis(): Promise<void> {
   }
 }
 
+/**
+ * One of Orca's other agents, found on this machine: the form opens as a Custom CLI with its name and
+ * program filled in, and the person gives the arguments that run it for one answer.
+ */
+export function setUpDetected(name: string, path: string): void {
+  set(customModel, false)
+  set(form, { name, preset: 'custom-cli', provider: 'cli', baseUrl: '', model: '', maxTokens: DEFAULT_MAX_TOKENS, enabled: true, command: path, args: '', apiKey: '' })
+  set(tab, 'models')
+  const current = read(form)
+  if (current) void loadCatalog('form', formCatalogInput(current))
+}
+
 /** One click: adds a detected subscription CLI as a model with its defaults. */
 export async function addDetected(presetId: string, path: string): Promise<void> {
   if (read(modelsBusy)) return

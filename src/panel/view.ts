@@ -102,6 +102,14 @@ export function writtenBy(info: LastRun): string | null {
  * A command line tool as its model's card names it: the preset's label without its brackets, and
  * "CLI" after it unless the label ends with the word ("Codex CLI", but "Claude Code CLI").
  */
+/**
+ * A CLI found on this machine is added with one press when it has a one-shot mode here; one of
+ * Orca's other agents (a `custom-cli` entry) is set up instead: the form opens with its program.
+ */
+export function addsInOnePress(entry: { preset: string }): boolean {
+  return entry.preset !== 'custom-cli'
+}
+
 export function cliName(label: string): string {
   const tool = label.replace(/ \(.*\)$/, '')
   return /\bCLI$/.test(tool) ? tool : `${tool} CLI`

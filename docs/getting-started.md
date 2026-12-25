@@ -17,7 +17,7 @@ The icons at the top right of the panel switch between **Enhance** (sparkles), *
 
 Open the **Models** tab.
 
-- **You already use Claude Code, Codex or Gemini CLI?** They show up under **Use your subscription, no API key** at the bottom of the tab. Click **Add**, then the test button (plug) on its card. No API key needed. See [Subscription CLIs](models.md#subscription-clis).
+- **You already use Claude Code, Codex, Gemini CLI, Antigravity CLI or OMP?** They show up under **Use your subscription, no API key** at the bottom of the tab. Click **Add**, then the test button (plug) on its card. No API key needed. See [Subscription CLIs](models.md#subscription-clis).
 - **You have an API key?** Click **Add model**, pick a preset (OpenAI, Anthropic, OpenRouter, Groq…), pick the model from the list, paste the key, and **Save**. The key is stored encrypted by Orca.
 
 Add a second model to get [fallback](models.md#fallback): when the first one fails, the next one answers.

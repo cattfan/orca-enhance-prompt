@@ -1,21 +1,78 @@
 // Runs an installed agent CLI in one-shot mode, so the rewrite uses the person's own subscription
-// (Claude Pro/Max via Claude Code, ChatGPT via Codex, Google via Gemini CLI) instead of an API key.
-// Arguments are fixed tokens (plus a validated model name); the prompt always goes over stdin.
+// (Claude Pro/Max via Claude Code, ChatGPT via Codex, Google via Gemini CLI or Antigravity CLI) instead
+// of an API key. Arguments are fixed tokens (plus a validated model name); the prompt always goes over
+// stdin, and every CLI runs with its tools off: it writes the prompt, it never acts on it.
 import { spawn, type ChildProcess } from 'node:child_process'
-import { existsSync } from 'node:fs'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { existsSync, readdirSync } from 'node:fs'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { delimiter, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { LlmError } from './llm.ts'
 import { msg, raw, type Message } from './messages.ts'
 
-export type CliKind = 'claude-code' | 'codex' | 'gemini-cli' | 'custom-cli'
+export type CliKind = 'claude-code' | 'codex' | 'gemini-cli' | 'antigravity' | 'omp' | 'custom-cli'
 
+/** The program of each CLI with a one-shot mode of its own here, by the name Orca finds it by. */
 export const CLI_BINARIES: Record<Exclude<CliKind, 'custom-cli'>, string> = {
   'claude-code': 'claude',
   codex: 'codex',
-  'gemini-cli': 'gemini'
+  'gemini-cli': 'gemini',
+  antigravity: 'agy',
+  omp: 'omp'
 }
+
+/**
+ * The other agent CLIs Orca starts, by the programs it looks for (Orca's `tui-agent-config.ts`:
+ * `detectCmd` and its aliases) and the names their makers give them. Found on this machine, each
+ * is offered as a Custom CLI with its program filled in: nothing here knows how to run it for one
+ * answer with its tools off, so the person gives its arguments. One moves up to `CLI_BINARIES`
+ * only once its one-shot mode is tried, with a check that it cannot write a file.
+ * OpenCode is here too: its `run` goes through a background service that keeps its own
+ * configuration, so the tools stayed on whatever the run asked (tried with OpenCode 1.x).
+ */
+export const OTHER_AGENT_CLIS: readonly { name: string; programs: readonly string[] }[] = [
+  { name: 'OpenCode', programs: ['opencode'] },
+  { name: 'OpenCode 2', programs: ['opencode2'] },
+  { name: 'Qwen Code', programs: ['qwen'] },
+  { name: 'Cursor CLI', programs: ['cursor-agent'] },
+  { name: 'GitHub Copilot CLI', programs: ['copilot'] },
+  { name: 'Kimi Code', programs: ['kimi', 'kimi-code'] },
+  { name: 'Grok Build', programs: ['grok'] },
+  { name: 'Droid', programs: ['droid'] },
+  { name: 'Hermes Agent', programs: ['hermes'] },
+  { name: 'CodeBuddy Code', programs: ['codebuddy', 'cbc'] },
+  { name: 'Qoder CLI', programs: ['qodercli', 'qoder'] },
+  { name: 'Qoder CLI China', programs: ['qoderclicn', 'qodercn'] },
+  { name: 'Kiro', programs: ['kiro-cli'] },
+  { name: 'Auggie', programs: ['auggie'] },
+  { name: 'Amp', programs: ['amp'] },
+  { name: 'Goose CLI', programs: ['goose'] },
+  { name: 'Kilo CLI', programs: ['kilo'] },
+  { name: 'Crush', programs: ['crush'] },
+  { name: 'Cline', programs: ['cline'] },
+  { name: 'Continue', programs: ['cn'] },
+  { name: 'Aider', programs: ['aider'] },
+  { name: 'Devin CLI', programs: ['devin'] },
+  { name: 'MiMo Code', programs: ['mimo'] },
+  { name: 'MiniMax Code', programs: ['mcode'] },
+  { name: 'Pi', programs: ['pi'] },
+  { name: 'Prime Agent', programs: ['prime-agent'] },
+  { name: 'OpenClaude', programs: ['openclaude'] },
+  { name: 'Autohand Code', programs: ['autohand'] },
+  { name: 'Ante', programs: ['ante'] },
+  { name: 'Trae', programs: ['traecli'] },
+  { name: 'Codebuff', programs: ['codebuff'] },
+  { name: 'Freebuff', programs: ['freebuff'] },
+  { name: 'Command Code', programs: ['command-code'] },
+  { name: 'Mistral Vibe', programs: ['vibe', 'mistral-vibe'] },
+  { name: 'Rovo Dev', programs: ['acli'] },
+  { name: 'OpenClaw', programs: ['openclaw'] },
+  { name: 'Muse', programs: ['muse'] },
+  { name: 'ZCode', programs: ['zcode'] },
+  { name: 'DeepSeek Harness', programs: ['dsh'] },
+  { name: 'Jcode', programs: ['jcode'] },
+  { name: 'Reasonix', programs: ['reasonix'] }
+]
 
 const SAFE_TOKEN = /^[\w.:/=@+,-]{1,200}$/
 
@@ -34,25 +91,69 @@ function extraDirs(): string[] {
   if (process.platform === 'win32') {
     const local = process.env.LOCALAPPDATA ?? join(home, 'AppData', 'Local')
     const roaming = process.env.APPDATA ?? join(home, 'AppData', 'Roaming')
-    dirs.push(join(roaming, 'npm'), join(local, 'Programs', 'OpenAI', 'Codex', 'bin'), join(local, 'pnpm'))
+    dirs.push(
+      join(roaming, 'npm'),
+      join(local, 'Programs', 'OpenAI', 'Codex', 'bin'),
+      join(local, 'pnpm'),
+      // Where the installers of Antigravity CLI, OMP and Hermes Agent put their programs.
+      join(local, 'agy', 'bin'),
+      join(local, 'omp'),
+      join(local, 'hermes', 'bin')
+    )
   }
   return dirs
 }
+
+/** The folders a program is looked for in, PATH first. */
+function searchDirs(): string[] {
+  return [...(process.env.PATH ?? '').split(delimiter).filter(Boolean), ...extraDirs()]
+}
+
+const EXTENSIONS = process.platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : ['']
 
 /** Finds an executable by name (or checks an explicit path), PATH first. */
 export function resolveBinary(nameOrPath: string): string | null {
   if (/[/\\]/.test(nameOrPath)) {
     return existsSync(nameOrPath) ? nameOrPath : null
   }
-  const exts = process.platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : ['']
-  const dirs = [...(process.env.PATH ?? '').split(delimiter).filter(Boolean), ...extraDirs()]
-  for (const dir of dirs) {
-    for (const ext of exts) {
+  for (const dir of searchDirs()) {
+    for (const ext of EXTENSIONS) {
       const full = join(dir, nameOrPath + ext)
       if (existsSync(full)) return full
     }
   }
   return null
+}
+
+/**
+ * Finds many programs at once, as `resolveBinary` would find each (the same folders, in the same
+ * order): every folder is listed once instead of asked about every name, so looking for all of
+ * Orca's agents costs a few folder listings.
+ */
+export function findPrograms(names: readonly string[]): Map<string, string> {
+  const fold = (name: string) => (process.platform === 'win32' ? name.toLowerCase() : name)
+  const found = new Map<string, string>()
+  const wanted = new Set(names)
+  for (const dir of searchDirs()) {
+    if (found.size === wanted.size) break
+    let entries: Map<string, string>
+    try {
+      entries = new Map(readdirSync(dir).map((entry) => [fold(entry), entry]))
+    } catch {
+      continue
+    }
+    for (const name of wanted) {
+      if (found.has(name)) continue
+      for (const ext of EXTENSIONS) {
+        const entry = entries.get(fold(name + ext))
+        if (entry) {
+          found.set(name, join(dir, entry))
+          break
+        }
+      }
+    }
+  }
+  return found
 }
 
 export function detectClis(): { kind: Exclude<CliKind, 'custom-cli'>; path: string }[] {
@@ -62,6 +163,15 @@ export function detectClis(): { kind: Exclude<CliKind, 'custom-cli'>; path: stri
     if (path) out.push({ kind, path })
   }
   return out
+}
+
+/** Orca's other agent CLIs found on this machine: each one once, by the first of its programs found. */
+export function detectOtherClis(): { name: string; path: string }[] {
+  const found = findPrograms(OTHER_AGENT_CLIS.flatMap((cli) => cli.programs))
+  return OTHER_AGENT_CLIS.flatMap((cli) => {
+    const path = cli.programs.map((program) => found.get(program)).find(Boolean)
+    return path ? [{ name: cli.name, path }] : []
+  })
 }
 
 const INSTRUCTION = 'Follow the instructions in the input exactly and output only the final prompt.'
@@ -78,7 +188,59 @@ const INSTRUCTION = 'Follow the instructions in the input exactly and output onl
 export const NOT_THE_PROJECT =
   "You are running in an empty temporary folder that is not the user's project. What you know about your own working directory, whether it is a git repository, your platform, your shell or your tools says nothing about that project: never mention it and never rely on it. The agent that receives your prompt works inside the user's project and can read all of it."
 
-/** The arguments for each CLI; `outFile` is where Codex writes its last message. */
+/**
+ * Antigravity CLI's settings for one run (`--settings`, never saved to its own): every action its
+ * tools take is denied (commands, files, the web, MCP), and a request that starts with "/" is not
+ * taken for one of its commands. Tried with agy 1.6: asked to write a file, it could not. Google's
+ * Antigravity terms permit this ("using the Antigravity CLI in headless mode", unmodified, through
+ * its supported interfaces); what they forbid is its sign-in used outside agy, or agy turned into a
+ * model proxy for another agent loop.
+ */
+export const AGY_SETTINGS = {
+  // As Orca runs agy for a commit message with no tools (its source-control-antigravity-policy.ts):
+  // strict tool permission, nothing outside the folder, none of the person's own allow or ask rules.
+  toolPermission: 'strict',
+  allowNonWorkspaceAccess: false,
+  disableSlashCommands: true,
+  permissions: {
+    allow: [],
+    ask: [],
+    deny: ['command(*)', 'unsandboxed(*)', 'read_file(*)', 'write_file(*)', 'read_url(*)', 'execute_url(*)', 'download_url(*)', 'mcp(*)']
+  }
+}
+/** The file in the run's own folder that holds `AGY_SETTINGS`. */
+export const AGY_SETTINGS_FILE = 'agy-settings.json'
+
+/**
+ * What goes on a CLI's stdin. Antigravity's print mode takes its prompt from stdin only as
+ * stream-json (`-p` wants it on the command line, which is too short for a prompt with context):
+ * one message, then the end of stdin ends the run.
+ */
+export function cliInput(kind: CliKind, text: string): string {
+  return kind === 'antigravity' ? `${JSON.stringify({ event: 'user', message: { content: text } })}\n` : text
+}
+
+/** Antigravity's answer: the `result` event of its stream-json output, with its `response` or `error`. */
+export function agyResult(stdout: string): { response: string; error: string } | null {
+  let last: { response: string; error: string } | null = null
+  for (const line of stdout.split('\n')) {
+    const text = line.trim()
+    if (!text.startsWith('{')) continue
+    try {
+      const event = JSON.parse(text) as { event?: unknown; result?: { response?: unknown; error?: unknown } }
+      if (event.event !== 'result' || !event.result || typeof event.result !== 'object') continue
+      last = {
+        response: typeof event.result.response === 'string' ? event.result.response : '',
+        error: typeof event.result.error === 'string' ? event.result.error : ''
+      }
+    } catch {
+      // a line that is not an event
+    }
+  }
+  return last
+}
+
+/** The arguments for each CLI; `outFile` is a file in the run's own folder, where Codex writes its last message. */
 export function cliArgs(kind: CliKind, model: string, outFile: string, customArgs: string, images: readonly string[] = []): string[] {
   const m = model && SAFE_TOKEN.test(model) ? model : ''
   switch (kind) {
@@ -108,6 +270,23 @@ export function cliArgs(kind: CliKind, model: string, outFile: string, customArg
       ]
     case 'gemini-cli':
       return ['-p', INSTRUCTION, ...(m ? ['-m', m] : [])]
+    case 'antigravity':
+      return [
+        '--input-format', 'stream-json',
+        '--output-format', 'stream-json',
+        '--disable-slash-commands',
+        '--settings', join(dirname(outFile), AGY_SETTINGS_FILE),
+        ...(m ? ['--model', m] : [])
+      ]
+    case 'omp':
+      // No tools (`--tools=` names none), no session saved, nothing of its own setup loaded.
+      return [
+        '-p',
+        '--no-session',
+        '--no-tools', '--tools=',
+        '--no-skills', '--no-rules', '--no-context-files', '--no-extensions', '--no-lsp', '--no-title',
+        ...(m ? ['--model', m] : [])
+      ]
     case 'custom-cli':
       return customArgs.split(/\s+/).filter(Boolean).filter((token) => SAFE_TOKEN.test(token))
   }
@@ -146,8 +325,8 @@ export function killTree(child: ChildProcess): void {
 /** Spawn options shared by every CLI call: its own process group off Windows, so killTree reaches all of it. */
 const GROUP = process.platform === 'win32' ? {} : { detached: true }
 
-/** Runs a binary with fixed arguments and returns stdout; null on any failure. For read-only queries. */
-export function readCommand(binary: string, args: string[], timeoutMs = 20_000): Promise<string | null> {
+/** Runs a binary with fixed arguments (in `cwd`, when given) and returns stdout; null on any failure. For read-only queries. */
+export function readCommand(binary: string, args: string[], timeoutMs = 20_000, cwd?: string): Promise<string | null> {
   const isCmd = process.platform === 'win32' && /\.(cmd|bat)$/i.test(binary)
   return new Promise((resolve) => {
     let child
@@ -156,9 +335,10 @@ export function readCommand(binary: string, args: string[], timeoutMs = 20_000):
         ? spawn(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', `"${[cmdQuote(binary), ...args.map(cmdQuote)].join(' ')}"`], {
             windowsHide: true,
             windowsVerbatimArguments: true,
-            stdio: ['ignore', 'pipe', 'ignore']
+            stdio: ['ignore', 'pipe', 'ignore'],
+            cwd
           })
-        : spawn(binary, args, { ...GROUP, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] })
+        : spawn(binary, args, { ...GROUP, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], cwd })
     } catch {
       resolve(null)
       return
@@ -183,6 +363,16 @@ export function readCommand(binary: string, args: string[], timeoutMs = 20_000):
   })
 }
 
+/** A CLI that ended without an answer, from what it said last: a sign-in or a limit is told apart. */
+function exitError(kind: CliKind, code: number | null, said: string): LlmError {
+  const detail = said.trim().split('\n').slice(-3).join(' ').slice(0, 300)
+  const auth = /log ?in|auth|sign in|credential|unauthori[sz]ed|401/i.test(detail)
+  const exited: Message = detail
+    ? msg('error.cli_exit_detail', { kind, code: String(code), detail: raw(detail) })
+    : msg('error.cli_exit', { kind, code: String(code) })
+  return new LlmError(auth ? msg('error.cli_sign_in', { text: exited }) : exited, /limit|quota|429|rate/i.test(detail) ? 'rate_limited' : 'action_failed')
+}
+
 export async function runCli(
   options: { kind: CliKind; command: string; model: string; customArgs: string; images?: readonly string[] },
   system: string,
@@ -201,6 +391,7 @@ export async function runCli(
   const isCmd = process.platform === 'win32' && /\.(cmd|bat)$/i.test(binary)
   const cancelled = () => new LlmError(msg('error.timeout'), 'timeout')
   try {
+    if (options.kind === 'antigravity') await writeFile(join(cwd, AGY_SETTINGS_FILE), JSON.stringify(AGY_SETTINGS))
     const stdout = await new Promise<string>((resolve, reject) => {
       if (signal?.aborted) {
         reject(cancelled())
@@ -240,23 +431,21 @@ export async function runCli(
         } else if (code === 0) {
           resolve(out)
         } else {
-          const detail = (err || out).trim().split('\n').slice(-3).join(' ').slice(0, 300)
-          const auth = /log ?in|auth|sign in|credential|unauthori[sz]ed|401/i.test(detail)
-          const exited: Message = detail
-            ? msg('error.cli_exit_detail', { kind: options.kind, code: String(code), detail: raw(detail) })
-            : msg('error.cli_exit', { kind: options.kind, code: String(code) })
-          reject(
-            new LlmError(
-              auth ? msg('error.cli_sign_in', { text: exited }) : exited,
-              /limit|quota|429|rate/i.test(detail) ? 'rate_limited' : 'action_failed'
-            )
-          )
+          // Antigravity prints its events on stdout: the error is the one its result names.
+          const agy = options.kind === 'antigravity' ? (agyResult(out)?.error ?? '') : ''
+          reject(exitError(options.kind, code, agy || err || out))
         }
       })
       child.stdin.on('error', () => undefined)
-      child.stdin.end(input)
+      child.stdin.end(cliInput(options.kind, input))
     })
-    const text = options.kind === 'codex' ? await readFile(outFile, 'utf8').catch(() => stdout) : stdout
+    let text = stdout
+    if (options.kind === 'codex') text = await readFile(outFile, 'utf8').catch(() => stdout)
+    if (options.kind === 'antigravity') {
+      const result = agyResult(stdout)
+      if (result && !result.response.trim() && result.error) throw exitError(options.kind, 0, result.error)
+      text = result?.response ?? ''
+    }
     const clean = text.replace(/<think>[\s\S]*?<\/think>/g, '').trim()
     if (!clean) throw new LlmError(msg('error.cli_empty', { kind: options.kind }))
     return clean

@@ -326,6 +326,16 @@ test('sends to a terminal with bracketed paste and lists targets', async () => {
   await worker.deactivate()
 })
 
+test('to OMP, which drops the line breaks inside a paste, the lines are sent one by one with Shift+Enter between them', async () => {
+  const agents = [{ terminalId: 't1', agent: 'omp', title: 'OMP', state: 'done', stateStartedAt: 0 }]
+  const host = mockHost({ results: { ...hostFor(null), 'agents.list': { agents }, 'terminal.sendText': { accepted: true } } })
+  const worker = await mountWorker(main, { host })
+  await worker.request('prompt.send', { terminalId: 't1', text: 'line one\nline two', enter: true })
+  const sent = (host.callsOf('terminal.sendText') as { text: string }[]).map((call) => call.text)
+  assert.deepEqual(sent, ['\x1b[200~line one\x1b[201~\x1b[13;2u\x1b[200~line two\x1b[201~', '\r'])
+  await worker.deactivate()
+})
+
 test('auto-enhance hook: off passes, rules appends, AI rewrites with the hook model', async () => {
   const event = { agent: 'claude', terminalId: 't1', prompt: 'add a login page', inputKind: 'launch' as const }
   const off = await mountWorker(main, { host: mockHost() })

@@ -9,12 +9,12 @@ import { assert, mockHost, test } from 'orca/testing'
 import { loadFiles, putChunk, TEXT_MAX } from './attachments.ts'
 import { dictionaries, t } from './i18n.ts'
 import { attachmentItemId } from './image-limits.ts'
-import { addDetected, applyCapability, applyPreset, clearCapability, closeFeedback, copyContext, enhanceNow, formCatalogInput, loadCatalog, openForm, patchForm, pickLevel, pickQuickMode, previewContext, refreshCapabilities, removeFile, saveForm, send, sendFeedback, setFeedbackNotes, setPersonalSkills, stopFeedback, testProfile, toggleItem, toggleProfile, useCapability } from './panel/actions.ts'
+import { addDetected, setUpDetected, applyCapability, applyPreset, clearCapability, closeFeedback, copyContext, enhanceNow, formCatalogInput, loadCatalog, openForm, patchForm, pickLevel, pickQuickMode, previewContext, refreshCapabilities, removeFile, saveForm, send, sendFeedback, setFeedbackNotes, setPersonalSkills, stopFeedback, testProfile, toggleItem, toggleProfile, useCapability } from './panel/actions.ts'
 import { busy, capabilities, capabilitiesKnown, capabilitiesOpen, contextNotes, contextShown, draft, enabledProfiles, excluded, feedbackAsk, feedbackOff, feedbackShown, files, form, lastRun, notice, personalSkillsEnabled, pickedTrigger, put, result, structureChoice, style, tab, toolkits } from './panel/state.ts'
 import { mountPanel } from './panel/testing.ts'
-import { activeLead, activeLevelLabel, activeModeLabel, attachedTextChars, cliName, compactChars, currentModelValue, FEEDBACK_EVERY_DAYS, FEEDBACK_FIRST_RUNS, feedbackDue, filterCapabilities, isQuickModeActive, ISSUES_URL, KEY_LABEL, listedContext, matchingCapabilities, modelWarning, openablePath, optionsSummary, pickModel, QUICK_MODES, resultNotes, SECTION_LABELS, statusSummaryLabel, stripLeadTrigger, withTrigger, writtenBy } from './panel/view.ts'
+import { activeLead, addsInOnePress, activeLevelLabel, activeModeLabel, attachedTextChars, cliName, compactChars, currentModelValue, FEEDBACK_EVERY_DAYS, FEEDBACK_FIRST_RUNS, feedbackDue, filterCapabilities, isQuickModeActive, ISSUES_URL, KEY_LABEL, listedContext, matchingCapabilities, modelWarning, openablePath, optionsSummary, pickModel, QUICK_MODES, resultNotes, SECTION_LABELS, statusSummaryLabel, stripLeadTrigger, withTrigger, writtenBy } from './panel/view.ts'
 import type { Message } from './messages.ts'
-import { PRESETS, type ProfileView } from './presets.ts'
+import { DEFAULT_MAX_TOKENS, PRESETS, type ProfileView } from './presets.ts'
 import type { ModelsView, ProfileInput } from './protocol.ts'
 
 const gpt: ProfileView = {
@@ -1016,7 +1016,24 @@ test('the result names the model that wrote it, also when the picked one failed 
 
 test('the card of a command line model names its tool once: "Codex CLI", not "Codex CLI CLI"', () => {
   const tools = PRESETS.filter((preset) => preset.provider === 'cli').map((preset) => cliName(preset.label))
-  assert.deepEqual(tools, ['Claude Code CLI', 'Codex CLI', 'Gemini CLI', 'Custom CLI'])
+  assert.deepEqual(tools, ['Claude Code CLI', 'Codex CLI', 'Gemini CLI', 'Antigravity CLI', 'OMP CLI', 'Custom CLI'])
+})
+
+test("Set up on one of Orca's other agents opens the form as a Custom CLI with its program; only a CLI with a one-shot mode is added in one press", async () => {
+  const host = mockHost({ requests: { 'models.get': modelsView([]), 'targets.list': { targets: [] }, 'models.detect': { found: [] } } })
+  const view = await mountPanel(host)
+  set(tab, 'enhance')
+  setUpDetected('Kimi Code', 'C:/tools/kimi.cmd')
+  assert.equal(read(tab), 'models')
+  assert.deepEqual(
+    { ...read(form) },
+    { name: 'Kimi Code', preset: 'custom-cli', provider: 'cli', baseUrl: '', model: '', maxTokens: DEFAULT_MAX_TOKENS, enabled: true, command: 'C:/tools/kimi.cmd', args: '', apiKey: '' }
+  )
+  assert.equal(addsInOnePress({ preset: 'antigravity' }), true)
+  assert.equal(addsInOnePress({ preset: 'omp' }), true)
+  assert.equal(addsInOnePress({ preset: 'custom-cli' }), false)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
 })
 
 test('"Use Codex" on the first screen says where its Test is: the advice names the Models tab, in every language', async () => {

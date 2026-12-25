@@ -2,7 +2,7 @@
 import type { Message } from './messages.ts'
 import type { JsonValue } from 'orca'
 
-/** `cli` runs an installed agent CLI (Claude Code, Codex, Gemini CLI) on the person's subscription. */
+/** `cli` runs an installed agent CLI (Claude Code, Codex, Gemini CLI, Antigravity CLI, OMP) on the person's subscription. */
 export type Provider = 'openai' | 'anthropic' | 'cli'
 
 export type Preset = {
@@ -30,6 +30,8 @@ export const PRESETS: Preset[] = [
   { id: 'claude-code', label: 'Claude Code (subscription)', provider: 'cli', baseUrl: '', model: 'haiku', env: '' },
   { id: 'codex', label: 'Codex CLI (ChatGPT subscription)', provider: 'cli', baseUrl: '', model: '', env: '' },
   { id: 'gemini-cli', label: 'Gemini CLI (Google account)', provider: 'cli', baseUrl: '', model: '', env: '' },
+  { id: 'antigravity', label: 'Antigravity CLI (Google account)', provider: 'cli', baseUrl: '', model: '', env: '' },
+  { id: 'omp', label: 'OMP (its own providers)', provider: 'cli', baseUrl: '', model: '', env: '' },
   { id: 'custom-cli', label: 'Custom CLI (prompt on stdin)', provider: 'cli', baseUrl: '', model: '', env: '' }
 ]
 

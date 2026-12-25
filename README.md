@@ -64,7 +64,7 @@ Five context levels, from the prompt alone to your agent rules, stack, git chang
 
 ### Use Your Subscription
 
-Claude Code, Codex and Gemini CLI are detected on your machine and added in one click. Enhance runs them one-shot on the plan you already pay for. No API key.
+Claude Code, Codex, Gemini CLI, Antigravity CLI and OMP are detected on your machine and added in one click; the other agents Orca starts are found and set up as a Custom CLI. Enhance runs them one-shot on the plan you already pay for. No API key.
 
 [Docs →](docs/models.md#subscription-clis)
 

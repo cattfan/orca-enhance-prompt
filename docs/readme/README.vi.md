@@ -62,7 +62,7 @@ Năm mức ngữ cảnh, từ chỉ prompt tới luật agent, stack, thay đổ
 
 ### Dùng gói subscription
 
-Claude Code, Codex và Gemini CLI trên máy được tự phát hiện, bấm một lần là thêm. Enhance chạy chúng một lần trên chính gói bạn đang trả tiền, không cần API key.
+Claude Code, Codex, Gemini CLI, Antigravity CLI và OMP trên máy được tự phát hiện, bấm một lần là thêm; các agent khác mà Orca chạy được cũng được tìm thấy và thiết lập như một Custom CLI. Enhance chạy chúng một lần trên chính gói bạn đang trả tiền, không cần API key.
 
 [Hướng dẫn →](../models.md#subscription-clis)
 

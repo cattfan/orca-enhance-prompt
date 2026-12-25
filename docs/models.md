@@ -4,14 +4,18 @@ Enhance Prompt runs on models you choose: the subscription CLIs already signed i
 
 ## Subscription CLIs
 
-If Claude Code, Codex or Gemini CLI is installed and signed in, it appears under **Use your subscription**. Click it to add it, then click the test button (plug) on its card.
+If Claude Code, Codex, Gemini CLI, Antigravity CLI or OMP is installed and signed in, it appears under **Use your subscription**. Click it to add it, then click the test button (plug) on its card.
 
 | CLI | Plan it uses | How it runs |
 | --- | --- | --- |
 | Claude Code | Claude Pro or Max | `claude -p` with no tools and no saved session |
 | Codex CLI | ChatGPT | `codex exec` in a read-only sandbox, ephemeral |
 | Gemini CLI | Your Google account | `gemini -p` |
+| Antigravity CLI | Your Google account | `agy` print mode (stream-json on stdin), every tool denied for the run |
+| OMP | The providers you signed in to in OMP | `omp -p` with no tools, no saved session, none of its skills, rules or context files |
 | Custom CLI | Any | Your command; it must read the prompt on stdin and print the answer |
+
+The other agents Orca can start (OpenCode, Qwen Code, Cursor CLI, GitHub Copilot CLI, Kimi Code and the rest of Orca's list) are found too, and listed with **Set up**: it opens a **Custom CLI** with the program filled in, and you give the arguments that make it read one prompt on stdin and print only the answer, with its tools off. Enhance has no built-in way to run them yet, since each is added only once it has been tried with its tools off. OpenCode is one of them: its `run` goes through a background service with its own settings, and its tools stayed on.
 
 The prompt is passed on stdin and the CLI runs in an empty temporary folder, so it loads none of your project's rules, hooks or files on its own. The project context Enhance gathered is in the prompt.
 
@@ -53,6 +57,7 @@ You don't type model ids. The **Model** field lists what each source offers toda
 | Claude Code | Every model by name (Opus 5.5, Sonnet 5.5, Fable 5.1, Haiku 5.5, then older ones such as Opus 4.8 or Sonnet 4.6), read from the model table built into the installed Claude Code, the list its `/model` menu shows. Then the aliases (`haiku`, `sonnet`, `opus`, `fable`…), which always point at the newest model, from `claude --help` and the [Claude Code settings schema](https://www.schemastore.org/claude-code-settings.json). Limited to your `availableModels` if you set one, with your default marked. |
 | Codex CLI | `codex debug models`: the same catalog Codex shows, which it refreshes online, with your `config.toml` model marked. |
 | Gemini CLI | `gemini models list` (Gemini CLI 0.67 and later), else known models; plus the one in `~/.gemini/settings.json`. |
+| Antigravity CLI, OMP | No list yet: **CLI default** runs the CLI's own default model, or type an id (`agy models` and OMP's `--model` names). |
 | API presets | The provider's `GET /models` (Anthropic: `/v1/models`), newest first. |
 
 With **Fetch model lists online** off (gear icon → Privacy) nothing is asked over the network: an API preset lists nothing, Claude Code's list leaves out the schema, Codex is asked for the list shipped with it (`codex debug models --bundled`), and Gemini CLI is not started (known models). A Codex too old to know `--bundled` is not asked the other way: its list is then **CLI default** and the model in your `config.toml`.

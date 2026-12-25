@@ -997,9 +997,11 @@ function registerRunHandlers(orca: OrcaWorkerApi): void {
     // send, a state Orca could not tell), "Raw text" would still submit the first line: the lines
     // are joined there, as the "single line" mode does.
     const careful = (force === true || !known) && settings.sendMode === 'raw'
+    // OMP drops the line breaks inside a paste, so its lines go in one by one.
+    const typed = careful ? terminalChunks(text, 'single-line') : agent === 'omp' && pieces[0].startsWith(PASTE_START) ? fillWrites(text, 'omp') : pieces
     // Long prompts go in pieces: Orca accepts at most 4096 characters per call, and keeps writes to
     // one terminal in order.
-    const result = await sendPieces(orca, terminalId, careful ? terminalChunks(text, 'single-line') : pieces)
+    const result = await sendPieces(orca, terminalId, typed)
     if (pressEnter && result.accepted) {
       // Give the agent's TUI a beat to take the paste before submitting it.
       await new Promise((resolve) => setTimeout(resolve, 150))
@@ -1223,7 +1225,19 @@ function registerModelHandlers(orca: OrcaWorkerApi): void {
         (profile) => profile.preset === kind && (!profile.command || profile.command === path || profile.command === CLI_BINARIES[kind])
       )
     }))
-    return { found }
+    // Orca's other agents found here: offered as a Custom CLI with the program filled in, since
+    // nothing here knows how to run them for one answer with their tools off.
+    const samePath = (a: string, b: string) => {
+      const key = (path: string) => (process.platform === 'win32' ? path.replace(/\\/g, '/').toLowerCase() : path)
+      return key(a) === key(b)
+    }
+    const others = detectOtherClis().map(({ name, path }) => ({
+      preset: 'custom-cli',
+      label: name,
+      path,
+      added: config.profiles.some((profile) => profile.preset === 'custom-cli' && samePath(profile.command, path))
+    }))
+    return { found: [...found, ...others] }
   })
 }
 

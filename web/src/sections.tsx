@@ -299,12 +299,14 @@ function ProfileForm() {
           {current.preset === 'custom-cli' ? (
             <Field label={t('Arguments')}>
               <Input className="h-8" placeholder="run --quiet" value={current.args ?? ''} onChange={(event) => patchForm({ args: event.target.value })} />
+              <span className="text-muted-foreground text-xs">{t('Arguments that make it read one prompt on stdin and print only the answer, with its tools off.')}</span>
             </Field>
           ) : null}
         </>
       ) : (
         <Field label={t('Base URL')}>
           <Input className="h-8" placeholder={preset.baseUrl || 'https://…'} value={current.baseUrl} onChange={(event) => patchForm({ baseUrl: event.target.value })} />
+          {httpNote ? <span className={cn('text-xs', httpNote.refused ? 'text-destructive' : 'text-warning-foreground')}>{httpNote.text}</span> : null}
         </Field>
       )}
       <FormModelPicker current={current} />
@@ -478,14 +480,21 @@ export function ModelsSection() {
         <Group title={t('Use your subscription, no API key')}>
           {available.map((entry) => (
             <Row
-              key={entry.preset}
+              key={entry.path}
               title={entry.label.replace(/ \(.*\)$/, '')}
               description={<span className="block truncate">{entry.path}</span>}
               control={
-                <Button size="sm" variant="outline" title={t('Found on this machine. Uses the account the CLI is signed in with.')} onClick={() => void addDetected(entry.preset, entry.path)}>
-                  <PlusIcon />
-                  {t('Add')}
-                </Button>
+                addsInOnePress(entry) ? (
+                  <Button size="sm" variant="outline" title={t('Found on this machine. Uses the account the CLI is signed in with.')} onClick={() => void addDetected(entry.preset, entry.path)}>
+                    <PlusIcon />
+                    {t('Add')}
+                  </Button>
+                ) : (
+                  <Button size="sm" variant="outline" title={t('Found on this machine. There is no built-in way to run it for one answer yet: fill in its arguments.')} onClick={() => setUpDetected(entry.label, entry.path)}>
+                    <Settings2Icon />
+                    {t('Set up')}
+                  </Button>
+                )
               }
             />
           ))}

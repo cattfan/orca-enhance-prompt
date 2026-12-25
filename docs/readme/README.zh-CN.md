@@ -62,7 +62,7 @@
 
 ### 使用你的订阅
 
-自动发现本机的 Claude Code、Codex 和 Gemini CLI，一键添加。直接使用你已付费的订阅，无需 API key。
+自动发现本机的 Claude Code、Codex、Gemini CLI、Antigravity CLI 和 OMP，一键添加；Orca 能启动的其他 agent 也会被发现，可设置为 Custom CLI。直接使用你已付费的订阅，无需 API key。
 
 [文档 →](../models.md#subscription-clis)
 
