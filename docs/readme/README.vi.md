@@ -117,6 +117,7 @@ Mọi prompt đã cải thiện đều được lưu kèm kiểu và model. Tìm
 
 **Ngoài ra:**
 
+- **[Một phím tắt ngay trong ô nhập của agent](../user-guide.md#in-the-agents-own-input-one-shortcut)**: cứ gõ trong Claude Code, Codex, Antigravity, OpenCode hay OMP như thường, rồi nhấn `Ctrl+Shift+L` (`⌘⇧L`): prompt đã cải thiện thay vào chỗ chữ của bạn để bạn đọc rồi tự gửi. Nhấn lần nữa để lấy lại chữ của mình.
 - **[Tệp và ảnh chụp màn hình](../user-guide.md#2-attach-files-and-screenshots)**: dán ảnh, kéo-thả hoặc đính kèm tệp; model xem được ảnh sẽ dùng ảnh, tệp chữ vào ngữ cảnh (tệp dài chỉ lấy phần đầu và phần cuối), và prompt ghi đường dẫn từng tệp cho agent.
 - **[Quy tắc và cấu trúc prompt](../rules-and-fixes.md)**: quy tắc cho dự án đang mở, và các mục bạn muốn prompt được viết theo (sửa được cả cấu trúc có sẵn).
 - **[Skill và lệnh](../user-guide.md#skills-and-commands)**: lệnh slash, skill và subagent của dự án trong một danh sách, hoặc gõ `/`; lệnh bạn chọn được giữ nguyên ở đầu prompt đã cải thiện. Hàng chế độ nhanh dưới ô prompt chọn kiểu bằng một lần bấm.

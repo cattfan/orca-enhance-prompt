@@ -119,6 +119,7 @@ Every enhanced prompt is kept with its style and model. Search it, open it again
 
 **Also in the box:**
 
+- **[One shortcut in the agent's own input](docs/user-guide.md#in-the-agents-own-input-one-shortcut)**: type in Claude Code, Codex, Antigravity, OpenCode or OMP as usual and press `Ctrl+Shift+L` (`⌘⇧L`): the enhanced prompt takes the place of your text, for you to read and send. A second press brings your own text back.
 - **[Files and screenshots](docs/user-guide.md#2-attach-files-and-screenshots)**: paste a screenshot, drop files or attach them; models that read images see them, text files join the context (a long one as its beginning and its end), and the prompt lists every path for the agent.
 - **[Your rules and prompt structures](docs/rules-and-fixes.md)**: rules for the project you are in, and the headings you want prompts written under (the built-in ones can be edited).
 - **[Skills and commands](docs/user-guide.md#skills-and-commands)**: the slash commands, skills and subagents of your project in one list, or type `/`; the one you pick stays in front of the enhanced prompt. Quick modes under the box set the style in one press.

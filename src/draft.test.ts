@@ -1,0 +1,440 @@
+// The shortcut that enhances what is typed in an agent's own input (src/draft.ts), on a stand-in for a
+// CLI's input box: it takes the keys the plugin types, and shows the box as Codex draws it and Orca
+// reads it: the text as the draft, its rows blank.
+import { afterEach, assert, mockHost, mountWorker, test } from 'orca/testing'
+import { forgetDrafts, SCREENS } from './draft.ts'
+import * as main from './worker.ts'
+
+const profile = { id: 'oa', name: 'OpenAI', preset: 'openai', provider: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4.1-mini', maxTokens: 2000, enabled: true, command: '', args: '' }
+const ENHANCED = 'Fix the login page on phones.\n\nSteps:\n- find the form\n- run the tests'
+
+const real = { fetch: globalThis.fetch, screens: { ...SCREENS } }
+afterEach(() => {
+  globalThis.fetch = real.fetch
+  Object.assign(SCREENS, real.screens)
+  forgetDrafts()
+})
+
+type Setup = { text?: string; settings?: Record<string, boolean | string | number>; state?: string; shown?: string; answer?: () => Promise<string>; type?: (box: { text: string; looks: number }, keys: string) => boolean }
+
+/** The worker, a terminal whose agent holds `text` in its input, and a model that answers ENHANCED. */
+async function setup({ text = 'login page is broken', settings = {}, state = 'done', shown = 't1', answer = async () => ENHANCED, type }: Setup = {}) {
+  /** `away`: another workspace is in focus, so Orca's lists do not name this terminal. */
+  const box = { text, typed: '', looks: 0, state, away: false }
+  const take = (keys: string) => {
+    for (const [, paste, key] of keys.matchAll(/\x1b\[200~([^]*?)\x1b\[201~|([^])/g)) {
+      if (paste !== undefined) box.text += paste
+      // Delete to the start of the line, then the break before it. (Nothing stands after the cursor for Ctrl+K.)
+      else if (key === '\u0015') box.text = box.text.endsWith('\n') || !box.text.includes('\n') ? box.text.replace(/\n$|[^\n]*$/, '') : box.text.replace(/[^\n]*$/, '')
+      else if (key !== '\u000b') box.text += key
+    }
+  }
+  const draw = () => {
+    box.looks += 1
+    const rows = ['• Done.', '', box.text ? '›' : '› Ask Codex to do anything', '', '  gpt-5.4 high · ~/project', '  ? for shortcuts']
+    return { terminalId: shown, rows, ...(box.text ? { draft: box.text } : {}) }
+  }
+  Object.assign(SCREENS, { shown: async () => draw(), of: async () => draw(), pauseMs: 1 })
+  globalThis.fetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+    const content = await Promise.race([answer(), new Promise<never>((_, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))))])
+    return new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status: 200 })
+  }) as typeof fetch
+  const host = mockHost({
+    settings: { contextLevel: 'basic', ...settings },
+    storage: { models: { profiles: [profile] } },
+    secrets: { 'apiKey.oa': 'k' },
+    results: {
+      'workspace.readContext': () => (box.away ? { branch: 'dev', displayName: 'other', terminals: [] } : { branch: 'main', displayName: 'demo', terminals: [{ id: 't1', title: 'Codex' }] }),
+      'workspace.list': { workspaces: [], truncated: false },
+      'agents.list': () => ({ agents: box.away ? [] : [{ terminalId: 't1', agent: 'codex', title: 'Codex', state: box.state, stateStartedAt: 0 }] }),
+      'terminal.sendText': ({ text: keys }: { text: string }) => {
+        box.typed += keys
+        if (type) return { accepted: type(box, keys) }
+        take(keys)
+        return { accepted: true }
+      },
+      'statusBar.update': { ok: true },
+      'notifications.show': { delivered: true }
+    }
+  })
+  const worker = await mountWorker(main, { host })
+  const bar = () => host.callsOf('statusBar.update').at(-1) as { text: string; tone: string; tooltip: string }
+  const told = () => (host.callsOf('notifications.show') as { body: string }[]).map((call) => call.body)
+  const history = () => (host.data().storage.history ?? []) as { original: string; enhanced: string }[]
+  return { worker, host, box, take, bar, told, history, press: () => worker.command('draft.enhance') as Promise<string> }
+}
+
+/** Until it holds: a run goes on after the command has answered. */
+async function until(holds: () => boolean, what: string): Promise<void> {
+  for (let i = 0; i < 400; i++) {
+    if (holds()) return
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+  assert.fail(`never: ${what}`)
+}
+/** Until the run is over: nothing looks at the screen any more, and the item is back. */
+async function idle({ box, bar }: { box: { looks: number }; bar: () => { text: string } }): Promise<void> {
+  for (let quiet = 0, seen = box.looks; quiet < 15; quiet = box.looks === seen ? quiet + 1 : 0, seen = box.looks) await new Promise((resolve) => setTimeout(resolve, 5))
+  await until(() => bar().text !== 'Enhance…', 'the status bar item is back')
+}
+
+test('the shortcut puts the enhanced prompt in the place of the typed text, never presses Enter, and a second press puts the text back', async () => {
+  const { worker, box, bar, told, history, press } = await setup()
+  assert.match(await press(), /^Enhancing the text in the agent's input/)
+  await until(() => box.text === ENHANCED, 'the prompt is in the input')
+  await idle({ box, bar })
+  assert.ok(!box.typed.includes('\r'))
+  assert.deepEqual(told(), [])
+  assert.deepEqual(history().map(({ original, enhanced }) => ({ original, enhanced })), [{ original: 'login page is broken', enhanced: ENHANCED }])
+
+  assert.equal(await press(), 'Putting your own text back.')
+  await until(() => box.text === 'login page is broken', 'the own text is back')
+  await idle({ box, bar })
+  assert.ok(!box.typed.includes('\r'))
+  assert.equal(history().length, 1)
+
+  // The own text again: the next press is a new run, not a third text.
+  assert.match(await press(), /^Enhancing/)
+  await until(() => box.text === ENHANCED, 'enhanced again')
+  await idle({ box, bar })
+  // Edited by the person, it is their text: it is enhanced, not taken away.
+  box.text = `${ENHANCED} And add a test.`
+  assert.match(await press(), /^Enhancing/)
+  await until(() => history().length === 3, 'a third run')
+  assert.equal(history()[0].original, `${ENHANCED} And add a test.`)
+  await idle({ box, bar })
+  await worker.deactivate()
+})
+
+test('the status bar item says that it works, and a press meanwhile stops it: nothing is typed or kept', async () => {
+  let answered = () => {}
+  const { worker, box, bar, history, press, told } = await setup({ answer: () => new Promise((resolve) => (answered = () => resolve(ENHANCED))) })
+  await press()
+  await until(() => bar().text === 'Enhance…', 'the item says it works')
+  assert.match(bar().tooltip, /^Enhancing the text in the agent's input/)
+  assert.equal(await press(), 'Stopped: your text stays as you typed it.')
+  answered()
+  await idle({ box, bar })
+  assert.equal(box.typed, '')
+  assert.equal(box.text, 'login page is broken')
+  assert.deepEqual(history(), [])
+  assert.deepEqual(told(), [])
+  await worker.deactivate()
+})
+
+test('text that changed while the model worked, or an agent that began to ask something, is left alone; the prompt is in History', async () => {
+  for (const change of [(box: { text: string }) => (box.text += ' and the footer'), (box: { text: string }) => (box.text = ''), (box: { state: string }) => (box.state = 'waiting')]) {
+    let answered = () => {}
+    const { worker, box, bar, history, press, told } = await setup({ answer: () => new Promise((resolve) => (answered = () => resolve(ENHANCED))) })
+    await press()
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    change(box as { text: string; state: string })
+    const { text } = box
+    answered()
+    await until(() => told().length === 1, 'the person is told')
+    assert.match(told()[0], /changed meanwhile, so it was left alone\. The enhanced prompt is in History\.$|is waiting for an answer from you/)
+    assert.equal(box.typed, '')
+    assert.equal(box.text, text)
+    assert.equal(history().length, 1)
+    await until(() => bar().tone === 'warning', 'the item warns')
+    await worker.deactivate()
+  }
+})
+
+test('nothing is read or typed when a switch is off, the agent waits for the person, or the terminal on screen is not of this workspace', async () => {
+  const cases: [Setup, RegExp, number][] = [
+    [{ settings: { allowTerminalRead: false } }, /^Terminal output is off in Settings\.$/, 0],
+    [{ settings: { allowTerminalSend: false } }, /^Sending to terminals is off in Settings\.$/, 0],
+    [{ state: 'waiting' }, /^Codex is waiting for an answer from you/, 1],
+    [{ state: 'blocked' }, /^Codex is waiting for an answer from you/, 1],
+    [{ shown: 'another' }, /^Could not tell which terminal is on screen\./, 1],
+    [{ text: '' }, /^Nothing is typed in the agent's input\.$/, 1],
+    [{ text: 'look at [Pasted text #1 +23 lines]' }, /does not show all of its text/, 1]
+  ]
+  for (const [options, says, looks] of cases) {
+    const { worker, box, history, press, told } = await setup(options)
+    const answer = await press()
+    assert.match(answer, says)
+    // A command a key started shows no answer in Orca: the person is told by a notification.
+    assert.deepEqual(told(), [answer])
+    assert.equal(box.looks, looks, String(says))
+    assert.equal(box.typed, '')
+    assert.deepEqual(history(), [])
+    await worker.deactivate()
+  }
+})
+
+test('a screen with no input box on it is left alone', async () => {
+  const { worker, box, press } = await setup()
+  SCREENS.shown = async () => ({ terminalId: 't1', rows: ['Do you trust this folder?', '', '> Yes, I trust this folder', '  No, exit'] })
+  assert.match(await press(), /^No agent's input was found in the terminal on screen\./)
+  assert.equal(box.typed, '')
+  await worker.deactivate()
+})
+
+test('an input that is not emptied gets nothing typed on top; one that does not take the prompt gets the own text back', async () => {
+  // Keys that do nothing: the prompt is never typed.
+  const stuck = await setup({ type: () => true })
+  await stuck.press()
+  await until(() => stuck.told().length === 1, 'told that it is stuck')
+  assert.match(stuck.told()[0], /could not be emptied, so the enhanced prompt was not typed\. The enhanced prompt is in History\.$/)
+  assert.ok(!stuck.box.typed.includes('\x1b[200~'))
+  assert.equal(stuck.box.text, 'login page is broken')
+  await stuck.worker.deactivate()
+
+  let refusals = 0
+  const failing = await setup({
+    type: (_box, keys) => {
+      if (keys.includes('Steps:')) {
+        refusals += 1
+        return false
+      }
+      failing.take(keys)
+      return true
+    }
+  })
+  await failing.press()
+  await until(() => failing.told().length === 1, 'told that it did not go in')
+  assert.equal(refusals, 1)
+  assert.match(failing.told()[0], /did not take the new text\. The enhanced prompt is in History\.$/)
+  assert.equal(failing.box.text, 'login page is broken')
+  await failing.worker.deactivate()
+})
+
+test('a run that fails leaves the text; the reason is in the tooltip, not in the notification, which can be seen by others', async () => {
+  const { worker, box, bar, told, press } = await setup({
+    answer: async () => {
+      throw new Error('provider says: login page is broken')
+    }
+  })
+  await press()
+  await until(() => told().length === 1, 'told that it failed')
+  assert.equal(told()[0], 'Could not enhance the text in the agent\'s input. Point at "Enhance" in the status bar to see why.')
+  await until(() => bar().tone === 'warning', 'the item warns')
+  assert.match(bar().tooltip, /^Could not enhance the text in the agent's input\. .*provider says/)
+  assert.equal(box.typed, '')
+  await worker.deactivate()
+})
+
+test('a prompt that is only a command stays as it is, and no model is asked', async () => {
+  let asked = 0
+  const { worker, box, told, press } = await setup({ text: '/compact', answer: async () => (asked++, ENHANCED) })
+  await press()
+  await until(() => told().length === 1, 'told why')
+  assert.match(told()[0], /^This prompt is only a command/)
+  assert.equal(asked, 0)
+  assert.equal(box.typed, '')
+  await worker.deactivate()
+})
+
+test('with history off, a prompt that could not be typed is not said to be in History; "Single line" is kept to', async () => {
+  const off = await setup({ settings: { saveHistory: false }, type: () => true })
+  await off.press()
+  await until(() => off.told().length === 1, 'told')
+  assert.match(off.told()[0], /was not typed\.$/)
+  await off.worker.deactivate()
+
+  const single = await setup({ settings: { sendMode: 'single-line' } })
+  await single.press()
+  await until(() => single.box.text.startsWith('Fix the login'), 'typed')
+  await idle(single)
+  assert.ok(!single.box.text.includes('\n'))
+  await single.worker.deactivate()
+})
+
+/** A model that answers when the test says so. */
+function held() {
+  let answered = () => {}
+  return { answer: () => new Promise<string>((resolve) => (answered = () => resolve(ENHANCED))), now: () => answered() }
+}
+
+test('an agent in a workspace that is no longer in focus: what Orca\'s events said of it last decides', async () => {
+  for (const [state, typed] of [['waiting', false], ['done', true]] as const) {
+    const model = held()
+    const { worker, box, press, told, bar } = await setup({ answer: model.answer })
+    await press()
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    box.away = true
+    await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'p', terminalId: 't1', title: 'Codex', state, receivedAt: Date.now() })
+    model.now()
+    if (typed) await until(() => box.text === ENHANCED, 'typed in')
+    else await until(() => told().length === 1, 'told that it waits')
+    await until(() => bar().text !== 'Enhance…', 'over')
+    if (!typed) {
+      assert.match(told()[0], /^Codex is waiting for an answer from you/)
+      assert.equal(box.typed, '')
+      assert.equal(box.text, 'login page is broken')
+    }
+    await worker.deactivate()
+  }
+})
+
+test('what the person types right after the prompt landed, or while the input is emptied, is never cleared away', async () => {
+  const after = await setup({
+    type: (box, keys) => {
+      after.take(keys)
+      if (keys.includes('Steps:')) box.text += ' and the tablet layout'
+      return true
+    }
+  })
+  await after.press()
+  await until(() => after.box.text.endsWith('tablet layout'), 'typed on')
+  await idle(after)
+  // It is their text now: the next press enhances it.
+  assert.match(await after.press(), /^Enhancing/)
+  await until(() => after.history().length === 2, 'a second run')
+  assert.equal(after.history()[0].original, `${ENHANCED} and the tablet layout`)
+  await idle(after)
+  await after.worker.deactivate()
+
+  let once = true
+  const during = await setup({
+    type: (box, keys) => {
+      during.take(keys)
+      if (once && keys.startsWith('\u000b')) {
+        once = false
+        box.text = 'wait, also the footer'
+      }
+      return true
+    }
+  })
+  await during.press()
+  await until(() => during.told().length === 1, 'told')
+  assert.match(during.told()[0], /changed meanwhile/)
+  assert.equal(during.box.text, 'wait, also the footer')
+  await idle(during)
+  // The text that was cleared before is not lost: a press on the empty input brings it back.
+  during.box.text = ''
+  assert.equal(await during.press(), 'Putting your own text back.')
+  await until(() => during.box.text === 'login page is broken', 'back')
+  await idle(during)
+  during.box.text = ''
+  assert.equal(await during.press(), "Nothing is typed in the agent's input.")
+  await during.worker.deactivate()
+})
+
+test('a terminal that stops taking keys halfway: the own text is put back, or comes back with a press', async () => {
+  const LONG = Array.from({ length: 160 }, (_, index) => `- step ${index}: check the width of the form`).join('\n')
+  // The second of two writes is refused, or throws: a half of the prompt stands there.
+  for (const fail of [() => false, () => { throw new Error('terminal busy') }]) {
+    let writes = 0
+    const half = await setup({
+      answer: async () => LONG,
+      type: (_box, keys) => {
+        if (keys.includes('- step') && ++writes === 2) return fail()
+        half.take(keys)
+        return true
+      }
+    })
+    await half.press()
+    await until(() => half.told().length === 1, 'told')
+    assert.match(half.told()[0], /did not take the new text\. The enhanced prompt is in History\.$/)
+    assert.equal(half.box.text, 'login page is broken')
+    await half.worker.deactivate()
+  }
+  // Nothing goes in any more, the own text neither: it is kept for the next press.
+  let dead = true
+  const gone = await setup({
+    type: (_box, keys) => {
+      if (dead && keys.includes('\x1b[200~')) return false
+      gone.take(keys)
+      return true
+    }
+  })
+  await gone.press()
+  await until(() => gone.told().length === 1, 'told')
+  assert.equal(gone.box.text, '')
+  dead = false
+  await idle(gone)
+  assert.equal(await gone.press(), 'Putting your own text back.')
+  await until(() => gone.box.text === 'login page is broken', 'back')
+  await idle(gone)
+  await gone.worker.deactivate()
+})
+
+test('the own text comes back with its line breaks, also in "Single line"', async () => {
+  const text = 'Fix login:\n- on phones\n  - and tablets'
+  const single = await setup({ text, settings: { sendMode: 'single-line' } })
+  await single.press()
+  await until(() => single.box.text.startsWith('Fix the login'), 'typed')
+  await idle(single)
+  await single.press()
+  await until(() => single.box.text === text, 'back as it was')
+  await idle(single)
+  await single.worker.deactivate()
+})
+
+test('keys held down start one run, not two; after "Delete everything" a press no longer brings a text back', async () => {
+  let asked = 0
+  const { worker, box, bar, press } = await setup({ answer: async () => (asked++, ENHANCED) })
+  const answers = await Promise.all([press(), press()])
+  for (const answer of answers) assert.match(answer, /^Enhancing/)
+  await until(() => box.text === ENHANCED, 'typed')
+  await idle({ box, bar })
+  assert.equal(asked, 1)
+  await worker.deactivate()
+
+  const cleared = await setup({
+    type: (_box, keys) => {
+      if (keys.includes('Steps:')) forgetDrafts()
+      cleared.take(keys)
+      return true
+    }
+  })
+  await cleared.press()
+  await until(() => cleared.box.text === ENHANCED, 'typed')
+  await idle(cleared)
+  assert.match(await cleared.press(), /^Enhancing/)
+  await idle(cleared)
+  await cleared.worker.deactivate()
+})
+
+test('while Orca cannot say whether the agent waits for the person, nothing is typed, and the person is told', async () => {
+  const { worker, host, box, press, told, history } = await setup()
+  await worker.request('data.clear', { what: 'all' })
+  host.respond('agents.list', () => {
+    throw new Error('busy')
+  })
+  const answer = await press()
+  assert.match(answer, /^Orca could not say whether the agent is waiting for an answer from you/)
+  assert.deepEqual(told(), [answer])
+  assert.equal(box.typed, '')
+  assert.deepEqual(history(), [])
+  await worker.deactivate()
+})
+
+test('a long prompt goes into Codex part by part, each once the one before is on the screen; folded all the same, a press still takes it back', async () => {
+  const LONG = Array.from({ length: 60 }, (_, index) => `- step ${index}: check the width of the form at 360 px`).join('\n')
+  let waiting = 0
+  const paced = await setup({
+    answer: async () => LONG,
+    type: (box, keys) => {
+      // The part before was looked at since it was typed.
+      if (keys.includes('- step')) {
+        if (waiting) assert.ok(box.looks > waiting, 'typed on without a look')
+        waiting = box.looks
+      }
+      paced.take(keys)
+      return true
+    }
+  })
+  await paced.press()
+  await until(() => paced.box.text === LONG, 'all of it is in')
+  await idle(paced)
+  await paced.worker.deactivate()
+
+  const folded = await setup({ answer: async () => LONG })
+  const real = SCREENS.of
+  const draw = async (id: string) => {
+    const screen = await real(id)
+    return screen?.draft && screen.draft.length > 1000 ? { ...screen, draft: `${screen.draft.slice(0, 200)}[Pasted Content 1739 chars]${screen.draft.slice(1939)}` } : screen
+  }
+  Object.assign(SCREENS, { of: draw, shown: () => draw('t1') })
+  await folded.press()
+  await until(() => folded.box.text === LONG, 'in')
+  await idle(folded)
+  assert.equal(await folded.press(), 'Putting your own text back.')
+  await until(() => folded.box.text === 'login page is broken', 'back')
+  await idle(folded)
+  await folded.worker.deactivate()
+})

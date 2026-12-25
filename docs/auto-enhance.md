@@ -3,7 +3,7 @@
 Auto-enhance rewrites the prompts **Orca itself** sends to agents, before they reach the agent: launch prompts, task and issue prompts, orchestration dispatches, and `orca terminal send` to an agent.
 
 > [!IMPORTANT]
-> Orca never lets plugins change a prompt you type yourself into an agent. For those, use the panel.
+> A prompt you type yourself into an agent is never changed on its own: Orca does not tell plugins about it. To enhance one, press [the shortcut](user-guide.md#in-the-agents-own-input-one-shortcut) before you send it, or use the panel.
 
 ## Modes
 

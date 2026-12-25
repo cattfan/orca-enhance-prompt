@@ -54,6 +54,16 @@
       {
         "id": "status-bar.toggle",
         "title": "Enhance Prompt: Show / hide status bar item"
+      },
+      {
+        "id": "draft.enhance",
+        "title": "Enhance Prompt: Enhance the text in the agent's input (again: put your own text back)"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "draft.enhance",
+        "key": "Mod+Shift+L"
       }
     ],
     "statusBarItems": [
@@ -316,7 +326,7 @@
       {
         "key": "autoEnhanceMode",
         "title": "Auto-enhance prompts Orca sends to agents",
-        "description": "Applies to launch, task and orchestration prompts (Orca never hooks prompts you type yourself). Rules appends the text below instantly. AI rewrites with the model but Orca waits at most 2 s, so use a fast model; on timeout the original prompt is sent.",
+        "description": "Applies to launch, task and orchestration prompts (a prompt you type yourself is never changed on its own: that takes the shortcut). Rules appends the text below instantly. AI rewrites with the model but Orca waits at most 2 s, so use a fast model; on timeout the original prompt is sent.",
         "type": "string",
         "enum": [
           "off",
@@ -358,7 +368,7 @@
       {
         "key": "allowProjectFiles",
         "title": "Privacy: read project files",
-        "description": "Agent rules, README, manifests and the file list (Standard level and above).",
+        "description": "Agent rules, README, manifests, the file list, skills and commands: read on this machine at every context level, sent to a model from the Standard level up.",
         "type": "boolean",
         "default": true
       },
@@ -372,7 +382,7 @@
       {
         "key": "allowTerminalRead",
         "title": "Privacy: read terminal output",
-        "description": "Last lines of the picked terminal (Max level only).",
+        "description": "Last lines of the picked terminal (Max level only), and, each time you press the shortcut, the screen of the terminal in view, to find the agent's input in it. Of that screen, only the text you typed there goes to the model.",
         "type": "boolean",
         "default": true
       },
@@ -418,7 +428,7 @@
       {
         "key": "allowTerminalSend",
         "title": "Privacy: send to terminals",
-        "description": "Type the prompt into the terminal you pick when you click Send.",
+        "description": "Type the prompt into the terminal you pick when you click Send, and into the agent's own input when you press the shortcut.",
         "type": "boolean",
         "default": true
       },

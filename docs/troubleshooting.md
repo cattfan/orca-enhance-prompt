@@ -80,6 +80,21 @@ use its address, or https. See [Models](models.md).
 
 Your agent's terminal doesn't support bracketed paste. Set **How to send multi-line prompts** to **Single line** in [Settings](settings.md#sending).
 
+## The shortcut leaves my text alone
+
+`Ctrl+Shift+L` (`⌘⇧L` on macOS) in an agent's input changes the text only when it is sure of what it sees. A notification, and the status bar item's tooltip, say what was in the way:
+
+| It says | What to do |
+| --- | --- |
+| No agent's input was found in the terminal on screen | The shortcut knows Claude Code, Codex, Antigravity CLI, OpenCode and OMP, at their prompt and not in a menu or a question. For another agent, use the panel. |
+| Could not tell which terminal is on screen | Click into the agent's terminal and press it again. This also comes when the computer is so busy that Orca's own command line does not answer in time. |
+| The agent's input does not show all of its text | It holds a folded paste, an image, or more lines than fit. Enhance that one in the panel. |
+| The text in the agent's input changed meanwhile | You typed on, or sent it, before the enhanced prompt was ready. The prompt is in **History**. |
+| Orca could not say whether the agent is waiting for an answer | Go to the agent's workspace, look at the agent, and press it again. |
+| The agent's input could not be emptied / did not take the new text | The agent was busy or its keys are set up differently. The prompt is in **History**; when the input was emptied already, your own text is typed back. If your text is not there, empty the input and press the shortcut: it brings your text back. |
+
+Nothing happens at all? Orca or another plugin may use the same keys: pick others in Orca's shortcut settings, under **Plugins**, or run **Enhance Prompt: Enhance the text in the agent's input** from the command palette.
+
 ## Auto-enhance does nothing
 
 - It only changes prompts Orca sends (launch, task, orchestration). Prompts you type are never hooked.

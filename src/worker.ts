@@ -4,13 +4,16 @@
 import type { PluginRequests } from 'orca'
 import type { JsonValue, OrcaWorkerApi } from 'orca/worker'
 import { apiCatalog, claudeCatalog, claudeProgramSignature, codexCatalog, geminiCatalog, parseCatalog, type Catalog } from './catalog.ts'
-import { CLI_BINARIES, detectClis } from './cli.ts'
+import { CLI_BINARIES, detectClis, detectOtherClis } from './cli.ts'
 import { copyToClipboard } from './clipboard.ts'
+import { forgetDrafts, pressDraft } from './draft.ts'
+import { fillWrites } from './input-box.ts'
 import { forgetActivity, recordSave, recordStatus, recordTool } from './context/activity.ts'
 import { clearPersonalCache, discoverPersonalCapabilities, mergeCapabilities } from './context/ecosystem.ts'
 import { isSensitive } from './context/files.ts'
 import { resolveLanguage, translate, type UiLanguage } from './i18n-dict.ts'
 import { atLeast, cachedStatic, contextItem, findFocusedWorkspace, focusedCandidates, focusedProject, gatherContext, isLocalWorkspace, projectNameOf, staticParts, workspaceOfTerminal, type ContextItem, type Workspace } from './context/index.ts'
+import { byFolder } from './context/relevance.ts'
 import { forgetTerminals, learnTerminal, loadTerminals } from './context/terminals.ts'
 import { workspaceTitle } from './workspaces.ts'
 import { imagesBlock, imageSupport, withImagePaths } from './images.ts'
@@ -177,17 +180,34 @@ export function withHistory<T>(change: () => Promise<T>): Promise<T> {
 }
 
 /**
+ * The state each agent was last seen in, by its terminal, in memory only: Orca's list answers for the
+ * focused workspace, its events for every one. The shortcut goes by it when the person looks at another
+ * workspace while its model works. A state and a name, nothing of what the agent did.
+ */
+const agentStates = new Map<string, { state: string; name: string }>()
+const AGENT_STATES = 200
+function noteAgentState(terminalId: string, seen: { state: string; title?: string | null; agent?: string | null }): void {
+  const name = seen.title ?? agentStates.get(terminalId)?.name ?? seen.agent ?? 'agent'
+  agentStates.delete(terminalId)
+  agentStates.set(terminalId, { state: seen.state, name })
+  for (const old of [...agentStates.keys()].slice(0, Math.max(0, agentStates.size - AGENT_STATES))) agentStates.delete(old)
+}
+
+/**
  * What Orca says of the agent in this terminal. `blocked`: its name when it needs the person (the
  * states `blocked` and `waiting`: a permission request, a question), else null. `known` is false
  * when Orca could not say: the list failed, or the terminal is neither one of the listed agents
  * nor a terminal of the focused workspace (`agents.list` answers for the focused workspace only,
  * and the focus may have moved since the terminal was picked).
  */
-async function agentState(orca: OrcaWorkerApi, terminalId: string): Promise<{ blocked: string | null; known: boolean }> {
+async function agentState(orca: OrcaWorkerApi, terminalId: string): Promise<{ blocked: string | null; known: boolean; agent?: string }> {
   const list = await orca.host.call('agents.list', {}).catch(() => null)
+  const agent = list?.agents.find((entry) => entry.terminalId === terminalId)
+  if (agent) {
+    noteAgentState(terminalId, agent)
+    return { blocked: needsPerson(agent.state) ? (agent.title ?? agent.agent ?? 'agent') : null, known: true, ...(agent.agent ? { agent: agent.agent } : {}) }
+  }
   if (!list) return { blocked: null, known: false }
-  const agent = list.agents.find((entry) => entry.terminalId === terminalId)
-  if (agent) return { blocked: needsPerson(agent.state) ? (agent.title ?? agent.agent ?? 'agent') : null, known: true }
   const focus = await orca.host.call('workspace.readContext', {}).catch(() => null)
   return { blocked: null, known: focus?.terminals.some((terminal) => terminal.id === terminalId) ?? false }
 }
@@ -616,34 +636,34 @@ export const statusBarText = (mode: AutoMode): string => `${BRAND_SHORT}: ${mode
  * What the worker itself says, per panel language: the status bar's tooltip, and the answers of
  * its commands, which Orca shows.
  */
-const WORKER_WORDS: Record<string, { modes: Record<AutoMode, string>; tooltip: (state: string, last: string) => string; answer: (mode: string) => string; noModel: string; bar: { hidden: string; shown: string } }> = {
+const WORKER_WORDS: Record<string, { modes: Record<AutoMode, string>; tooltip: (state: string) => string; answer: (mode: string) => string; noModel: string; bar: { hidden: string; shown: string } }> = {
   en: {
     modes: { off: 'off', rules: 'on (rules)', ai: 'on (AI)' },
-    tooltip: (state, last) =>
-      `Click: open the right sidebar (${SIDEBAR_KEY}), then the lightbulb tab "${BRAND}".\n${state} Change it under the panel's gear icon or in the command palette.${last}\nSettings and updates: Settings → Plugins → ${BRAND}.`,
+    tooltip: (state) =>
+      `Click: open the right sidebar (${SIDEBAR_KEY}), then the lightbulb tab "${BRAND}".\n${state} Change it under the panel's gear icon or in the command palette.\nSettings and updates: Settings → Plugins → ${BRAND}.`,
     answer: (mode) => `Auto-enhance is ${mode}.`,
     noModel: 'Auto-enhance (AI) is on, but has no API model to use: add one in the Models tab, or use Rules.',
     bar: { hidden: 'Status bar item hidden.', shown: 'Status bar item shown.' }
   },
   es: {
     modes: { off: 'desactivada', rules: 'activada (reglas)', ai: 'activada (IA)' },
-    tooltip: (state, last) =>
-      `Clic: abre la barra lateral derecha (${SIDEBAR_KEY}), luego la pestaña de la bombilla «${BRAND}».\n${state} Cámbiala en el engranaje del panel o en la paleta de comandos.${last}\nAjustes y actualizaciones: Ajustes → Plugins → ${BRAND}.`,
+    tooltip: (state) =>
+      `Clic: abre la barra lateral derecha (${SIDEBAR_KEY}), luego la pestaña de la bombilla «${BRAND}».\n${state} Cámbiala en el panel o en la paleta de comandos.\nAjustes y actualizaciones: Ajustes → Plugins → ${BRAND}.`,
     answer: (mode) => `La mejora automática está ${mode}.`,
     noModel: 'La mejora automática (IA) está activada, pero no tiene ningún modelo de API que usar: añade uno en Modelos, o usa Reglas.',
     bar: { hidden: 'Elemento de la barra de estado oculto.', shown: 'Elemento de la barra de estado visible.' }
   },
   vi: {
     modes: { off: 'tắt', rules: 'bật (quy tắc)', ai: 'bật (AI)' },
-    tooltip: (state, last) =>
-      `Bấm: mở thanh bên phải (${SIDEBAR_KEY}), rồi chọn tab bóng đèn "${BRAND}".\n${state} Đổi ở biểu tượng bánh răng của panel hoặc trong command palette.${last}\nCài đặt và cập nhật: Settings → Plugins → ${BRAND}.`,
+    tooltip: (state) =>
+      `Bấm: mở thanh bên phải (${SIDEBAR_KEY}), rồi chọn tab bóng đèn "${BRAND}".\n${state} Đổi ở biểu tượng bánh răng của panel hoặc trong command palette.\nCài đặt và cập nhật: Settings → Plugins → ${BRAND}.`,
     answer: (mode) => `Tự cải thiện đang ${mode}.`,
     noModel: 'Tự cải thiện (AI) đang bật nhưng không có model API nào để dùng: thêm một model trong tab Model, hoặc dùng Luật.',
     bar: { hidden: 'Đã ẩn mục trên thanh trạng thái.', shown: 'Đã hiện mục trên thanh trạng thái.' }
   },
   zh: {
     modes: { off: '关', rules: '开（规则）', ai: '开（AI）' },
-    tooltip: (state, last) => `点击：打开右侧边栏（${SIDEBAR_KEY}），再选灯泡标签 “${BRAND}”。\n${state}可在面板的齿轮图标下或命令面板中更改。${last}\n设置与更新：Settings → Plugins → ${BRAND}。`,
+    tooltip: (state) => `点击：打开右侧边栏（${SIDEBAR_KEY}），再选灯泡标签 “${BRAND}”。\n${state}可在面板的齿轮图标下或命令面板中更改。\n设置与更新：Settings → Plugins → ${BRAND}。`,
     answer: (mode) => `自动优化：${mode}。`,
     noModel: '自动优化（AI）已开启，但没有可用的 API 模型：请在“模型”中添加一个，或改用规则。',
     bar: { hidden: '状态栏项目已隐藏。', shown: '状态栏项目已显示。' }
@@ -710,6 +730,29 @@ function lastHookLine(lang: UiLanguage, last: HookRecord): string {
   return say('Last prompt ({when}): left unchanged for {agent}. {reason}', { when, agent, reason: last.reason ? render(last.reason, say) : '' }).trim()
 }
 
+/** What the shortcut for an agent's own input is doing (`working`), or what went wrong a moment ago. */
+let draftNote: { working: boolean; text: Message } | null = null
+let draftNoteTimer: ReturnType<typeof setTimeout> | null = null
+/** How long the status bar item shows what went wrong. */
+const DRAFT_NOTE_MS = 30_000
+
+/** The longest tooltip Orca takes: with a longer one it refuses the whole update, and the item stands still. */
+const TOOLTIP_MAX = 256
+/**
+ * The tooltip within that limit: what is new first, then the plugin's own lines (what a click does,
+ * the state, where the settings are) as far as they fit. The state line stays before the others.
+ */
+export function fitTooltip(news: string, own: string): string {
+  const [click, state, ...rest] = own.split('\n')
+  let text = news
+  for (const line of news ? [state, click, ...rest] : [click, state, ...rest]) {
+    const next = text ? `${text}\n${line}` : line
+    if (next.length <= TOOLTIP_MAX) text = next
+  }
+  if (!text) text = state
+  return text.length <= TOOLTIP_MAX ? text : `${text.slice(0, TOOLTIP_MAX - 1).trimEnd()}…`
+}
+
 async function refreshStatusBar(orca: OrcaWorkerApi): Promise<void> {
   if (!orca.host.has('statusBar.update')) return
   const all = await orca.settings.get()
@@ -726,14 +769,16 @@ async function refreshStatusBar(orca: OrcaWorkerApi): Promise<void> {
   // there. Only what `statusBar.update` may change is touched.
   const last = autoEnhanceMode === 'off' ? null : lastHook
   const missed = autoEnhanceMode === 'ai' && last?.outcome === 'skipped' && last.reason?.code !== 'hook.may_be_command'
+  const draft = draftNote
+  const news = draft ? render(draft.text, (text, params) => translate(lang, text, params)).trim() : last ? lastHookLine(lang, last) : ''
   await orca.host
     .call('statusBar.update', {
       id: 'auto-enhance',
       visible: display !== 'hidden',
-      text: display === 'icon' ? '' : statusBarText(autoEnhanceMode),
+      text: display === 'icon' ? '' : draft?.working ? `${BRAND_SHORT}…` : statusBarText(autoEnhanceMode),
       icon: 'lightbulb',
-      tone: autoEnhanceMode === 'off' ? 'neutral' : state.stuck || missed ? 'warning' : 'accent',
-      tooltip: words.tooltip(state.sentence, last ? `\n${lastHookLine(lang, last)}` : '')
+      tone: draft ? (draft.working ? 'accent' : 'warning') : autoEnhanceMode === 'off' ? 'neutral' : state.stuck || missed ? 'warning' : 'accent',
+      tooltip: fitTooltip(news, words.tooltip(state.sentence))
     })
     .catch(() => undefined)
 }
@@ -986,7 +1031,7 @@ function registerRunHandlers(orca: OrcaWorkerApi): void {
     // An agent that is waiting for an answer (a permission, a question) takes what is typed as that
     // answer, and Enter could approve what it asked. So the person is told first, and when they
     // send anyway the text is typed without Enter.
-    const { blocked, known } = await agentState(orca, terminalId)
+    const { blocked, known, agent } = await agentState(orca, terminalId)
     if (blocked && force !== true) throw hostError(msg('error.agent_blocked', { name: blocked }), 'conflict')
     const wantsEnter = force !== true && (enter ?? settings.sendPressEnter)
     // `force` is the press of "Type it without Enter": no Enter then, whatever the agent's state is
@@ -1331,6 +1376,9 @@ function registerDataHandlers(orca: OrcaWorkerApi): void {
       clearPersonalCache()
       forgetActivity()
       launchedPrompts.clear()
+      forgetDrafts()
+      agentStates.clear()
+      draftNote = null
       lastHook = null
       void refreshStatusBar(orca)
       await forgetTerminals(orca)
@@ -1510,6 +1558,84 @@ function registerAutoEnhance(orca: OrcaWorkerApi): void {
   })
 }
 
+/**
+ * Shows what the shortcut does. Orca shows no answer of a command that a key started, so the status
+ * bar item says it, and something that went wrong is a notification as well. A failed run's reason is
+ * in the tooltip only: a provider's message can quote the request.
+ */
+async function showDraft(orca: OrcaWorkerApi, note: typeof draftNote): Promise<void> {
+  draftNote = note
+  if (draftNoteTimer) clearTimeout(draftNoteTimer)
+  draftNoteTimer = null
+  if (note && !note.working) {
+    draftNoteTimer = setTimeout(() => {
+      draftNote = null
+      void refreshStatusBar(orca)
+    }, DRAFT_NOTE_MS)
+    if (orca.host.has('notifications.show')) {
+      const lang = await workerLanguage(orca)
+      const text = note.text.code === 'draft.failed' ? msg('draft.see_status_bar') : note.text
+      const body = render(text, (template, params) => translate(lang, template, params)).trim()
+      await orca.host.call('notifications.show', { title: BRAND, body }).catch(() => undefined)
+    }
+  }
+  await refreshStatusBar(orca)
+}
+
+/** The shortcut that enhances the text typed in an agent's own input, in place (src/draft.ts). */
+function registerDraft(orca: OrcaWorkerApi): void {
+  orca.commands.register('draft.enhance', async () => {
+    const { privacy, sendMode } = await readSettings(orca)
+    const focused = await orca.host.call('workspace.readContext', {}).catch(() => null)
+    const workspace = focused ? await findFocusedWorkspace(orca, focused) : null
+    /** Announces a long run, once its prompt is in the input. */
+    let announce = () => {}
+    const answer = await pressDraft(orca, {
+      refused: !privacy.allowTerminalRead ? msg('note.terminal_off') : !privacy.allowTerminalSend ? msg('error.send_off') : null,
+      place: {
+        workspaceId: workspace?.id ?? null,
+        path: workspace && isLocalWorkspace(workspace) ? workspace.path : null,
+        terminals: focused?.terminals.map((terminal) => terminal.id) ?? []
+      },
+      singleLine: sendMode === 'single-line',
+      waiting: async (terminalId) => {
+        const { blocked, known } = await agentState(orca, terminalId)
+        const last = known ? undefined : agentStates.get(terminalId)
+        const name = blocked ?? (last && needsPerson(last.state) ? last.name : null)
+        return name ? msg('error.agent_blocked', { name }) : known || last ? null : msg('draft.unsure', { where: raw('') })
+      },
+      enhance: async (prompt, terminalId, signal) => {
+        const started = Date.now()
+        const result = await enhance(orca, { prompt, terminalId, ...(workspace ? { workspaceId: workspace.id } : {}) }, signal, undefined, RUN_LIMITS.totalMs)
+        // No model was asked: a prompt that is only a command stays as it is.
+        if (!result.profile) return { note: result.notes[0] ?? msg('note.command_only') }
+        if (signal.aborted) return { prompt: result.enhanced, kept: false }
+        const model = result.attempts.find((attempt) => attempt.ok)?.model ?? result.profile.model
+        announce = () => void notifyDone(orca, result.settings, model, Date.now() - started)
+        const { settings, style, project } = result
+        const kept = await addHistory(orca, settings, { original: prompt, enhanced: result.enhanced, style, model, source: 'panel', ...(project ? { project } : {}) }).then(
+          () => settings.historyLimit > 0 && settings.privacy.saveHistory,
+          (error) => {
+            orca.log(`history: ${(error as Error).message}`)
+            return false
+          }
+        )
+        return { prompt: result.enhanced, kept }
+      },
+      began: () => void showDraft(orca, { working: true, text: msg('draft.working') }),
+      ended: (problem) => {
+        void showDraft(orca, problem && { working: false, text: problem })
+        if (!problem) announce()
+      }
+    })
+    if (!DRAFT_AT_WORK.has(answer.code)) await showDraft(orca, { working: false, text: answer })
+    const lang = await workerLanguage(orca)
+    return render(answer, (template, params) => translate(lang, template, params)).trim()
+  })
+}
+/** The answers that are no refusal: the run itself shows what it does. */
+const DRAFT_AT_WORK: ReadonlySet<string> = new Set(['draft.working', 'draft.restoring', 'draft.stopped'])
+
 /** Commands and the status bar item. */
 function registerCommands(orca: OrcaWorkerApi): void {
   orca.commands.register('auto-enhance.cycle', async () => {
@@ -1633,6 +1759,7 @@ function registerIntegrations(orca: OrcaWorkerApi): void {
   })
   orca.events.on('agent.status.changed', (event) => {
     learnTerminal(orca, event.terminalId, event.workspaceId)
+    if (event.terminalId) noteAgentState(event.terminalId, event)
     if (live.allowAgentActivity) recordStatus(event)
   })
   orca.hooks.on('editor.save.before', (event) => {
@@ -1726,4 +1853,5 @@ export default function activate(orca: OrcaWorkerApi): void {
   registerDataHandlers(orca)
   registerAutoEnhance(orca)
   registerCommands(orca)
+  registerDraft(orca)
 }

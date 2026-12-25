@@ -1020,7 +1020,13 @@ export function SettingsSection() {
   const hookOptions = hookModels()
   return (
     <div className="flex flex-col gap-4">
-      <Group title={t('Auto-enhance')} hint={t('Launch, task and orchestration prompts. Prompts you type yourself are never changed. The text for Rules is in Settings → Plugins → Enhance Prompt.')}>
+      <Group title={t('Shortcut')}>
+        <Row
+          title={t("Enhance in the agent's own input")}
+          description={t("Type in the agent as usual, then press Ctrl+Shift+L (⌘⇧L on macOS): the enhanced prompt takes the place of your text, for you to read and send. Press it again to get your own text back. It works in Claude Code, Codex, Antigravity, OpenCode and OMP.")}
+        />
+      </Group>
+      <Group title={t('Auto-enhance')} hint={t('Launch, task and orchestration prompts. A prompt you type yourself is never changed on its own: that takes the shortcut. The text for Rules is in Settings → Plugins → Enhance Prompt.')}>
         <Row>
           <Segmented
             label={t('Auto-enhance prompts Orca sends to agents')}

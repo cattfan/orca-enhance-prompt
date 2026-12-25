@@ -157,6 +157,32 @@ result, or enhance again.
 
 ![The second button next to Enhance, and a prompt that was enhanced but held back: the agent is waiting for an answer](assets/guide/5-in-one-go.png)
 
+### In the agent's own input: one shortcut
+
+You can also stay in the agent. Type your request in its input as usual and, instead of Enter, press
+**Ctrl+Shift+L** (⌘⇧L on macOS). The enhanced prompt takes the place of your text in the same input:
+read it, change it, and press Enter yourself. The shortcut never presses Enter.
+
+- **Press it again** on the enhanced prompt to get your own text back. Once you have changed the prompt,
+  the press enhances it instead. A prompt taller than the input is known by the part you can see: a
+  change you made further up is not noticed, and goes when your own text comes back.
+- A long prompt takes Codex a few seconds: it goes in part by part, so Codex does not fold it into
+  "[Pasted Content]".
+- **Press it while it works** to stop: your text stays as you typed it. Meanwhile the status bar item
+  reads **Enhance…**.
+- It works in Claude Code, Codex, Antigravity CLI, OpenCode and OMP, in the terminal you have in
+  view. For another agent, or one in Orca's chat view, use the panel.
+- It uses the style, context level and language set under **Settings → Plugins → Enhance Prompt**, your
+  rules, and your models in their order.
+- When something is in doubt it leaves your text alone, and a notification says why: you typed on
+  meanwhile, the agent is asking you something, or the input holds more than it shows (a folded
+  paste, an image, a text that scrolls). Your text and a prompt that was written are in **History**.
+- It needs **Read terminal output** and **Send to terminals**. Of the terminal's screen only the text
+  you typed goes to the model.
+
+The command palette has it too: **Enhance Prompt: Enhance the text in the agent's input**. Other keys
+can be set in Orca's shortcut settings, under **Plugins**.
+
 **Agent in Orca's chat view?** Orca gives a plugin no way to type into its chat. When the workspace
 has an agent there and no terminal, the row under the result says so and has **Copy** where **Send**
 would be (Ctrl+Enter copies too): paste the prompt into the chat yourself. A terminal that runs no

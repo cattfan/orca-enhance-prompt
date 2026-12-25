@@ -728,7 +728,7 @@ export const PRIVACY_ROWS: SwitchRow<PrivacyKey>[] = [
     key: 'allowTerminalRead',
     group: 'reads',
     label: 'Read terminal output',
-    hint: 'The last lines of the terminal you picked, at the Max level only.',
+    hint: "The last lines of the terminal you picked, at the Max level only. Also, each time you press the shortcut, the screen of the terminal in view, to find the agent's input in it: of that screen, only the text you typed there goes to the model.",
     risk: 'A terminal shows whatever was printed: paths, logs, data. Values that look like keys, tokens or passwords are masked first, which cannot catch everything.',
     when: 'On to fix an error that is on screen in the terminal. Off when your terminals show secrets or customer data.'
   },
@@ -760,7 +760,7 @@ export const PRIVACY_ROWS: SwitchRow<PrivacyKey>[] = [
     key: 'allowTerminalSend',
     group: 'acts',
     label: 'Send to terminals',
-    hint: 'Type the prompt into the terminal you pick when you click Send. Off: use Copy instead.',
+    hint: "Type the prompt into the terminal you pick when you click Send, and into the agent's own input when you press the shortcut. Off: use Copy instead.",
     risk: 'Text is typed into a terminal for you, and with Enter on the agent starts on it at once. An agent that is waiting for an answer from you is never typed into unasked.',
     when: 'On for the normal flow. Off to be sure nothing is ever typed for you: Copy still works.'
   },

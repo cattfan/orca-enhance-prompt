@@ -59,6 +59,9 @@ Other actions:
 - **Copy**, **Refine** (arrow up) and **Clear**: the icons at the top of the card. Refine moves the result up into the prompt box, to enhance it again with another style or level.
 - **Context** (under Options): lists everything the model saw. Untick an item to leave it out next time.
 
+> [!TIP]
+> Prefer to type in the agent itself? Write your request in its input and press `Ctrl+Shift+L` (`⌘⇧L` on macOS): the enhanced prompt takes its place, and a second press brings your text back. See [In the agent's own input](user-guide.md#in-the-agents-own-input-one-shortcut).
+
 ## 5. Reuse from history
 
 The **History** tab keeps every enhanced prompt with its style, model and time. Search it, open one in the Enhance tab with the pencil, or copy it. Prompts rewritten by [auto-enhance](auto-enhance.md) are marked **auto**.

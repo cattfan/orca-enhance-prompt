@@ -25,7 +25,11 @@ import { assert, test } from 'orca/testing'
 type Entry = Record<string, unknown>
 type Manifest = { execution: string; capabilities: Entry[]; contributes: Record<string, Entry[]> }
 
-/** The same in every release from 2.5.0 on (2.6.1 alone had one setting more). */
+/**
+ * As of 3.0.0, which asks once more: the shortcut (a command and its key), Spanish in the panel's
+ * language setting, and settings that say what the shortcut reads and types. Before it, the same in
+ * every release from 2.5.0 on (2.6.1 alone had one setting more).
+ */
 const APPROVED: Record<string, Record<string, string>> = {
   capabilities: {
     'storage:own': '87183943d062', 'settings:own': 'c603840cc04e', 'secrets:own': '7cf0ad208a06', 'workspace:read': '600a46242b91',
@@ -35,26 +39,27 @@ const APPROVED: Record<string, Record<string, string>> = {
   panels: { enhance: 'by id' },
   commands: {
     'panel.open': 'bbc03e98c0c8', 'auto-enhance.cycle': 'ee0dddaf04d5', 'auto-enhance.off': '6135908e6bbf', 'auto-enhance.rules': '7212ad87d2f3',
-    'auto-enhance.ai': 'c90dd80814f8', 'status-bar.toggle': 'e61c196b1e59'
+    'auto-enhance.ai': 'c90dd80814f8', 'status-bar.toggle': 'e61c196b1e59', 'draft.enhance': '8c4bc23f808d'
   },
+  keybindings: { 'draft.enhance': '9fb98b03f912' },
   statusBarItems: { 'auto-enhance': '9937f30ecb45' },
   hooks: { 'agent.prompt.before': '9ae9367d7cbc', 'agent.tool.after': '72ad837d1088', 'editor.save.before': 'b5340a7b03fa' },
   events: { 'workspace.changed': '5630f913aa4e', 'agent.status.changed': '19cd2cd9f0f0' },
   settings: {
-    uiLanguage: '95634734562c', statusBarItem: '571cdb383aa2', defaultStyle: '4369b1374e9f', outputLanguage: 'e81656cb1a85',
+    uiLanguage: 'c776e3a614e1', statusBarItem: '571cdb383aa2', defaultStyle: '4369b1374e9f', outputLanguage: 'e81656cb1a85',
     customInstructions: 'fbb1f8727c66', contextLevel: 'f5a62b67c4d1', terminalLines: '477455e916de', extraContextFiles: '204c6516c5de',
     excludePatterns: '50a17aeb0ced', adaptToAgent: '6389029954f7', fallbackEnabled: '8eaaa9e05243', fallbackOn: '2febe871960d',
     timeoutSeconds: 'ae1cdf5f21ed', sendMode: 'd15bf2d2281a', sendPressEnter: '6d1a43715235', historyLimit: '57be090e4de9',
-    notifyWhenDone: 'c3e2238cb683', autoEnhanceMode: 'eb1aaa2cb8f0', autoEnhanceAppend: 'eb267c00e498', autoEnhanceMinLength: '0ff71f03d06b',
-    autoEnhanceContext: '30b9af1cf073', allowProjectFiles: '1c355d4c161c', allowGit: '78b95179ad8f', allowTerminalRead: 'c299ff41449f',
+    notifyWhenDone: 'c3e2238cb683', autoEnhanceMode: '503ecaf7658e', autoEnhanceAppend: 'eb267c00e498', autoEnhanceMinLength: '0ff71f03d06b',
+    autoEnhanceContext: '30b9af1cf073', allowProjectFiles: '6d6a83ac8714', allowGit: '78b95179ad8f', allowTerminalRead: 'bd1445f4e3fd',
     allowOtherAgents: '27d3ae474b85', otherAgentsMax: '0d497af48ab7', otherAgentsLines: 'b8d2b32f6969', allowAgentActivity: 'cd0c7ea876f9',
-    allowEditorSaves: 'a3cf5962ea3f', allowTerminalSend: 'bbd2e8cb7f74', allowAgentLaunch: '8ebc3a828750', allowOpenFiles: '846a9e3f2835',
+    allowEditorSaves: 'a3cf5962ea3f', allowTerminalSend: 'd8d0e79fc6da', allowAgentLaunch: '8ebc3a828750', allowOpenFiles: '846a9e3f2835',
     saveHistory: '70903e149c53', allowEnvKeys: 'a5d705df4400', allowOnlineModelLists: '8f4d7ae0e93c'
   }
 }
 
 const fingerprint = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 12)
-const nameOf = (entry: Entry) => String(entry.id ?? entry.key ?? entry.event ?? entry.on ?? entry.kind)
+const nameOf = (entry: Entry) => String(entry.id ?? entry.command ?? entry.key ?? entry.event ?? entry.on ?? entry.kind)
 
 /** Each entry by what Orca compares of it (see the top of this file). */
 function identities(manifest: Manifest): Record<string, Record<string, string>> {

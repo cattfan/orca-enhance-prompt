@@ -95,6 +95,28 @@ The test suite usually finishes in seconds, but some tests start real processes 
   and a new condition gets a case in `src/send-after.test.tsx`. The switch is the panel's own
   (`sendAfterEnhance`, a `persist: 'plugin'` atom drawn from `SEND_AFTER_ROW`), because a new
   setting in the manifest asks every user to approve again.
+- **The shortcut changes an agent's input only when it is sure of it** (`draft.enhance`:
+  `src/draft.ts` does the steps, `src/input-box.ts` reads the box and writes the keys, with no Orca
+  in it). It needs "Read terminal output" and "Send to terminals", an agent that is not waiting for
+  the person, a box it recognises and can read whole. It looks at the screen after every step:
+  before it empties the box (the text may have changed), before it types (the box must be empty) and
+  after. Whatever is in doubt leaves the text alone and is said in a notification. What the person types
+  meanwhile is never cleared: the box is compared with the text that should stand there (`isPartOf`),
+  and their own text is kept (`owed`) until the change is done, so a failed one can be undone. An agent
+  outside the focused workspace is judged by Orca's last event about it, and with no word from Orca
+  nothing is typed.
+  Never type a carriage return, not inside a paste either: Codex sends the prompt on it. A line
+  break is a line feed inside a bracketed paste, and for OMP, which drops that one and takes a
+  line feed outside a paste for Enter, it is Shift+Enter (`fillWrites`). On Windows Codex takes all that
+  arrives without a pause for one paste and folds it from 1,000 characters on: it gets shorter writes,
+  each once the one before is on the screen.
+  The screen comes from Orca's command line (`orca terminal read --screen`), since the host API has
+  neither the screen nor which terminal is shown. Orca takes the text it recognises as typed out of
+  the rows and gives it as `draft`; the box is blank in the rows then. For Claude Code and Codex the
+  draft alone says what is typed, since their suggestions look like text in the rows.
+  A CLI's box changes with its version: look at the real one (every layout: at the start, in a
+  session, scrolled) before changing how it is read, and write the test's rows by hand. A captured
+  screen can hold the person's account.
 - **A notice's button is plain data** (`NoticeAction` in `src/panel/state.ts`); `runNoticeAction`
   in `src/panel/actions.ts` does the work, so it is tested, and the web UI only draws the button.
   Undo of a removed history entry goes by its id (`history.restore`): the worker keeps the entry
@@ -217,10 +239,14 @@ The test suite usually finishes in seconds, but some tests start real processes 
   unchanged, until the next one enhanced, as `noteHook` records them), and a preference of the panel
   lives in the panel's state (a `persist: 'plugin'` atom), not in `contributes.settings`.
   `src/manifest.test.ts` holds a fingerprint of every entry; when one must change or the manifest
-  must grow, say in the changelog that Orca will ask (as 2.5.0 did). Orca also saves no setting
-  value its enum does not list, so the language menu offers only the `uiLanguage` setting's values:
-  Spanish comes with Auto (Orca in Spanish) until a release that changes the manifest anyway adds
-  `es` to that setting and to `UI_LANGUAGES`.
+  must grow, say in the changelog that Orca will ask (as 2.5.0 and 3.0.0 did). Newer versions of
+  Orca (seen in 1.4.316) no longer ask for a reworded title, description or label of a setting, or
+  for the status bar item's text; older ones do, so the rule stays. Orca also saves no setting value
+  its enum does not list, so a language is offered in the menu only once the `uiLanguage` setting and
+  `UI_LANGUAGES` (`src/i18n.ts`) both have it; until then it comes with Auto.
+- **A status bar tooltip has at most 256 characters** (`TOOLTIP_MAX`): Orca refuses the whole update
+  for a longer one, and the item stands still. `fitTooltip` cuts it; `src/worker.test.ts` checks it in
+  every language and mode.
 - **Never commit temporary files**: scratch tests or measurements (`src/zz-*.test.ts`, timing
   scripts) stay out of git. `scripts/release.mjs` refuses to run while anything but the version,
   the three changelogs and `src/web-dist` is changed or untracked.

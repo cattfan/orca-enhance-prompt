@@ -117,6 +117,7 @@ OpenAI、Anthropic、OpenRouter、Gemini、Groq、DeepSeek、Mistral、Ollama、
 
 **另外还有：**
 
+- **[在 agent 自己的输入框中用一个快捷键](../user-guide.md#in-the-agents-own-input-one-shortcut)**：照常在 Claude Code、Codex、Antigravity、OpenCode 或 OMP 中输入，然后按 `Ctrl+Shift+L`（`⌘⇧L`）：优化后的提示词会替换你的文字，由你阅读并发送。再按一次即可恢复原文。
 - **[文件和截图](../user-guide.md#2-attach-files-and-screenshots)**：粘贴截图、拖放或附加文件；能看图的模型会使用图片，文本文件加入上下文（长文件只取开头和结尾），提示词会为 agent 列出每个文件路径。
 - **[规则与提示词结构](../rules-and-fixes.md)**：适用于当前项目的规则，以及提示词要使用的标题（内置结构也可编辑）。
 - **[技能与命令](../user-guide.md#skills-and-commands)**：在一个列表中查看项目的斜杠命令、技能和子代理，或直接输入 `/`；你选的命令会原样保留在优化后提示词的开头。输入框下方的快捷模式一键切换风格。

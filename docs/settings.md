@@ -58,6 +58,8 @@ The row of [quick modes](user-guide.md#quick-modes) under the prompt box picks a
 
 Shortcuts in the panel: **Enter** enhances, **Shift+Enter** is a new line, **Ctrl+Enter** (⌘+Enter on a Mac) sends the result once it is the one for the text in the box, and **Ctrl+/** (⌘+/ on a Mac) in the prompt box opens **Skills & commands**. An agent that is waiting for an answer from you is not typed into before you say so, and then without Enter. When Orca cannot say what an agent is doing, the prompt is typed without Enter as well, whatever **Press Enter after sending** says.
 
+In an agent's own input, **Ctrl+Shift+L** (⌘⇧L on a Mac) puts the enhanced prompt in the place of what you typed, and a second press puts your text back. See the [user guide](user-guide.md#in-the-agents-own-input-one-shortcut).
+
 **Send right after enhancing** is a switch of the panel, not of this page: gear icon → **What it may do**. Off by default; on, Ctrl+Enter in the prompt box (and a second button next to Enhance) enhances and sends in one go, without a read in between. See the [user guide](user-guide.md#in-one-go-enhance-and-send-without-reading).
 
 ## Status bar
@@ -84,3 +86,4 @@ The switch **Ask for feedback now and then** is in the panel only, under **Feedb
 | Enhance Prompt: Cycle auto-enhance | Off → Rules → AI |
 | Enhance Prompt: Auto-enhance off / with rules / with AI | Sets the mode |
 | Enhance Prompt: Show / hide status bar item | Toggles the status bar item |
+| Enhance Prompt: Enhance the text in the agent's input | What **Ctrl+Shift+L** (⌘⇧L) does: [in the agent's own input](user-guide.md#in-the-agents-own-input-one-shortcut) |

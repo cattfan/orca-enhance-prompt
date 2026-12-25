@@ -457,7 +457,7 @@ test('"Auto-enhance with AI" with no model it can ask says so: the command\'s an
   const sentence = 'Auto-enhance (AI) is on, but has no API model to use: add one in the Models tab, or use Rules.'
   assert.equal(await worker.command('auto-enhance.ai'), sentence)
   assert.deepEqual([shown().text, shown().tone], ['Enhance: On', 'warning'])
-  assert.ok(shown().tooltip.includes(`\n${sentence} Change it under the panel's gear icon or in the command palette.\n`), shown().tooltip)
+  assert.ok(shown().tooltip.includes(`\n${sentence} Change it under the panel's gear icon or in the command palette.`), shown().tooltip)
   // Rules need no model.
   assert.equal(await worker.command('auto-enhance.rules'), 'Auto-enhance is on (rules).')
   assert.equal(shown().tone, 'accent')
@@ -497,8 +497,8 @@ test('the status bar says what auto-enhance did with the last prompt: one it lef
   assert.deepEqual(await worker.hooks.fire('agent.prompt.before', event), { kind: 'continue', event })
   await settled()
   assert.deepEqual([shown().text, shown().tone], ['Enhance: On', 'warning'])
-  // In the panel's language, with the words the Settings section uses, and why; the rest of the tooltip stays.
-  assert.match(shown().tooltip, /\nPrompt gần nhất \(\d\d:\d\d\): để nguyên cho claude\. \S[^\n]*\n/)
+  // First, in the panel's language, with the words the Settings section uses, and why; then the plugin's own lines, as far as they fit.
+  assert.match(shown().tooltip, /^Prompt gần nhất \(\d\d:\d\d\): để nguyên cho claude\. \S[^\n]*\n/)
   assert.match(shown().tooltip, /Tự cải thiện đang bật \(AI\)\. Đổi ở biểu tượng bánh răng của panel/)
   // It stays a warning until the next prompt it enhances; then bright again, and the tooltip says so.
   failing = false
@@ -506,7 +506,7 @@ test('the status bar says what auto-enhance did with the last prompt: one it lef
   assert.equal(next.kind === 'continue' && next.event.prompt, 'Add a health check endpoint at /healthz that answers 200.')
   await settled()
   assert.equal(shown().tone, 'accent')
-  assert.match(shown().tooltip, /\nPrompt gần nhất \(\d\d:\d\d\): đã viết lại cho claude bằng \S+\.\n/)
+  assert.match(shown().tooltip, /^Prompt gần nhất \(\d\d:\d\d\): đã viết lại cho claude bằng \S+\.\n/)
   // Off: dimmed, and nothing about the last prompt (auto-enhance is not at work).
   failing = true
   await worker.hooks.fire('agent.prompt.before', event)
@@ -521,7 +521,7 @@ test('the status bar says what auto-enhance did with the last prompt: one it lef
   const command = { ...event, prompt: '/review the login page' }
   assert.deepEqual(await worker.hooks.fire('agent.prompt.before', command), { kind: 'continue', event: command })
   await settled()
-  assert.match(shown().tooltip, /\nPrompt gần nhất \(\d\d:\d\d\): để nguyên cho claude\. Prompt bắt đầu bằng một từ có thể là lệnh/)
+  assert.match(shown().tooltip, /^Prompt gần nhất \(\d\d:\d\d\): để nguyên cho claude\. Prompt bắt đầu bằng một từ có thể là lệnh/)
   assert.equal(shown().tone, 'accent')
   // A warning left by AI mode is not carried into Rules mode, which skips nothing.
   await worker.hooks.fire('agent.prompt.before', event)
@@ -539,6 +539,34 @@ test('the status bar says what auto-enhance did with the last prompt: one it lef
   await worker.deactivate()
 })
 
+test('the status bar tooltip stays within the 256 characters Orca takes (it refuses the whole update of a longer one), in every language and mode, whatever a provider answered', async () => {
+  const realFetch = globalThis.fetch
+  globalThis.fetch = (async () => new Response(JSON.stringify({ error: { message: 'overloaded '.repeat(60) } }), { status: 503 })) as typeof fetch
+  try {
+    for (const uiLanguage of ['en', 'es', 'vi', 'zh']) {
+      for (const profiles of [[], [{ id: 'oa', name: 'OpenAI', preset: 'openai', provider: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4.1-mini', maxTokens: 2000, enabled: true, command: '', args: '' }]]) {
+        const host = mockHost({ settings: { uiLanguage }, storage: { models: { profiles } }, secrets: { 'apiKey.oa': 'k' }, results: { 'statusBar.update': { ok: true } } })
+        const worker = await mountWorker(main, { host })
+        for (const mode of ['off', 'rules', 'ai']) {
+          await worker.command(`auto-enhance.${mode}`)
+          await worker.hooks.fire('agent.prompt.before', { agent: 'claude', terminalId: 't1', prompt: 'add a health check endpoint', inputKind: 'orchestration' })
+        }
+        await new Promise((resolve) => setTimeout(resolve, 30))
+        const shown = host.callsOf('statusBar.update') as { tooltip: string }[]
+        assert.ok(shown.length >= 5)
+        for (const { tooltip } of shown) assert.ok(tooltip.length <= 256, `${uiLanguage}: ${tooltip.length} ${tooltip}`)
+        await worker.deactivate()
+      }
+    }
+  } finally {
+    globalThis.fetch = realFetch
+  }
+  // What is new comes first and is cut only when it alone is too long; then the state, then the rest.
+  assert.equal(main.fitTooltip('', 'click\nstate\nsettings'), 'click\nstate\nsettings')
+  assert.equal(main.fitTooltip('news', 'click\nstate\nsettings'), 'news\nstate\nclick\nsettings')
+  assert.equal(main.fitTooltip('n'.repeat(250), 'click\nstate\nsettings'), 'n'.repeat(250) + '\nstate')
+  assert.match(main.fitTooltip('n'.repeat(400), 'click\nstate'), /^n{255}…$/)
+})
 test("the worker's own words take the plugin's name from BRAND: it is typed by hand nowhere in the worker", async () => {
   const { readFileSync } = await import('node:fs')
   const { BRAND } = await import('./brand.ts')
