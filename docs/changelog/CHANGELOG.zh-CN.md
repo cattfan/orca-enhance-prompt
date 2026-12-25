@@ -3,6 +3,31 @@
 [CHANGELOG.md](../../CHANGELOG.md) 的中文版，面板语言为中文时显示在 **新功能** 中。格式遵循
 [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/)。
 
+## [3.0.0] - 2026-12-25
+
+### 新增
+
+- 在 Claude Code、Codex、Antigravity CLI、OpenCode 或 OMP 的输入框中按 **Ctrl+Shift+L**（macOS 为 ⌘⇧L），优化后的提示词会替换你输入的文字，由你阅读并发送；再按一次即可恢复原文。此版本新增了一个命令和一个快捷键，因此 Orca 会请你批准一次这次更新。
+- **Antigravity CLI** 和 **OMP** 会被自动发现并一键添加，使用你自己的账号运行，并关闭其工具。
+- Orca 能启动的其他代理（OpenCode、Qwen Code、Cursor CLI 等）也会被找到，并带有 **设置** 按钮：它会打开一个已填好程序的 **Custom CLI**。
+- **繁體中文**：面板支持繁体中文，感谢 [@TW199501](https://github.com/TW199501)（[#6](https://github.com/cattfan/orca-enhance-prompt/pull/6)），语言菜单中也提供它和 **Español**。
+- 在包含多个包的仓库中，被引用文件所在包的技术栈与命令会加入上下文。
+
+### 变更
+
+- 优化后的提示词更短：清楚的单个修复请求只需几行，不再列出任何代理都会自己做的步骤。
+- 你给出的例子仍然只是例子，代理会被要求在问题出现的所有地方修复根因，而不只是你看到的地方。
+- 上下文中的代码按函数引用：定义某个名称的文件排在前面，相关行列在所属的函数或类之下，并附上文件其余部分的大纲，同时列出该文件的测试。
+- 在最大级别，文件选择器能看到项目的更多部分，并给出还应搜索的内容，这对用与代码不同的语言写的请求有帮助。
+- **读取终端输出** 和 **发送到终端** 说明了快捷键会读取和输入什么。
+
+### 修复
+
+- 通过普通 `http` 访问你自己网络中的模型（家中服务器上的 Ollama 或 LM Studio）不再被拒绝，也不需要 key；“模型”中会提示发往那里的内容未加密（[#9](https://github.com/cattfan/orca-enhance-prompt/issues/9)）。
+- 在显示器不是 `wayland-0` 的 Wayland 桌面上，**复制** 可以正常使用，感谢 [@oxakromax](https://github.com/oxakromax)（[#8](https://github.com/cattfan/orca-enhance-prompt/pull/8)）。
+- 立即退出的剪贴板工具不再导致插件停止运行。
+- 当提示文字超过 Orca 接受的长度时，状态栏项目不再停止更新。
+
 ## [2.9.0] - 2026-12-04
 
 ### 新增

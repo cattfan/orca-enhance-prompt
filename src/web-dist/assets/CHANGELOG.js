@@ -8,6 +8,31 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 Translations: [Tiếng Việt](docs/changelog/CHANGELOG.vi.md), [中文](docs/changelog/CHANGELOG.zh-CN.md),
 [繁體中文](docs/changelog/CHANGELOG.zh-TW.md).
 
+## [3.0.0] - 2026-12-25
+
+### Added
+
+- **Ctrl+Shift+L** (⌘⇧L on macOS) in the input of Claude Code, Codex, Antigravity CLI, OpenCode or OMP puts the enhanced prompt in the place of what you typed, for you to read and send; a second press brings your own text back. It adds a command and a shortcut, so Orca asks you to approve this update once.
+- **Antigravity CLI** and **OMP** are detected and added in one click, and run on your own account with their tools off.
+- The other agents Orca can start (OpenCode, Qwen Code, Cursor CLI and more) are found too, with **Set up**: it opens a **Custom CLI** with the program filled in.
+- **繁體中文**: the panel speaks Traditional Chinese, thanks to [@TW199501](https://github.com/TW199501) ([#6](https://github.com/cattfan/orca-enhance-prompt/pull/6)), and the language menu offers it and **Español**.
+- In a repository of several packages, the stack and commands of the packages the quoted files are in join the context.
+
+### Changed
+
+- Enhanced prompts are shorter: a clear request for one fix gets a few lines, without the steps any agent takes anyway.
+- The examples you give stay examples, and the agent is asked to fix the cause wherever it shows, not only where you saw it.
+- Code in the context is quoted by function: a file that defines a name ranks first, its lines come under the function or class they are in, with an outline of the rest of the file, and its tests are named.
+- At the Max level the file picker sees more of the project and names what else to search for, which helps a request written in another language than the code.
+- **Read terminal output** and **Send to terminals** say what the shortcut reads and types.
+
+### Fixed
+
+- A model on your own network over plain \`http\` (Ollama or LM Studio on a home server) is no longer refused, and needs no key; the Models tab says when what goes there is unencrypted ([#9](https://github.com/cattfan/orca-enhance-prompt/issues/9)).
+- **Copy** works on Wayland desktops whose display is not \`wayland-0\`, thanks to [@oxakromax](https://github.com/oxakromax) ([#8](https://github.com/cattfan/orca-enhance-prompt/pull/8)).
+- A clipboard tool that quits at once no longer stops the plugin.
+- The status bar item no longer stands still when its tooltip would be longer than Orca takes.
+
 ## [2.9.0] - 2026-12-04
 
 ### Added
@@ -695,6 +720,7 @@ Translations: [Tiếng Việt](docs/changelog/CHANGELOG.vi.md), [中文](docs/ch
 - Auto-enhance hook for prompts Orca sends to agents (rules or AI), toggled from the status bar.
 - Bracketed paste for multi-line prompts.
 
+[3.0.0]: https://github.com/cattfan/orca-enhance-prompt/releases/tag/v3.0.0
 [2.9.0]: https://github.com/cattfan/orca-enhance-prompt/releases/tag/v2.9.0
 [2.8.1]: https://github.com/cattfan/orca-enhance-prompt/releases/tag/v2.8.1
 [2.8.0]: https://github.com/cattfan/orca-enhance-prompt/releases/tag/v2.8.0

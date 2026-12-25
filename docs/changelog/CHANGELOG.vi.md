@@ -3,6 +3,31 @@
 Bản tiếng Việt của [CHANGELOG.md](../../CHANGELOG.md), hiện trong mục **Có gì mới** của panel khi
 panel dùng tiếng Việt. Định dạng theo [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/).
 
+## [3.0.0] - 2026-12-25
+
+### Thêm mới
+
+- **Ctrl+Shift+L** (⌘⇧L trên macOS) trong ô nhập của Claude Code, Codex, Antigravity CLI, OpenCode hoặc OMP thay chữ bạn gõ bằng prompt đã cải thiện, để bạn đọc rồi tự gửi; bấm lần nữa để lấy lại chữ của mình. Bản này thêm một lệnh và một phím tắt, nên Orca hỏi bạn duyệt bản cập nhật một lần.
+- **Antigravity CLI** và **OMP** được tự phát hiện, bấm một lần là thêm, và chạy trên tài khoản của bạn với công cụ của chúng đã tắt.
+- Các agent khác mà Orca mở được (OpenCode, Qwen Code, Cursor CLI…) cũng được tìm thấy, kèm nút **Thiết lập**: nút này mở một **Custom CLI** đã điền sẵn chương trình.
+- **繁體中文**: panel có tiếng Trung phồn thể, nhờ [@TW199501](https://github.com/TW199501) ([#6](https://github.com/cattfan/orca-enhance-prompt/pull/6)), và menu ngôn ngữ có thêm nó cùng **Español**.
+- Trong một repository có nhiều package, stack và lệnh của các package chứa file được trích dẫn được đưa vào ngữ cảnh.
+
+### Thay đổi
+
+- Prompt đã cải thiện ngắn hơn: một yêu cầu rõ ràng để sửa một lỗi chỉ còn vài dòng, không kèm các bước mà agent nào cũng tự làm.
+- Ví dụ bạn đưa ra vẫn là ví dụ, và agent được dặn sửa nguyên nhân ở mọi chỗ nó xuất hiện, không chỉ chỗ bạn thấy.
+- Code trong ngữ cảnh được trích theo hàm: file định nghĩa một tên được xếp trước, các dòng nằm dưới hàm hoặc lớp chứa chúng, kèm sơ lược phần còn lại của file, và các test của file được nêu tên.
+- Ở mức Tối đa, bộ chọn file thấy nhiều hơn của dự án và nêu thêm những gì nên tìm, giúp cho yêu cầu viết bằng ngôn ngữ khác với code.
+- **Đọc output terminal** và **Gửi vào terminal** nói rõ phím tắt đọc gì và gõ gì.
+
+### Sửa lỗi
+
+- Model trong mạng riêng của bạn qua `http` thường (Ollama hoặc LM Studio trên máy chủ ở nhà) không còn bị từ chối và không cần key; tab Model báo khi những gì gửi tới đó không được mã hoá ([#9](https://github.com/cattfan/orca-enhance-prompt/issues/9)).
+- **Sao chép** hoạt động trên desktop Wayland có display khác `wayland-0`, nhờ [@oxakromax](https://github.com/oxakromax) ([#8](https://github.com/cattfan/orca-enhance-prompt/pull/8)).
+- Công cụ clipboard thoát ngay không còn làm plugin ngừng chạy.
+- Mục trên thanh trạng thái không còn đứng yên khi chú thích của nó dài hơn mức Orca nhận.
+
 ## [2.9.0] - 2026-12-04
 
 ### Thêm mới

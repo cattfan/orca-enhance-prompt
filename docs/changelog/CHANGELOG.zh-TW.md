@@ -3,6 +3,31 @@
 [CHANGELOG.md](../../CHANGELOG.md) 的繁體中文版，面板語言為繁體中文時顯示在 **新功能** 中。格式遵循
 [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/)。
 
+## [3.0.0] - 2026-12-25
+
+### 新增
+
+- 在 Claude Code、Codex、Antigravity CLI、OpenCode 或 OMP 的輸入框中按 **Ctrl+Shift+L**（macOS 為 ⌘⇧L），最佳化後的提示詞會取代你輸入的文字，由你閱讀並傳送；再按一次即可恢復原文。此版本新增了一個命令和一個快捷鍵，因此 Orca 會請你核准一次這次更新。
+- **Antigravity CLI** 和 **OMP** 會被自動偵測並一鍵新增，使用你自己的帳號執行，並關閉其工具。
+- Orca 能啟動的其他代理（OpenCode、Qwen Code、Cursor CLI 等）也會被找到，並附有 **設定** 按鈕：它會開啟一個已填好程式的 **Custom CLI**。
+- **繁體中文**：面板支援繁體中文，感謝 [@TW199501](https://github.com/TW199501)（[#6](https://github.com/cattfan/orca-enhance-prompt/pull/6)），語言選單中也提供它和 **Español**。
+- 在包含多個套件的儲存庫中，被引用檔案所在套件的技術棧與命令會加入上下文。
+
+### 變更
+
+- 最佳化後的提示詞更短：清楚的單一修正請求只需幾行，不再列出任何代理都會自己做的步驟。
+- 你給出的例子仍然只是例子，代理會被要求在問題出現的所有地方修正根因，而不只是你看到的地方。
+- 上下文中的程式碼按函式引用：定義某個名稱的檔案排在前面，相關行列在所屬的函式或類別之下，並附上檔案其餘部分的大綱，同時列出該檔案的測試。
+- 在最大級別，檔案選擇器能看到專案的更多部分，並給出還應搜尋的內容，這對用與程式碼不同的語言寫的請求有幫助。
+- **讀取終端輸出** 和 **傳送到終端** 說明了快捷鍵會讀取和輸入什麼。
+
+### 修正
+
+- 透過一般 `http` 存取你自己網路中的模型（家中伺服器上的 Ollama 或 LM Studio）不再被拒絕，也不需要 key；“模型”中會提示發往那裡的內容未加密（[#9](https://github.com/cattfan/orca-enhance-prompt/issues/9)）。
+- 在顯示器不是 `wayland-0` 的 Wayland 桌面上，**複製** 可以正常使用，感謝 [@oxakromax](https://github.com/oxakromax)（[#8](https://github.com/cattfan/orca-enhance-prompt/pull/8)）。
+- 立即結束的剪貼簿工具不再導致外掛停止執行。
+- 當提示文字超過 Orca 接受的長度時，狀態列項目不再停止更新。
+
 ## [2.9.0] - 2026-12-04
 
 ### 新增
