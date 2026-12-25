@@ -670,7 +670,7 @@ const WORKER_WORDS: Record<string, { modes: Record<AutoMode, string>; tooltip: (
   },
   'zh-TW': {
     modes: { off: '關閉', rules: '開啟（規則）', ai: '開啟（AI）' },
-    tooltip: (state, last) => `點選：開啟右側邊欄（${SIDEBAR_KEY}），再選燈泡標籤「${BRAND}」。\n${state}可在面板的齒輪圖示下或命令面板中更改。${last}\n設定與更新：Settings → Plugins → ${BRAND}。`,
+    tooltip: (state) => `點選：開啟右側邊欄（${SIDEBAR_KEY}），再選燈泡標籤「${BRAND}」。\n${state}可在面板的齒輪圖示下或命令面板中更改。\n設定與更新：Settings → Plugins → ${BRAND}。`,
     answer: (mode) => `自動最佳化：${mode}。`,
     noModel: '自動最佳化（AI）已開啟，但沒有可用的 API 模型：請在「模型」中新增一個，或改用規則。',
     bar: { hidden: '狀態列項目已隱藏。', shown: '狀態列項目已顯示。' }
