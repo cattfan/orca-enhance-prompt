@@ -136,6 +136,15 @@ The test suite usually finishes in seconds, but some tests start real processes 
   rewriter guessed (the `follow-up` cases of the eval). With Auto, the language a request is plainly
   written in is named to the model (`detectLanguage`), and a prompt in another language than English
   translates the shapes' section names.
+- **A rewrite never makes the job smaller, and is no longer than it needs.** Measured on 2026-12-23
+  with real agents (Opus 5.6 and Gemini Helium, 116 runs on clear requests): no style was more often
+  right than the request itself, each cost 1.3 to 2.2 times as much, and a rewrite that listed the
+  user's examples as the whole job ("these three file types"), or asked for the same bug next door to
+  be listed instead of fixed, got less done. So `BASE` passes examples on as examples, asks for the
+  cause wherever it shows, and leaves out what a capable agent does by itself; the "Larger tasks"
+  additions are only for a request with several things or stages. A new rule in `BASE` has to tell
+  the agent something it would not do anyway. The `examples stay examples` and `one fix stays short`
+  cases of the eval count this, old wording against new.
 - **A first word is a command by the project's list, not by its look.** `splitLeadCommand`
   (`src/prompts.ts`) keeps a leading `/command`, `$skill` or `@agent` in front of the rewrite.
   Where the project's list was read for the prompt (`listRead`: the run's gather from Standard on,

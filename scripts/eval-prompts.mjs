@@ -99,6 +99,11 @@ const CASES = [
   // Prompting Claude Fable 5.2: a task with several steps is finished in one go and ends with a summary that stands on its own.
   { name: 'several steps: finish it, recap', style: 'detailed', prompt: 'move every scripts/*.test.mjs to TypeScript, update scripts/release.mjs to match, and get the whole test suite passing again', language: 'en', keep: ['scripts/release.mjs'], finish: true },
   // ...while a small change gets none of that.
+  // Examples the user names stay examples: written as the whole list, the agent fixes only those.
+  { name: 'examples stay examples, Vietnamese', style: 'balanced', prompt: 'bật xóa dòng trống mà file txt, md, json vẫn còn nguyên dòng trống', language: 'vi', keep: ['txt', 'json'], maxLines: 8, expect: [[/không chỉ|(mọi|tất cả|các|những)( các)? (loại|kiểu|định dạng|đuôi|file|tệp|chỗ|nơi)[^.\n]{0,30}(khác|cùng lỗi|cùng nguyên nhân|có cùng|đều)|mọi (loại|kiểu|định dạng|file|tệp|chỗ|nơi)|cùng (một )?(lỗi|nguyên nhân)[^.\n]{0,60}(chỗ|nơi|loại|file|tệp|hàm)/i, 'keeps the fix to the examples named']] },
+  { name: 'examples stay examples, detailed', style: 'detailed', prompt: 'dates are off by one day in the CSV export and the daily report for sales before 7am', language: 'en', keep: ['CSV'], expect: [[/\b(any ?where|everywhere|wherever|elsewhere|(any|every|all) other|other (places?|code|outputs?|reports?|paths?|features?|callers?|consumers?|exports?|screens?|views?)|not (just|only))\b/i, 'keeps the fix to the examples named']] },
+  // One clear fix gets a few lines, no sections.
+  { name: 'one fix stays short', style: 'balanced', prompt: 'the History tab shows the oldest entry first, it should be the newest', language: 'en', keep: ['History'], maxLines: 8, avoid: [[/^#{1,4} /m, 'has headings for one fix']] },
   { name: 'small change stays small', style: 'balanced', prompt: 'fix the typo "recieve" in README.md', language: 'en', keep: ['recieve', 'README.md'], maxChars: 1100, small: true },
   // The Off level, a remote workspace, project files switched off: the rewriter gets the request alone.
   // The agent has the whole project, so the prompt says what to find, not what the rewriter lacked.

@@ -78,7 +78,11 @@ The rewriter follows the prompting guidance of Anthropic (Claude, Claude Code, [
   written as approved; a hard limit says what it covers and why, without a bare "never" or "always";
 - for a task with several steps, the agent is told to finish every part and to work through ordinary
   obstacles (a failing command, a timeout) instead of stopping, to change only what the task needs
-  and list nearby problems at the end, and to close with a summary that stands on its own. A small
-  change gets none of this;
+  and list unrelated problems at the end, and to close with a summary that stands on its own. One
+  fix or one change of behavior gets none of this;
+- short: a clear request gets a few lines with what the agent could not know, not the steps it takes
+  anyway;
+- the examples you give stay examples: the agent is asked to fix the cause wherever it shows, not
+  only in the places you happened to name. Write "only" when you do mean only those;
 - the agent is not told how to think: no "think step by step", no request to write out its reasoning
   (newer Claude models can refuse that), no token budget, no order to use subagents.

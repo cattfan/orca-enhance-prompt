@@ -67,10 +67,10 @@ The **History** tab keeps every enhanced prompt with its style, model and time. 
 
 | Style | Shape of the prompt |
 | --- | --- |
-| Balanced | One-line goal, then Context, Requirements, Constraints and Done when, only where useful |
+| Balanced | One clear fix or change: a few lines with what the agent could not know. A larger task: one-line goal, then Context, Requirements, Constraints and Done when, only where useful |
 | Concise | A few tight sentences or bullets |
 | Detailed spec | Goal, background, numbered requirements, non-goals, edge cases, acceptance criteria |
-| Bug fix | Symptom, reproduction, root-cause investigation first, minimal fix, regression test |
+| Bug fix | Symptom, reproduction, root-cause investigation first, the cause fixed wherever it shows, regression test |
 | New feature | User value, behavior, API or UI surface, tests, done when |
 | Refactor | Target, motivation, behavior must not change, small steps, verification |
 | Code review | What to review, focus areas, findings by severity with `file:line`, no edits |

@@ -240,19 +240,34 @@ test('the rewriter follows the Fable 5.2 guidance: finish the task, named approv
   assert.match(system, /check that they are there before you answer/)
   assert.match(system, /works through ordinary obstacles/)
   assert.match(system, /stops early only for a deliberate blocker/)
-  assert.match(system, /A small change \(one edit in one place, such as a typo or a rename in one file\) gets none of these three/)
+  assert.match(system, /One fix or one change of behaviour is not a larger task, also when it touches a few files and their tests\. It gets none of these three/)
   // Concise prompts stay concise.
   assert.match(buildSystemPrompt({ style: 'concise', language: 'auto' }), /and the "Larger tasks" additions/)
   assert.match(system, /Name the actions that apply to this task/)
   assert.match(system, /write it as approved/)
   assert.match(system, /Avoid a bare "never" or "always"/)
-  assert.match(system, /lists nearby problems it notices at the end instead of fixing them/)
+  assert.match(system, /lists unrelated problems it notices at the end instead of fixing them/)
   assert.match(system, /a closing summary that stands on its own/)
   assert.match(system, /no request to show or write out its reasoning/)
   assert.match(system, /no instruction to delegate to subagents/)
   // Restructuring is offered only where the person asked for it.
   assert.match(buildSystemPrompt({ style: 'refactor', language: 'auto' }), /inside the target code the agent may merge repeated code/)
   assert.ok(!/may merge repeated code and reshape/.test(buildSystemPrompt({ style: 'bugfix', language: 'auto' })))
+})
+
+test('a rewrite does not make the job smaller, nor longer than the request needs', () => {
+  // Measured with an agent on real bugs: "txt, md, json" became "all three file types" and only those
+  // were fixed; "list nearby problems instead of fixing them" left the same bug in a sister function.
+  for (const style of ['balanced', 'concise', 'detailed', 'bugfix'] as const) {
+    const system = buildSystemPrompt({ style, language: 'auto' })
+    assert.match(system, /Pass their examples on as examples .* not as the whole list .* unless the user set that limit/)
+    assert.match(system, /The goal is the cause, fixed wherever it shows: the same mistake in sibling code/)
+    assert.match(system, /without being told, so leave such steps out/)
+    assert.ok(!/lists nearby problems|other problems found on the way are reported/.test(system), style)
+  }
+  // Lengths are told in lines and words, which a model can count.
+  assert.match(buildSystemPrompt({ style: 'balanced', language: 'auto' }), /For one fix or one change of behaviour: no headings, at most eight lines in all/)
+  assert.match(buildSystemPrompt({ style: 'detailed', language: 'auto' }), /For one fix or one change of behaviour at most about 25 lines in all/)
 })
 
 test('a request that begins with a shell variable, a piece of code, a file name or a host is not taken for a command', async () => {
