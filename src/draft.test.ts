@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, assert, mockHost, mountWorker, test } from 'orca/testing'
 import { forgetTerminals } from './context/terminals.ts'
-import { forgetDrafts, SCREENS } from './draft.ts'
+import { commandInInput, forgetDrafts, SCREENS } from './draft.ts'
 import * as main from './worker.ts'
 
 const profile = { id: 'oa', name: 'OpenAI', preset: 'openai', provider: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4.1-mini', maxTokens: 2000, enabled: true, command: '', args: '' }
@@ -344,7 +344,7 @@ function inProject(files: Record<string, string> = { '.claude/commands/shipit.md
 }
 
 test('a command the project does not list stays in front, as it was typed, and the request after it is rewritten', async () => {
-  const typed = ['/tdd fix the login page', '/review the auth module please', '/my-plugin:deploy the staging site', '/speckit.plan add an export button', '/Code_Review\nlook at the last commit', '/review 请检查登录页面的表单', '/review ログインページを直して']
+  const typed = ['/tdd fix the login page', '/review the auth module please', '/my-plugin:deploy the staging site', '/gsd:2-plan the login page now', '/speckit.plan add an export button', '/Code_Review\nlook at the last commit', '/review 请检查登录页面的表单', '/review ログインページを直して']
   // With the project's list read (at every level), and where there is none to read.
   for (const [where, options] of Object.entries({ standard: { settings: { contextLevel: 'standard', allowGit: false }, results: inProject() }, off: { settings: { contextLevel: 'off', allowGit: false }, results: inProject() }, 'no list': {} } as Record<string, Setup>)) {
     for (const text of typed) {
@@ -369,7 +369,7 @@ test('a command the project does not list stays in front, as it was typed, and t
 
 test('a command with no more than an argument after it is left as it is, and the person is told; one of the project goes on as before, and a path is no command', async () => {
   for (const options of [{ settings: { contextLevel: 'standard', allowGit: false }, results: inProject() }, {}] as Setup[]) {
-    for (const text of ['/model opus', '/effort high', '/resume abc', '/model claude-opus-5-6', '/rename login fix', '/rename 登录']) {
+    for (const text of ['/model opus', '/effort high', '/resume abc', '/model claude-opus-5-6', '/rename login fix', '/rename 登录', '/add-dir D:\\项目\\我的文档\\登录']) {
       const { worker, box, told, sent, press, history } = await setup({ ...options, text })
       await press()
       await until(() => told().length === 1, text)
@@ -378,7 +378,7 @@ test('a command with no more than an argument after it is left as it is, and the
       await worker.deactivate()
     }
   }
-  const inFront = { '/shipit storefront': `/shipit ${ENHANCED}`, '/api/users returns 500': ENHANCED, '/api/users returns 500 on every phone': ENHANCED, '/favicon.ico is missing on the login page': ENHANCED, '/v1.2 of the API returns 500': ENHANCED, '/localhost:3000 shows a blank page': ENHANCED }
+  const inFront = { '/shipit storefront': `/shipit ${ENHANCED}`, '/api/users returns 500': ENHANCED, '/api/users returns 500 on every phone': ENHANCED, '/favicon.ico is missing on the login page': ENHANCED, '/v1.2 of the API returns 500': ENHANCED, '/localhost:3000 shows a blank page': ENHANCED, '/app.log shows errors since monday': ENHANCED, '/users: add pagination to it': ENHANCED }
   for (const [text, becomes] of Object.entries(inFront)) {
     const { worker, box, bar, told, press } = await setup({ text, settings: { contextLevel: 'standard', allowGit: false }, results: inProject() })
     await press()
@@ -900,4 +900,20 @@ test('a long prompt goes into Codex part by part, each once the one before is on
   await until(() => folded.box.text === 'login page is broken', 'back')
   await idle(folded)
   await folded.worker.deactivate()
+})
+
+test('what the first word of an input is, by its shape alone: a command, or a file, an address, a word with a sign behind it', () => {
+  for (const word of ['/tdd', '/gsd:2-plan', '/speckit.plan', '/speckit.tasks', '/my-plugin:deploy', '/Code_Review', '/git.diff']) {
+    assert.deepEqual(commandInInput(`${word} the login page now`), { command: word, request: true }, word)
+  }
+  for (const word of ['/app.log', '/main.c', '/main.c:42', '/data.csv', '/App.swift', '/index.html5', '/main.tf', '/php.ini', '/nginx.conf', '/demo.mp4', '/favicon.ico', '/users:', '/users.', '/tasks...', '/v1.2', '/v1.2-beta', '/localhost:3000', '/app:8080:80', '/api/users']) {
+    assert.equal(commandInInput(`${word} shows errors since monday`), null, word)
+  }
+  // A path is one word, in any script; a slash between two words of a sentence makes no path of it.
+  for (const argument of ['D:\\项目\\我的文档\\登录', 'D:/项目/我的文档/登录', '~/项目/我的文档/登录', './项目/我的文档', '/项目/我的文档/登录', '文档/登录/说明.md', '"D:\\项目\\我的文档"', 'opus']) {
+    assert.deepEqual(commandInInput(`/add-dir ${argument}`), { command: '/add-dir', request: false }, argument)
+  }
+  for (const request of ['修复登录/注册页面的错误', '请检查登录页面的表单', '检查 D:\\项目\\登录 的错误']) {
+    assert.deepEqual(commandInInput(`/review ${request}`), { command: '/review', request: true }, request)
+  }
 })
