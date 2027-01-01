@@ -385,6 +385,20 @@ test('a file newly listed under "Always include files" is in the very next read,
   }
 })
 
+test('a path under "Always include files" is held back by a pattern however it is written', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'extra-excluded-'))
+  try {
+    mkdirSync(join(root, 'docs'))
+    writeFileSync(join(root, 'docs/plan.md'), 'The plan.\n')
+    for (const path of ['docs/plan.md', './docs/plan.md', 'docs\\plan.md']) {
+      const parts = await staticParts(root, [path], true, false, undefined, undefined, '/docs/')
+      assert.ok(!parts.items.some((item) => item.content.includes('The plan.')), path)
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  }
+})
+
 test('git diff leaves out secret files, renames of them and excluded paths', async () => {
   const { execFileSync } = await import('node:child_process')
   const { mkdtempSync, mkdirSync, rmSync, writeFileSync, unlinkSync } = await import('node:fs')

@@ -364,7 +364,7 @@ export async function staticParts(
   const known = [...new Set([...listed, ...agentListed])].filter((file) => !isSensitive(file) && allowed(file))
   // A file the person lists under "Always include files" is held back by a pattern like any other.
   const [rulesResult, capabilities, stack] = await Promise.all([
-    readProjectRules(root, known, extraFiles.filter(allowed), 9000),
+    readProjectRules(root, known, extraFiles.filter((file) => allowed(file.replace(/\\/g, '/').replace(/^(?:\.\/)+/, ''))), 9000),
     discoverCapabilities(root, known),
     detectStack(root, known, listed)
   ])
