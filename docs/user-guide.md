@@ -51,7 +51,8 @@ something.
 
 The buttons above the result: copy, save as a file (Orca's save dialog asks where; the plugin never
 learns the place), move the result up into the prompt box to refine it, and clear. The last two offer
-**Undo** for a few seconds, which brings back what they replaced.
+**Undo** for a few seconds, which brings back what they replaced. When an answer came in before you
+pressed it, the note after it offers that answer back.
 
 ### Skills and commands
 

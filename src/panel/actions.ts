@@ -1045,15 +1045,16 @@ export async function exportHistory(): Promise<void> {
  * composer only: a composer never moves to another project (switchWorkspace forgets them).
  */
 type Back = Partial<Slot> & { style?: string | null }
-type Undo = { id: string; back: Back; resultFor: string | null }
+/** `left`: what stood in the composer once `back` was taken out. Anything else there came since (restoreComposer). */
+type Undo = { id: string; back: Back; left: { draft?: string; result: string }; resultFor: string | null }
 const MAX_UNDOS = 5
 let undos: Undo[] = []
 /** The history entry in the composer as it was opened, and the Undo that holds the person's own text from before it (null: there was none). */
 let opened: { draft: string; result: string; undo: string | null } | null = null
 
-function keepForUndo(back: Back): string {
+function keepForUndo(back: Back, left: Undo['left']): string {
   const id = newId('undo')
-  undos = [...undos, { id, back, resultFor: read(resultFor) }].slice(-MAX_UNDOS)
+  undos = [...undos, { id, back, left, resultFor: read(resultFor) }].slice(-MAX_UNDOS)
   return id
 }
 
@@ -1069,8 +1070,14 @@ function restoreComposer(id: string): void {
   if (!kept) return
   undos = undos.filter((entry) => entry !== kept)
   if (opened?.undo === id) opened = null
+  const { back, left } = kept
+  // An answer, the person's own words or a file that came since is perhaps nowhere else: it gets an Undo of its own.
+  const since = (now: string, was: string | undefined) => was !== undefined && now !== was && now.trim() !== ''
+  const replaced = since(read(draft), left.draft) || since(read(result), left.result) || (back.files !== undefined && read(files).length > 0)
+  const now: Back = { ...snapshot(), style: read(style) }
+  const undo = replaced ? keepForUndo(Object.fromEntries(Object.keys(back).map((key) => [key, now[key as keyof Back]])), { ...(back.draft === undefined ? {} : { draft: '' }), result: '' }) : null
   // What was not taken away stays as it is now.
-  const slot = { ...snapshot(), ...kept.back }
+  const slot = { ...snapshot(), ...back }
   put(draft, slot.draft)
   put(result, slot.result)
   put(lastRun, slot.lastRun)
@@ -1079,21 +1086,22 @@ function restoreComposer(id: string): void {
   put(excluded, slot.excluded)
   put(files, slot.files ?? [])
   set(resultFor, kept.resultFor)
-  if (kept.back.style !== undefined) set(style, kept.back.style)
+  if (back.style !== undefined) set(style, back.style)
   // Files that were on their way to this prompt when it was put away come to it again.
   set(uploads, read(uploads).map((entry) => (entry.undo === id ? { id: entry.id, name: entry.name, home: entry.home } : entry)))
+  if (undo !== null) set(notice, { tone: 'neutral', text: t('Brought back. What had come since was replaced.'), action: undoButton(undo) })
 }
 
 /** Clear, above the result. An edited result is in no history, so the notice offers Undo. */
 export function clearResult(): void {
-  const undo = keepForUndo({ result: read(result), lastRun: read(lastRun) })
+  const undo = keepForUndo({ result: read(result), lastRun: read(lastRun) }, { result: '' })
   put(result, '')
   set(notice, { tone: 'neutral', text: t('Enhanced prompt cleared.'), action: undoButton(undo) })
 }
 
 /** Refine: the enhanced prompt becomes the request, to enhance it again. The notice's Undo brings the person's own request back. */
 export function refineResult(): void {
-  const undo = keepForUndo({ draft: read(draft), result: read(result), lastRun: read(lastRun) })
+  const undo = keepForUndo({ draft: read(draft), result: read(result), lastRun: read(lastRun) }, { draft: read(result), result: '' })
   put(draft, read(result))
   put(result, '')
   set(notice, { tone: 'neutral', text: t('The enhanced prompt took the place of your request.'), action: undoButton(undo) })
@@ -1117,9 +1125,11 @@ export function reuse(entry: HistoryEntry): void {
   // One entry opened after another: what is the person's own is what stood there before the first,
   // as long as they changed nothing of what was opened. An entry itself is in the history.
   const untouched = opened !== null && had.draft === opened.draft && had.result === opened.result && !attached
-  const undo = untouched ? opened!.undo : replaced ? keepForUndo({ ...had, style: read(style) }) : null
+  const left = { draft: entry.original, result: entry.enhanced }
+  const undo = untouched ? opened!.undo : replaced ? keepForUndo({ ...had, style: read(style) }, left) : null
+  undos = undos.map((kept) => (kept.id === undo ? { ...kept, left } : kept))
   if (undo !== null && coming.length > 0) set(uploads, read(uploads).map((upload) => (coming.includes(upload) ? { ...upload, undo } : upload)))
-  opened = { draft: entry.original, result: entry.enhanced, undo }
+  opened = { ...left, undo }
   put(draft, entry.original)
   put(result, entry.enhanced)
   // What the composer showed about its last run was about another prompt, and so were the items
