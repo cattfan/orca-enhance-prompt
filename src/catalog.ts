@@ -272,19 +272,30 @@ export async function claudeProgramSignature(command: string): Promise<string> {
 }
 
 /**
+ * What is offered when Claude Code gives no list and its program file names none: on Windows, npm
+ * installs a small `claude.cmd` that only starts the program. Claude Code knows these names itself.
+ */
+const CLAUDE_SHORT_NAMES = ['opus', 'sonnet', 'haiku', 'fable']
+
+/**
  * Claude Code's models, every one by its name and version. Claude Code is asked itself, and may
  * refresh its list online, so that is done only while online model lists are allowed in Privacy.
- * Otherwise, and when it does not answer, the list is what its program file names.
+ * Otherwise, and when it does not answer, the list is what its program file names, or else the
+ * short names.
  */
 export async function claudeCatalog(command: string, online = true): Promise<Catalog> {
   const binary = resolveBinary(command || CLI_BINARIES['claude-code'])
-  const failed = (source: string, reason: Message): Catalog => ({ models: [], source, fetchedAt: Date.now(), error: english(reason), errorText: reason })
-  if (!binary) return failed('claude', msg('error.list_cli_missing', { name: 'Claude Code' }))
+  if (!binary) {
+    const missing = msg('error.list_cli_missing', { name: 'Claude Code' })
+    return { models: [], source: 'claude', fetchedAt: Date.now(), error: english(missing), errorText: missing }
+  }
   const out = online ? await readCommand(binary, CLAUDE_LIST_ARGS, 20_000, tmpdir(), CLAUDE_LIST_REQUEST) : null
   const answered = out ? parseClaudeModels(out) : null
   let models = answered ?? fromProgramFile(await claudeModelTable(binary))
-  const source = answered ? 'Claude Code' : 'Claude Code program file'
-  if (models.length === 0) return failed(source, online ? msg('error.list_unreadable', { name: 'Claude Code' }) : msg('error.lists_off'))
+  const unread = models.length === 0
+  if (unread) models = CLAUDE_SHORT_NAMES.map((id) => ({ id, label: id }))
+  const source = answered ? 'Claude Code' : unread ? 'built-in' : 'Claude Code program file'
+  const reason = unread && online ? msg('error.list_unreadable', { name: 'Claude Code' }) : null
 
   const settings = await readJson(join(homedir(), '.claude', 'settings.json'))
   const allowed = Array.isArray(settings?.availableModels) ? settings.availableModels.filter((entry): entry is string => typeof entry === 'string') : []
@@ -301,7 +312,8 @@ export async function claudeCatalog(command: string, online = true): Promise<Cat
     models: models.map((model) => (current && (model.id === current || model.alias === current) ? { ...model, isDefault: true } : model)),
     source,
     fetchedAt: Date.now(),
-    ...(online && !answered ? { standIn: true } : {})
+    ...(reason ? { error: english(reason), errorText: reason } : {}),
+    ...((online && !answered) || unread ? { standIn: true } : {})
   }
 }
 

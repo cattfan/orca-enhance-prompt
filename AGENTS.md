@@ -58,7 +58,9 @@ The test suite usually finishes in seconds, but some tests start real processes 
   started (`src/catalog.ts`). Claude Code's list is its own answer to `initialize` (stream-json, no
   message, so no model call), of which only `models` is read, never `account`. Each model is listed by
   the version it runs, never as "newest"; its short name (`haiku`) is the entry's `alias`, and
-  `listedId` (`src/panel/view.ts`) shows a profile saved by it as that model.
+  `listedId` (`src/panel/view.ts`) shows a profile saved by it as that model. The one exception: when
+  Claude Code gives no list and its program file names no model (npm's small `claude.cmd` on Windows),
+  the short names themselves are offered (`CLAUDE_SHORT_NAMES`), and that list is not kept.
   A read of the project also holds back what the person's exclude patterns name: `staticParts`
   takes the patterns (`compileExcludes` in `src/context/files.ts`) and `cachedStatic` is asked with
   them, so nothing read under other patterns is handed out.
