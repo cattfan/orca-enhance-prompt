@@ -64,14 +64,29 @@ export const SAFE_PATHSPECS = [
   ':(exclude,glob)**/*.map'
 ]
 
+/**
+ * The branch, and a line for each changed file of the workspace (`XY path`, a rename `R  old -> new`).
+ * git names the files from the repository's root. The workspace may be a folder of it: then only
+ * what is in that folder is asked for, and each path is given from there, as everywhere else.
+ */
 export async function gitStatus(root: string, signal?: AbortSignal): Promise<{ branchLine: string; changed: string[] } | null> {
-  const out = await git(root, ['status', '--porcelain=v1', '-b', '--untracked-files=normal'], { signal })
-  if (out === null) {
-    return null
+  const [out, folder] = await Promise.all([
+    git(root, ['status', '--porcelain=v1', '-z', '-b', '--untracked-files=normal', '--', '.'], { signal }),
+    git(root, ['rev-parse', '--show-prefix'], { signal })
+  ])
+  // Without the folder's own path no pattern could be held against the names.
+  if (out === null || folder === null) return null
+  const prefix = folder.replace(/\r?\n$/, '')
+  const own = (path: string) => (path.startsWith(prefix) ? path.slice(prefix.length) : path) || './'
+  const fields = out.split('\0').filter(Boolean)
+  const branchLine = fields[0]?.startsWith('##') ? fields.shift()!.slice(3) : ''
+  const changed: string[] = []
+  for (let index = 0; index < fields.length; index++) {
+    const [state, path] = [fields[index].slice(0, 3), own(fields[index].slice(3))]
+    // Of a rename or a copy the old name comes second.
+    changed.push(/[RC]/.test(state) ? `${state}${own(fields[++index] ?? '')} -> ${path}` : state + path)
   }
-  const lines = out.split('\n').filter(Boolean)
-  const branchLine = lines[0]?.startsWith('##') ? lines.shift()!.slice(3) : ''
-  return { branchLine, changed: lines }
+  return { branchLine, changed }
 }
 
 /** Both names of a status line ("R  old -> new"), unquoted. */
