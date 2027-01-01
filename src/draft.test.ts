@@ -550,6 +550,70 @@ test('an input that is empty after the prompt was typed, with no sign that it wa
   }
 })
 
+/** A prompt that goes into Codex in four writes. */
+const STEPS = Array.from({ length: 60 }, (_, index) => `- step ${index}: check the width of the form at 360 px`).join('\n')
+
+/** The shortcut with STEPS for an answer. `on` comes before every write of it, and every look since the first, with how many writes are in; false: the screen does not answer. */
+async function inParts(on: (at: 'write' | 'look', written: number, box: { text: string }) => unknown) {
+  let written = 0
+  const parts = await setup({
+    answer: async () => STEPS,
+    type: (_box, keys) => {
+      if (keys.includes('- step')) on('write', written++, parts.box)
+      parts.take(keys)
+      return true
+    }
+  })
+  const { of } = SCREENS
+  SCREENS.of = async (id) => (written > 0 && on('look', written, parts.box) === false ? null : of(id))
+  return { ...parts, written: () => written }
+}
+
+test('a long prompt whose input cannot be read any more after a part of it: the rest is not typed, and the person is told', async () => {
+  // After the second of the four writes, and after the last: the prompt is whole then, but nobody saw it.
+  for (const last of [2, 4]) {
+    let blind = true
+    const half = await inParts((at, written) => !(blind && at === 'look' && written === last))
+    await half.press()
+    await until(() => half.told().length === 1, 'told')
+    assert.match(half.told()[0], /did not take the new text\. The enhanced prompt is in History\.$/)
+    assert.equal(half.written(), last)
+    await idle(half)
+    blind = false
+    // As the notification's entry in docs/troubleshooting.md says.
+    half.box.text = ''
+    assert.equal(await half.press(), 'Putting your own text back.')
+    await until(() => half.box.text === 'login page is broken', 'back')
+    await idle(half)
+    await half.worker.deactivate()
+  }
+})
+
+test('an input that could not be looked at after the prompt was typed is not said to be empty', async () => {
+  const question = { terminalId: 't1', rows: ['Do you want to proceed?', '❯ 1. Yes', '  2. No', '', 'Enter to confirm · Esc to cancel'] }
+  // No answer about the screen, for as long as the run waits or for good, and a question over the input.
+  for (const [covered, looks] of [[null, 12], [null, Infinity], [question, Infinity]] as const) {
+    let typed = false
+    let missed = 0
+    const unread = await setup({
+      type: (_box, keys) => {
+        unread.take(keys)
+        typed ||= keys.includes('Steps:')
+        return true
+      }
+    })
+    const { of } = SCREENS
+    SCREENS.of = async (id) => (typed && missed++ < looks ? covered : of(id))
+    await unread.press()
+    await until(() => unread.told().length === 1, 'told')
+    assert.match(unread.told()[0], /^The agent's input did not take the new text\./)
+    await idle(unread)
+    // Read again in time, it has the own text back; else it is left as it is.
+    assert.equal(unread.box.text, looks === 12 ? 'login page is broken' : ENHANCED)
+    await unread.worker.deactivate()
+  }
+})
+
 test('a long prompt sent to Codex before all of it was in: the rest is not typed into the empty input', async () => {
   const LONG = Array.from({ length: 60 }, (_, index) => `- step ${index}: check the width of the form at 360 px`).join('\n')
   const early = await setup({ answer: async () => LONG })

@@ -236,9 +236,11 @@ async function replace(orca: OrcaWorkerApi, work: DraftWork, terminalId: string,
     landed ||= seen.text !== '' || seen.partial
     return landed && isEmptyOf(seen, text)
   }
-  const sentOrLost = async (): Promise<null> => {
-    if (landed || (!wasWorking && (await work.working(terminalId)))) return null
-    throw new Problem(msg('draft.not_seen', { where }), true)
+  // No box is not an empty one: Orca did not answer, or a question covers it. What was typed stands there, most likely.
+  const sentOrLost = async (seen: InputBox | null): Promise<null> => {
+    const empty = seen !== null && isEmptyOf(seen, text)
+    if ((empty && landed) || (!wasWorking && (await work.working(terminalId)))) return null
+    throw new Problem(msg(empty ? 'draft.not_seen' : 'draft.not_filled', { where }), true)
   }
   let soFar = ''
   for (const [index, write] of writes.entries()) {
@@ -247,8 +249,10 @@ async function replace(orca: OrcaWorkerApi, work: DraftWork, terminalId: string,
     // Codex folds what arrives while it is still reading (CODEX_WRITE): the next part waits for this one.
     if (box.kind !== 'codex' || index === writes.length - 1) continue
     const now = await boxWhen(terminalId, (seen) => isSent(seen) || seen.partial || (seen.text !== '' && soFar.endsWith(letters(seen.text))), 16)
+    // Nothing is typed blind: what stands there now would be half a prompt, and nobody would know.
+    if (!now) throw new Problem(msg('draft.not_filled', { where }), true)
     // Sent before all of it was in, or nothing of it to be seen: the rest does not follow into an empty box.
-    if (!now || isEmptyOf(now, text)) return sentOrLost()
+    if (isEmptyOf(now, text)) return sentOrLost(now)
   }
   // Until it stands still: a long prompt is drawn in several steps.
   let shown = ''
@@ -257,7 +261,7 @@ async function replace(orca: OrcaWorkerApi, work: DraftWork, terminalId: string,
     shown = seen.shown
     return still || isSent(seen)
   })
-  return filled && (filled.text !== '' || filled.partial) ? filled : sentOrLost()
+  return filled && (filled.text !== '' || filled.partial) ? filled : sentOrLost(filled)
 }
 
 /** One press of the shortcut. Answers at once what it does now; a rewrite goes on after the answer. */
