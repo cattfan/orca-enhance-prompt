@@ -4,7 +4,7 @@
 import { plugin, read, set } from 'orca'
 import { assert, mockHost, mountWorker, test, type MockRequests } from 'orca/testing'
 import { attach, changeUiLanguage, clearResult, enhanceNow, enhanceOrSend, pickLevel, pickTarget, pressClearHistory, refineResult, refreshTargets, removeEntry, reuse, runNoticeAction, send, toggleItem } from './panel/actions.ts'
-import { busy, chatOnly, chats, confirmClearHistory, contextShown, draft, excluded, files, filteredHistory, history, historyByProject, historyOpen, historyScope, lastRun, level, notice, put, result, resultFor, style, tab, target, targets, type AttachedFile, type Target } from './panel/state.ts'
+import { busy, chatOnly, chats, confirmClearHistory, contextShown, draft, excluded, files, filteredHistory, history, historyByProject, historyOpen, historyScope, lastRun, level, notice, put, result, resultFor, runWaits, style, tab, target, targets, type AttachedFile, type Target } from './panel/state.ts'
 import { mountPanel } from './panel/testing.ts'
 import { contextUnread, enterKey, listedContext, targetLabel, type EnterPress } from './panel/view.ts'
 import { msg, withMessage } from './messages.ts'
@@ -547,6 +547,7 @@ test('a file still being attached when a history entry is opened belongs to the 
   // Enter was pressed for that prompt, and its run waits for the file.
   const running = enhanceNow()
   reuse(entry('h1', 'from the history', 'Shop'))
+  assert.equal(read(runWaits), null, 'the run of the prompt that was put away still waits')
   await running
   finish(shot)
   await attaching
