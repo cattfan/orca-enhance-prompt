@@ -76,6 +76,9 @@ export const OTHER_AGENT_CLIS: readonly { name: string; programs: readonly strin
 
 const SAFE_TOKEN = /^[\w.:/=@+,-]{1,200}$/
 
+/** Can a CLI be given this model name? `cliArgs` leaves out one that is no plain token ("claude-opus-4-8[1m]"). */
+export const isModelToken = (model: string): boolean => SAFE_TOKEN.test(model)
+
 /** Directories GUI apps often miss from PATH. */
 function extraDirs(): string[] {
   const home = homedir()
@@ -325,9 +328,10 @@ export function killTree(child: ChildProcess): void {
 /** Spawn options shared by every CLI call: its own process group off Windows, so killTree reaches all of it. */
 const GROUP = process.platform === 'win32' ? {} : { detached: true }
 
-/** Runs a binary with fixed arguments (in `cwd`, when given) and returns stdout; null on any failure. For read-only queries. */
-export function readCommand(binary: string, args: string[], timeoutMs = 20_000, cwd?: string): Promise<string | null> {
+/** Runs a binary with fixed arguments (in `cwd`, with `input` on its stdin, when given) and returns stdout; null on any failure. For read-only queries. */
+export function readCommand(binary: string, args: string[], timeoutMs = 20_000, cwd?: string, input?: string): Promise<string | null> {
   const isCmd = process.platform === 'win32' && /\.(cmd|bat)$/i.test(binary)
+  const stdin = input === undefined ? 'ignore' : 'pipe'
   return new Promise((resolve) => {
     let child
     try {
@@ -335,10 +339,10 @@ export function readCommand(binary: string, args: string[], timeoutMs = 20_000, 
         ? spawn(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', `"${[cmdQuote(binary), ...args.map(cmdQuote)].join(' ')}"`], {
             windowsHide: true,
             windowsVerbatimArguments: true,
-            stdio: ['ignore', 'pipe', 'ignore'],
+            stdio: [stdin, 'pipe', 'ignore'],
             cwd
           })
-        : spawn(binary, args, { ...GROUP, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], cwd })
+        : spawn(binary, args, { ...GROUP, windowsHide: true, stdio: [stdin, 'pipe', 'ignore'], cwd })
     } catch {
       resolve(null)
       return
@@ -349,7 +353,7 @@ export function readCommand(binary: string, args: string[], timeoutMs = 20_000, 
       killTree(child)
       resolve(null)
     }, timeoutMs)
-    child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+    child.stdout?.setEncoding('utf8').on('data', (chunk: string) => {
       if (out.length < 8_000_000) out += chunk
     })
     child.on('error', () => {
@@ -360,6 +364,9 @@ export function readCommand(binary: string, args: string[], timeoutMs = 20_000, 
       clearTimeout(timer)
       resolve(code === 0 ? out : null)
     })
+    // A program that ends without reading its stdin breaks the pipe: its exit says the rest.
+    child.stdin?.on('error', () => undefined)
+    child.stdin?.end(input)
   })
 }
 

@@ -1,5 +1,5 @@
 import { afterEach, assert, mockHost, mountWorker, test } from 'orca/testing'
-import { aliasesFromText, parseCatalog, parseClaudeModelTable } from './catalog.ts'
+import { claudeCatalog, parseCatalog, parseClaudeModels, parseClaudeModelTable } from './catalog.ts'
 import * as main from './worker.ts'
 
 const realFetch = globalThis.fetch
@@ -7,12 +7,120 @@ afterEach(() => {
   globalThis.fetch = realFetch
 })
 
-test('aliasesFromText reads quoted aliases next to "alias"', () => {
-  const help = "--model <model> Model for the current session. Provide an alias for the latest model (e.g. 'fable', 'opus', or 'sonnet') or a model's full name."
-  assert.deepEqual(aliasesFromText(help), ['fable', 'opus', 'sonnet'])
-  const schema = 'Accepts a model alias ("opus", "sonnet", or "fable" on v2.1.170+) or a full model ID.'
-  assert.deepEqual(aliasesFromText(schema), ['opus', 'sonnet', 'fable'])
-  assert.deepEqual(aliasesFromText('Set "model" to a full id.'), [])
+/** Claude Code's answer to `initialize`, cut to what is read, with the account it also names. */
+const initialized = (models: unknown) =>
+  JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: 'models', response: { commands: [], models, account: { email: 'someone@example.com' } } } }) + '\n'
+const ROWS = [
+  { value: 'default', resolvedModel: 'claude-opus-5-6', displayName: 'Default (recommended)', description: 'Opus 5.6 · For complex work' },
+  { value: 'opus', resolvedModel: 'claude-opus-5-6', displayName: 'Opus 5.6', description: 'For complex work' },
+  { value: 'haiku', resolvedModel: 'claude-haiku-5-5', displayName: 'Haiku 5.5', description: 'Fastest' },
+  { value: 'sonnet[1m]', resolvedModel: 'claude-sonnet-5-6[1m]', displayName: 'Sonnet 5.6 (1M context)', description: 'Long sessions' },
+  { value: 'claude-opus-5-5', resolvedModel: 'claude-opus-5-5', displayName: 'Opus 5.5', description: 'For complex work', overflow: true }
+]
+
+test('Claude Code names its own models: each by the version it runs, never by "newest"', () => {
+  assert.deepEqual(parseClaudeModels('not json\n' + initialized(ROWS)), [
+    { id: 'claude-opus-5-6', label: 'Opus 5.6', description: 'For complex work', alias: 'opus' },
+    { id: 'claude-haiku-5-5', label: 'Haiku 5.5', description: 'Fastest', alias: 'haiku' },
+    // "sonnet[1m]" is left out: a run cannot be given that name.
+    { id: 'claude-opus-5-5', label: 'Opus 5.5', description: 'For complex work' }
+  ])
+  // A default that is no other row's model is listed by its own name.
+  assert.deepEqual(parseClaudeModels(initialized([ROWS[0], ROWS[2]]))?.[0], { id: 'claude-opus-5-6', label: 'Opus 5.6', description: 'For complex work' })
+  // An older Claude Code answers without the ids, or not at all.
+  assert.equal(parseClaudeModels(initialized([{ value: 'opus', displayName: 'Opus', description: 'Opus 4.6 · Most capable' }])), null)
+  assert.equal(parseClaudeModels(initialized('none')), null)
+  assert.equal(parseClaudeModels(''), null)
+})
+
+/** A stand-in for Claude Code: it answers `initialize` with `answer` ('' = it fails) and notes each run. `inside`: what its program file names. */
+async function standInClaude(answer: string, inside = '') {
+  const { mkdtempSync, readFileSync, rmSync, writeFileSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const dir = mkdtempSync(join(tmpdir(), 'claude-list-'))
+  const runs = join(dir, 'runs.txt').replace(/\\/g, '/')
+  const script = join(dir, 'claude.mjs').replace(/\\/g, '/')
+  const program = join(dir, process.platform === 'win32' ? 'claude.cmd' : 'claude')
+  const answers = (text: string) =>
+    writeFileSync(
+      script,
+      `import { appendFileSync, readFileSync } from 'node:fs'
+appendFileSync(${JSON.stringify(runs)}, 'x')
+const asked = JSON.parse(readFileSync(0, 'utf8'))
+if (asked.request.subtype !== 'initialize' || !${JSON.stringify(text)}) process.exit(1)
+process.stdout.write(${JSON.stringify(text)})
+`
+    )
+  writeFileSync(runs, '')
+  answers(answer)
+  const windows = process.platform === 'win32'
+  writeFileSync(program, (windows ? `@"${process.execPath}" "${script}" %*\r\n` : `#!/bin/sh\n"${process.execPath}" "${script}" "$@"\n`) + (inside ? `${windows ? '@rem' : '#'} ${inside}\n` : ''), { mode: 0o755 })
+  return { dir, program, answers, runs: () => readFileSync(runs, 'utf8').length, remove: () => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) }
+}
+
+/** Runs `body` with a home folder that holds this ~/.claude/settings.json. */
+async function withClaudeSettings(dir: string, settings: unknown, body: () => Promise<void>) {
+  const { mkdirSync, writeFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const names = ['USERPROFILE', 'HOME']
+  const before = names.map((name) => process.env[name])
+  mkdirSync(join(dir, '.claude'), { recursive: true })
+  writeFileSync(join(dir, '.claude', 'settings.json'), JSON.stringify(settings))
+  for (const name of names) process.env[name] = dir
+  try {
+    await body()
+  } finally {
+    names.forEach((name, index) => {
+      if (before[index] === undefined) delete process.env[name]
+      else process.env[name] = before[index]
+    })
+  }
+}
+
+test('Claude Code list: the person\'s own model is marked, and "availableModels" limits it by family, version or id', async () => {
+  const claude = await standInClaude(initialized(ROWS))
+  const ids = async () => (await claudeCatalog(claude.program)).models.map((model) => `${model.id}${model.isDefault ? ' *' : ''}`)
+  try {
+    await withClaudeSettings(claude.dir, { model: 'haiku' }, async () => assert.deepEqual(await ids(), ['claude-opus-5-6', 'claude-haiku-5-5 *', 'claude-opus-5-5']))
+    await withClaudeSettings(claude.dir, { availableModels: ['haiku', 'claude-opus-5-5'] }, async () => assert.deepEqual(await ids(), ['claude-haiku-5-5', 'claude-opus-5-5']))
+    // A gateway's own model is no row of the list: it is added.
+    await withClaudeSettings(claude.dir, { model: 'my-gateway/opus', env: { ANTHROPIC_MODEL: 'my-gateway/opus' } }, async () => assert.deepEqual((await ids()).slice(3), ['my-gateway/opus *']))
+  } finally {
+    claude.remove()
+  }
+})
+
+test('Claude Code that does not answer: what its program file names stands in, is not kept, and it is asked again', async () => {
+  const claude = await standInClaude('', 'anthropic.claude-haiku-5-5 anthropic.claude-opus-5-6')
+  try {
+    const host = mockHost()
+    const worker = await mountWorker(main, { host })
+    const names = async () => (await worker.request('models.catalog', { preset: 'claude-code', command: claude.program })).models.filter((model) => model.label !== model.id).map((model) => model.label)
+    await withClaudeSettings(claude.dir, {}, async () => {
+      assert.deepEqual(await names(), ['Opus 5.6', 'Haiku 5.5'])
+      claude.answers(initialized(ROWS))
+      assert.deepEqual(await names(), ['Opus 5.6', 'Haiku 5.5', 'Opus 5.5'])
+      await names()
+      assert.equal(claude.runs(), 2, 'the list it gave was not kept')
+    })
+    await worker.deactivate()
+  } finally {
+    claude.remove()
+  }
+})
+
+test('Claude Code list: with nothing to show it says why, and offers no made-up names', async () => {
+  const claude = await standInClaude('')
+  try {
+    const silent = await claudeCatalog(claude.program)
+    assert.deepEqual([silent.models, silent.error, silent.errorText?.code], [[], 'Claude Code did not give its model list', 'error.list_unreadable'])
+    const off = await claudeCatalog(claude.program, false)
+    assert.deepEqual([off.models, off.errorText?.code, claude.runs()], [[], 'error.lists_off', 1])
+    assert.equal((await claudeCatalog('C:/nope/claude.exe')).errorText?.code, 'error.list_cli_missing')
+  } finally {
+    claude.remove()
+  }
 })
 
 test('parseCatalog keeps only well-formed entries', () => {
@@ -117,34 +225,29 @@ test('model lists: an environment key is not used while that Privacy switch is o
 })
 
 test('Claude Code list: cached per program version, fetched again after Claude Code is updated', async () => {
-  const { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = await import('node:fs')
-  const { tmpdir } = await import('node:os')
-  const { join } = await import('node:path')
-  const dir = mkdtempSync(join(tmpdir(), 'claude-version-'))
+  const { appendFileSync } = await import('node:fs')
+  const claude = await standInClaude(initialized(ROWS))
   try {
-    const runs = join(dir, 'runs.txt').replace(/\\/g, '/')
-    const script = join(dir, 'help.mjs').replace(/\\/g, '/')
-    writeFileSync(runs, '')
-    writeFileSync(script, `import { appendFileSync } from 'node:fs'\nappendFileSync(${JSON.stringify(runs)}, 'x')\nprocess.stdout.write("--model <m>  an alias such as 'sonnet'")\n`)
-    const claude = join(dir, process.platform === 'win32' ? 'claude.cmd' : 'claude')
-    writeFileSync(claude, process.platform === 'win32' ? `@"${process.execPath}" "${script}" %*\r\n` : `#!/bin/sh\n"${process.execPath}" "${script}" "$@"\n`, { mode: 0o755 })
-    const host = mockHost({ settings: { allowOnlineModelLists: false }, storage: { 'catalog:v3:claude-code': { models: [{ id: 'old', label: 'old' }], source: 'old', fetchedAt: Date.now() } } })
+    // Lists an earlier version of the plugin kept: its aliases, under the key it used for this program.
+    const { claudeProgramSignature } = await import('./catalog.ts')
+    const old = { models: [{ id: 'sonnet', label: 'sonnet: Sonnet, newest' }], source: 'old', fetchedAt: Date.now() }
+    const host = mockHost({ storage: { 'catalog:v3:claude-code': old, [`catalog:v3:claude-code:${await claudeProgramSignature(claude.program)}`]: old } })
     const worker = await mountWorker(main, { host })
-    const ask = () => worker.request('models.catalog', { preset: 'claude-code', command: claude })
+    const ask = () => worker.request('models.catalog', { preset: 'claude-code', command: claude.program })
     const first = await ask()
-    assert.ok(!first.models.some((model) => model.id === 'old'), 'a list from before versions were keyed was used')
-    assert.equal(readFileSync(runs, 'utf8').length, 1)
-    await ask()
-    assert.equal(readFileSync(runs, 'utf8').length, 1, 'the same version was read again')
+    assert.ok(!first.models.some((model) => model.label.includes('newest')), 'a list kept by an earlier version was used')
+    assert.equal(claude.runs(), 1)
+    assert.equal((await ask()).models.find((model) => model.id === 'claude-haiku-5-5')?.alias, 'haiku', 'the short name was lost in the kept list')
+    assert.equal(claude.runs(), 1, 'the same version was asked again')
     // "Update" Claude Code: the program file changes size.
-    appendFileSync(claude, process.platform === 'win32' ? 'rem updated\r\n' : '# updated\n')
+    appendFileSync(claude.program, process.platform === 'win32' ? '@rem updated\r\n' : '# updated\n')
     await ask()
-    assert.equal(readFileSync(runs, 'utf8').length, 2, 'the new version was not read')
+    assert.equal(claude.runs(), 2, 'the new version was not asked')
     const keys = Object.keys(host.data().storage).filter((key) => key.startsWith('catalog:v3:claude-code'))
     assert.equal(keys.length, 1, keys.join(', '))
     await worker.deactivate()
   } finally {
-    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    claude.remove()
   }
 })
 
@@ -220,5 +323,8 @@ test('a model newer than the menu table (Fable 5.2) is listed first; older or re
     { id: 'claude-opus-5-5', name: 'Opus 5.5', main: true },
     { id: 'claude-fable-5-1', name: 'Fable 5.1', main: true }
   ]
-  assert.deepEqual(newerThanMenu(menu, parseProviderIds(text)), [{ id: 'claude-fable-5-2', name: 'Fable 5.2', description: 'Newest', main: true }])
+  assert.deepEqual(newerThanMenu(menu, parseProviderIds(text)), [{ id: 'claude-fable-5-2', name: 'Fable 5.2', main: true }])
+  // A compiled program has no menu table, and its texts stand one after the other: every model it names is listed.
+  const compiled = 'us.anthropic.claude-haiku-5-5us.anthropic.claude-opus-5-6May 2026us.anthropic.claude-opus-4-1-20250805-v1:0'
+  assert.deepEqual(newerThanMenu([], parseProviderIds(compiled)).map((model) => model.name), ['Opus 5.6', 'Haiku 5.5'])
 })

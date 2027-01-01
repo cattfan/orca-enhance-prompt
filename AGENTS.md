@@ -54,8 +54,11 @@ The test suite usually finishes in seconds, but some tests start real processes 
   below Standard. The panel's texts say exactly that (`PRIVACY_ROWS` and `PROJECT_LIST_HINT` in
   `src/panel/view.ts`); a text that ties a read to a level it does not depend on is a defect.
   A CLI's own listing that goes online is an online model list too: with that switch off Codex is
-  asked with `--bundled` only, never again without it, and Gemini CLI is not started
-  (`src/catalog.ts`).
+  asked with `--bundled` only, never again without it, and neither Claude Code nor Gemini CLI is
+  started (`src/catalog.ts`). Claude Code's list is its own answer to `initialize` (stream-json, no
+  message, so no model call), of which only `models` is read, never `account`. Each model is listed by
+  the version it runs, never as "newest"; its short name (`haiku`) is the entry's `alias`, and
+  `listedId` (`src/panel/view.ts`) shows a profile saved by it as that model.
   A read of the project also holds back what the person's exclude patterns name: `staticParts`
   takes the patterns (`compileExcludes` in `src/context/files.ts`) and `cachedStatic` is asked with
   them, so nothing read under other patterns is handed out.

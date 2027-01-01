@@ -133,12 +133,24 @@ export function outputOptions() {
   ]
 }
 
+/**
+ * The id under which a list has this model. A profile may have saved the CLI's short name for it
+ * ("haiku", the preset's own): the menus show that one as the model it is, "Haiku 5.5", and the
+ * profile keeps the short name until another model is picked. A model that is not listed stays as it is.
+ */
+export function listedId(catalog: Catalog | undefined, model: string): string {
+  const listed = catalog?.models ?? []
+  if (!model || listed.some((entry) => entry.id === model)) return model
+  return listed.find((entry) => entry.alias === model)?.id ?? model
+}
+
 export function modelOptions(catalog: Catalog | undefined, current: string) {
   const options = (catalog?.models ?? []).map((model) => ({
     value: model.id,
-    label: model.isDefault ? `${modelName(model.id, model.label, model.description)} · ${t('your default')}` : modelName(model.id, model.label, model.description)
+    label: model.isDefault ? `${modelName(model.label, model.description)} · ${t('your default')}` : modelName(model.label, model.description)
   }))
-  if (current && !options.some((option) => option.value === current)) options.unshift({ value: current, label: current })
+  const shown = listedId(catalog, current)
+  if (shown && !options.some((option) => option.value === shown)) options.unshift({ value: shown, label: shown })
   return options
 }
 
@@ -201,20 +213,10 @@ export function hookChoice(): string {
 export const MODEL_SEP = '|'
 export const PROFILE_DEFAULT = '__profile_default__'
 
-/** "sonnet: Sonnet, newest" -> "Sonnet, newest"; display names stay as they are. */
-export const modelDisplay = (label: string) => (label.includes(': ') ? label.slice(label.indexOf(': ') + 2) : label)
-
-/** Aliases ("sonnet: Sonnet, newest") read "sonnet — Sonnet, newest"; named models read "Fable 5.1 — For…". */
-export function modelName(id: string, label: string, description?: string): string {
-  if (label.includes(': ')) return `${id} — ${modelDisplay(label)}`
+/** A model as its menu in the Models tab names it: "Fable 5.1 — For…". */
+export function modelName(label: string, description?: string): string {
   const short = description ? (description.length > 42 ? `${description.slice(0, 40)}…` : description) : ''
   return short ? `${label} — ${short}` : label
-}
-
-/** Composer names: "Fable 5.1", "GPT-6.1-Sol", or for an alias "sonnet (latest)". */
-export function shortModelName(id: string, label: string): string {
-  if (label.includes(': ')) return `${id} (${t('latest')})`
-  return label || id
 }
 
 /** Context item names and kinds come from the worker in English; show them in the panel's language. */
@@ -632,19 +634,20 @@ export function modelMenu() {
   for (const profile of read(enabledProfiles)) {
     const catalog = read(catalogs)[profile.id]
     const listed = catalog?.models ?? []
+    const own = listedId(catalog, profile.effectiveModel)
     const seen = new Set<string>()
     const add = (id: string, label: string) => {
       if (seen.has(id)) return
       seen.add(id)
-      const saved = id !== '' && id === profile.effectiveModel
+      const saved = id !== '' && id === own
       options.push({
         value: `${profile.id}${MODEL_SEP}${id || PROFILE_DEFAULT}`,
         label: `${profile.name} · ${label}${saved ? ` · ${t('default')}` : ''}`
       })
     }
-    if (profile.provider === 'cli' && !profile.effectiveModel) add('', t('CLI default'))
-    else if (profile.effectiveModel && !listed.some((model) => model.id === profile.effectiveModel)) add(profile.effectiveModel, profile.effectiveModel)
-    for (const model of listed) add(model.id, shortModelName(model.id, model.label))
+    if (profile.provider === 'cli' && !own) add('', t('CLI default'))
+    else if (own && !listed.some((model) => model.id === own)) add(own, own)
+    for (const model of listed) add(model.id, model.label || model.id)
   }
   return options
 }
@@ -668,7 +671,7 @@ export function currentModelValue(): string {
   if (choice === 'auto') return 'auto'
   const profile = read(enabledProfiles).find((entry) => entry.id === choice)
   if (!profile) return 'auto'
-  const model = read(modelChoice) || profile.effectiveModel
+  const model = listedId(read(catalogs)[profile.id], read(modelChoice) || profile.effectiveModel)
   return `${choice}${MODEL_SEP}${model || PROFILE_DEFAULT}`
 }
 
@@ -682,7 +685,8 @@ export function pickModel(value: string): void {
   const profile = read(enabledProfiles).find((entry) => entry.id === profileId)
   set(profileChoice, profileId)
   // The profile's own model is stored as '' so a later change to the profile follows through.
-  set(modelChoice, model === PROFILE_DEFAULT || model === profile?.effectiveModel ? '' : model)
+  const own = profile ? listedId(read(catalogs)[profileId], profile.effectiveModel) : undefined
+  set(modelChoice, model === PROFILE_DEFAULT || model === own ? '' : model)
 }
 
 /** The switches in three groups, as the Settings section shows them: what is read, what is done, what is kept or fetched. */
@@ -800,8 +804,8 @@ export const PRIVACY_ROWS: SwitchRow<PrivacyKey>[] = [
     key: 'allowOnlineModelLists',
     group: 'keeps',
     label: 'Fetch model lists online',
-    hint: "GET /models from your API providers and the public Claude Code settings schema, to keep model menus current. Codex and Gemini CLI refresh their own lists only while this is on.",
-    risk: 'Network requests go to your API providers (with your key) and to schemastore.org. No prompt and nothing of your project is in them.',
+    hint: 'GET /models from your API providers, and the lists Claude Code, Codex and Gemini CLI keep current online. Off: only what this machine already has.',
+    risk: 'Network requests go to your API providers (with your key), and the CLIs may refresh their lists with your sign-in. No prompt and nothing of your project is in them.',
     when: 'On to see new models without updating the plugin. Off for no network traffic besides the model calls.'
   }
 ]

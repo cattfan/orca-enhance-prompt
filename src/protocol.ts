@@ -186,7 +186,8 @@ declare module 'orca' {
         refresh?: boolean
       }
       output: {
-        models: { id: string; label: string; description?: string; isDefault?: boolean }[]
+        /** `alias`: the CLI's short name for the model ("haiku"), as a profile may have saved it. */
+        models: { id: string; label: string; description?: string; isDefault?: boolean; alias?: string }[]
         source: string
         fetchedAt: number
         error?: string

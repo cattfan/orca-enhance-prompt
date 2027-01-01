@@ -1232,9 +1232,10 @@ function registerModelHandlers(orca: OrcaWorkerApi): void {
     const command = (input.command ?? saved?.command ?? '').trim()
     // CLIs share one catalog per preset; APIs one per endpoint (keys differ per profile, lists rarely do).
     const cliKey = `catalog:v3:${preset.id}`
-    // Claude Code's list is read from its program: a new version (other size or date) is a new list.
+    // Claude Code's list belongs to its version: a new one (other size or date) is a new list. "ids":
+    // lists kept by 3.0.0 and earlier held its aliases, and are not used again.
     let cacheKey = provider === 'cli' ? cliKey : `catalog:v3:${provider}:${baseUrl}`
-    if (preset.id === 'claude-code') cacheKey = `${cliKey}:${await claudeProgramSignature(command)}`
+    if (preset.id === 'claude-code') cacheKey = `${cliKey}:ids:${await claudeProgramSignature(command)}`
     if (!input.refresh) {
       const cached = parseCatalog(await orca.storage.get(cacheKey))
       if (cached && cached.models.length > 0 && Date.now() - cached.fetchedAt < CATALOG_TTL_MS) {
@@ -1242,13 +1243,13 @@ function registerModelHandlers(orca: OrcaWorkerApi): void {
       }
     }
     // Opening the panel asks for every profile's list at once; requests for the same list share one
-    // fetch (a Claude Code scan reads its whole program file). A key typed in the form is its own fetch.
+    // fetch (Claude Code is started for its list). A key typed in the form is its own fetch.
     const flightKey = `${cacheKey}${input.apiKey?.trim() ? ':typed' : ''}`
     const running = catalogsInFlight.get(flightKey)
     if (running) return running
     const fetching = (async (): Promise<Catalog> => {
       const catalog = await fetchCatalog(orca, { presetId: preset.id, env, provider, baseUrl, command, profile, typedKey: input.apiKey?.trim() })
-      if (catalog.models.length > 0) {
+      if (catalog.models.length > 0 && !catalog.standIn) {
         await orca.storage.set(cacheKey, { ...catalog, models: catalog.models.map((model) => ({ ...model })) })
         // Lists of earlier Claude Code versions are never read again.
         if (preset.id === 'claude-code') {

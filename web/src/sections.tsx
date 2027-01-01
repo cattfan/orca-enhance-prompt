@@ -89,7 +89,7 @@ import {
   toggleProfile,
   useCapability
 } from '../../src/panel/actions.ts'
-import { addsInOnePress, AUTO_MODE_HINTS, cliName, DISCLOSURES, FEEDBACK_EVERY_DAYS, hookChoice, hookModels, KEY_LABEL, maxTokenChoices, modelOptions, newRuleLabel, plainHttpNote, unknownProjectNote, PERSONAL_SKILLS_ROW, PROJECT_LIST_HINT, PRIVACY_GROUPS, PRIVACY_ROWS, rulesConfig, rulesHere, ruleScopeLabel, SEND_AFTER_ROW, switchRow, TOOLKIT_LABELS } from '../../src/panel/view.ts'
+import { addsInOnePress, AUTO_MODE_HINTS, cliName, DISCLOSURES, FEEDBACK_EVERY_DAYS, hookChoice, hookModels, KEY_LABEL, listedId, maxTokenChoices, modelOptions, newRuleLabel, plainHttpNote, unknownProjectNote, PERSONAL_SKILLS_ROW, PROJECT_LIST_HINT, PRIVACY_GROUPS, PRIVACY_ROWS, rulesConfig, rulesHere, ruleScopeLabel, SEND_AFTER_ROW, switchRow, TOOLKIT_LABELS } from '../../src/panel/view.ts'
 import { NEEDS_CONSENT, OTHER_AGENTS_LIMITS } from '../../src/privacy.ts'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Alert, AlertDescription, AlertTitle } from '@/components/reui/alert'
@@ -217,7 +217,8 @@ function FormModelPicker({ current }: { current: Form }) {
   const loading = read(catalogLoading).form === true
   const cli = current.provider === 'cli'
   const options = modelOptions(catalog, current.model)
-  const inList = options.some((option) => option.value === current.model)
+  const shown = listedId(catalog, current.model)
+  const inList = options.some((option) => option.value === shown)
   const typing = read(customModel) || (current.model !== '' && !inList)
   const label = cli ? t('Model (optional)') : t('Model')
   return (
@@ -227,7 +228,7 @@ function FormModelPicker({ current }: { current: Form }) {
           <Pick
             label={label}
             placeholder={cli ? t('CLI default') : presetById(current.preset).model || t('Choose a model')}
-            value={typing ? CUSTOM_MODEL : current.model || (cli ? CLI_DEFAULT : undefined)}
+            value={typing ? CUSTOM_MODEL : shown || (cli ? CLI_DEFAULT : undefined)}
             options={[...(cli ? [{ value: CLI_DEFAULT, label: t('CLI default') }] : []), ...options, { value: CUSTOM_MODEL, label: t('Other (type the id)…') }]}
             onChange={(value) => {
               set(customModel, value === CUSTOM_MODEL)
@@ -402,7 +403,7 @@ function ProfileCard({ profile, index, count, fromEnv }: { profile: ProfileView;
         {fromEnv ? (
           <span className="truncate text-xs">{profile.effectiveModel || t('CLI default')}</span>
         ) : (
-          <Pick label={t('Model')} value={profile.effectiveModel || CLI_DEFAULT} options={options} onChange={(value) => void switchModel(profile, toModel(value))} className="h-7" />
+          <Pick label={t('Model')} value={listedId(read(catalogs)[profile.id], profile.effectiveModel) || CLI_DEFAULT} options={options} onChange={(value) => void switchModel(profile, toModel(value))} className="h-7" />
         )}
       </div>
     </div>
