@@ -300,6 +300,29 @@ test('terminal output that crosses the budget keeps its newest lines, where the 
   assert.ok(file.content.endsWith('\n…(trimmed to fit)'))
 })
 
+test("at Max the terminal's last lines have room of their own before files and git: a full context no longer drops what the agent just printed", () => {
+  const mk = (id: string, kind: string, content: string): ContextItem => ({ id, kind, label: id, content, chars: content.length })
+  const failure = 'FAIL src/auth/session.test.ts > rejects an empty token'
+  const printed = [...Array.from({ length: 200 }, (_, index) => `line ${index} ${'.'.repeat(60)}`), failure].join('\n')
+  const project = [mk('rules', 'rules', 'r'.repeat(9000)), ...Array.from({ length: 18 }, (_, index) => mk(`file:src/${index}.ts`, 'file', 'f'.repeat(1800))), mk('git:diff', 'git', 'g'.repeat(9000))]
+  const sizeOf = (items: ContextItem[]) => items.reduce((sum, item) => sum + item.chars, 0)
+  const fitted = fitBudget([...project, mk('terminal', 'terminal', printed)], 45_000)
+  const terminal = fitted.find((item) => item.id === 'terminal')
+  assert.ok(terminal && terminal.content.endsWith(failure), fitted.map((item) => item.id).join(', '))
+  assert.ok(terminal.chars > 3800 && terminal.chars <= 4020, String(terminal.chars))
+  // Within the same total: the diff and the end of the last file give the room.
+  assert.ok(sizeOf(fitted) <= 45_000 && sizeOf(fitted) > 44_800, String(sizeOf(fitted)))
+  assert.equal(fitted.filter((item) => item.kind === 'file' && !item.note).length, 17)
+  // A short output takes what it has, and with none the files and git have it all.
+  const short = fitBudget([...project, mk('terminal', 'terminal', failure)], 45_000)
+  assert.equal(short.find((item) => item.id === 'terminal')?.content, failure)
+  assert.ok(sizeOf(short) > 44_900)
+  assert.deepEqual(fitBudget(project, 45_000).map((item) => item.chars).slice(0, 19), project.map((item) => item.chars).slice(0, 19))
+  // Rules and the stack still come before it, and where files leave room the terminal has more than that.
+  assert.ok(!fitBudget([mk('rules', 'rules', 'r'.repeat(45_000)), mk('terminal', 'terminal', printed)], 45_000).some((item) => item.id === 'terminal'))
+  assert.equal(fitBudget([project[0], mk('terminal', 'terminal', printed)], 45_000)[1].content, printed)
+})
+
 test('in a merge conflict each file is listed once, not once for each side', async () => {
   const { gitFiles } = await import('./git.ts')
   const { root, run, put, done } = await diffRepo('conflict-', { 'src/cart.ts': 'one\n', 'src/other.ts': 'one\n' })

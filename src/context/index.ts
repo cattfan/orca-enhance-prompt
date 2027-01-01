@@ -771,9 +771,13 @@ async function otherAgentItems(
   return out
 }
 
+/** Files and git leave this much to the last lines of the target agent's terminal: they can fill a Max context by themselves. */
+const TERMINAL_ROOM = 4000
+
 /**
  * Keeps items in priority order until the budget; trims the one that crosses it. A file, a diff or
- * a rule file is cut at its end. What a terminal printed runs from old to new and is read for its
+ * a rule file is cut at its end, and files and git stop short of the terminal's last lines
+ * (`TERMINAL_ROOM`). What a terminal printed runs from old to new and is read for its
  * end (the failure an agent just printed), so there the older lines go, and whole lines stay.
  */
 export function fitBudget(items: ContextItem[], budget: number): ContextItem[] {
@@ -796,23 +800,24 @@ export function fitBudget(items: ContextItem[], budget: number): ContextItem[] {
     session: 9
   }
   const sorted = [...items].sort((a, b) => (priority[a.kind] ?? 9) - (priority[b.kind] ?? 9))
+  const kept = Math.min(TERMINAL_ROOM, items.find((entry) => entry.kind === 'terminal')?.chars ?? 0)
   const out: ContextItem[] = []
   let used = 0
   for (const entry of sorted) {
-    if (used >= budget) {
-      break
-    }
-    if (used + entry.chars <= budget) {
+    const room = budget - used - (entry.kind === 'file' || entry.kind === 'git' ? kept : 0)
+    if (entry.chars <= room) {
       out.push(entry)
       used += entry.chars
-    } else if (budget - used > 400) {
-      const newest = entry.content.slice(-(budget - used))
+    } else if (room > 400) {
+      const mark = '…(trimmed to fit)'
+      const length = room - mark.length - 1
+      const newest = entry.content.slice(-length)
       const content =
         entry.kind === 'terminal' || entry.kind === 'session'
-          ? `…(trimmed to fit)\n${newest.slice(newest.indexOf('\n') + 1)}`
-          : `${entry.content.slice(0, budget - used)}\n…(trimmed to fit)`
+          ? `${mark}\n${newest.slice(newest.indexOf('\n') + 1)}`
+          : `${entry.content.slice(0, length)}\n${mark}`
       out.push({ ...entry, content, chars: content.length, note: english(msg('why.trimmed')), why: msg('why.trimmed') })
-      used = budget
+      used += content.length
     }
   }
   return out
