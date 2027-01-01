@@ -15,16 +15,18 @@ The icons at the top right of the panel switch between **Enhance** (sparkles), *
 
 ## 2. Add a model
 
-Open the **Models** tab.
+**You already use Claude Code, Codex, Gemini CLI, Antigravity CLI or OMP?** Then the panel's first screen has what you need: under the prompt box, **No model yet** comes with a button for the CLI found on your machine, such as **Use Claude Code**. One press, and it runs on the subscription you already have. No API key needed.
 
-- **You already use Claude Code, Codex, Gemini CLI, Antigravity CLI or OMP?** They show up under **Use your subscription, no API key** at the bottom of the tab. Click **Add**, then the test button (plug) on its card. No API key needed. See [Subscription CLIs](models.md#subscription-clis).
+For anything else, open the **Models** tab:
+
+- **Another CLI?** Each one found is listed under **Use your subscription, no API key** at the bottom of the tab. Click **Add**, then the test button (plug) on its card. See [Subscription CLIs](models.md#subscription-clis).
 - **You have an API key?** Click **Add model**, pick a preset (OpenAI, Anthropic, OpenRouter, Groq…), pick the model from the list, paste the key, and **Save**. The key is stored encrypted by Orca.
 
 Add a second model to get [fallback](models.md#fallback): when the first one fails, the next one answers.
 
 ## 3. Enhance
 
-Go back to the **Enhance** tab and describe what you want, as roughly as you like:
+In the **Enhance** tab, describe what you want, as roughly as you like:
 
 ```text
 login page is broken on mobile
