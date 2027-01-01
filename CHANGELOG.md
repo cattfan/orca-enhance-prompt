@@ -8,6 +8,17 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 Translations: [Tiếng Việt](docs/changelog/CHANGELOG.vi.md), [中文](docs/changelog/CHANGELOG.zh-CN.md),
 [繁體中文](docs/changelog/CHANGELOG.zh-TW.md).
 
+## [3.0.1] - 2027-01-01
+
+### Changed
+
+- The model menu lists every Claude Code model by name and version (**Opus 5.6**, **Haiku 5.5** and the older ones), without the separate entries for the "newest" one. A model saved by its short name (`haiku`) shows as the model it stands for and keeps working.
+- With **Fetch model lists online** off, Claude Code is not started for its list: the models its program file names are shown.
+
+### Fixed
+
+- The latest Claude Code models are in the list again: with recent versions of Claude Code it showed only short names such as `haiku` and `opus`.
+
 ## [3.0.0] - 2026-12-25
 
 ### Added
@@ -720,6 +731,7 @@ Translations: [Tiếng Việt](docs/changelog/CHANGELOG.vi.md), [中文](docs/ch
 - Auto-enhance hook for prompts Orca sends to agents (rules or AI), toggled from the status bar.
 - Bracketed paste for multi-line prompts.
 
+[3.0.1]: https://github.com/cattfan/orca-enhance-prompt/releases/tag/v3.0.1
 [3.0.0]: https://github.com/cattfan/orca-enhance-prompt/releases/tag/v3.0.0
 [2.9.0]: https://github.com/cattfan/orca-enhance-prompt/releases/tag/v2.9.0
 [2.8.1]: https://github.com/cattfan/orca-enhance-prompt/releases/tag/v2.8.1

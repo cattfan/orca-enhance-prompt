@@ -3,6 +3,17 @@
 Bản tiếng Việt của [CHANGELOG.md](../../CHANGELOG.md), hiện trong mục **Có gì mới** của panel khi
 panel dùng tiếng Việt. Định dạng theo [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/).
 
+## [3.0.1] - 2027-01-01
+
+### Thay đổi
+
+- Menu model liệt kê mọi model của Claude Code theo tên và phiên bản (**Opus 5.6**, **Haiku 5.5** và các bản cũ hơn), không còn các mục riêng cho bản "mới nhất". Model đã lưu bằng tên ngắn (`haiku`) hiện thành đúng model mà nó trỏ tới và vẫn chạy như trước.
+- Khi tắt **Tải danh sách model qua mạng**, Claude Code không được khởi động để lấy danh sách: panel hiện các model có tên trong file chương trình của nó.
+
+### Sửa lỗi
+
+- Các model mới nhất của Claude Code lại có trong danh sách: với các phiên bản Claude Code gần đây, danh sách chỉ còn các tên ngắn như `haiku` và `opus`.
+
 ## [3.0.0] - 2026-12-25
 
 ### Thêm mới
