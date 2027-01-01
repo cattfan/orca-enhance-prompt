@@ -154,8 +154,9 @@ The test suite usually finishes in seconds, but some tests start real processes 
 - **Text for a model is masked first** (`src/context/secrets.ts`), by one of two functions. What
   was printed (terminal output, command lines) goes through `redactSecrets`, which goes by the
   name and may cut too much. Source code (the diff, a file's lines) goes through `redactCode`,
-  which must leave code readable: only a value in a known credential format, or a quoted literal
-  given to a name that says it holds a secret. A file's lines and the diff go through `redactFile`
+  which must leave code readable: only a value in a known credential format, a quoted literal
+  given to a name that says it holds a secret, or the password of a connection string (the password
+  alone, and never a placeholder such as `${PASSWORD}`). A file's lines and the diff go through `redactFile`
   and `redactDiff`, which add `redactSecrets` for a file that is not program code (`isConfigFile`:
   YAML, properties, INI, TOML, shell scripts, Dockerfiles, rc and env-example files), where a
   credential stands without quotes. Mask before cutting (a file's lines to width, a long

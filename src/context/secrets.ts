@@ -56,6 +56,20 @@ const AUTH_HEADER = /\b(authorization["']?[ \t]*[:=][ \t]*["']?(?:[A-Za-z]+[ \t]
 const BEARER = /\b(Bearer[ \t]+)([A-Za-z0-9._~+/=-]{16,})/g
 /** An address with a sign-in part, under whatever name (`postgres://app:password@host`): the password. */
 const URL_PASSWORD = /\b([a-z][a-z0-9+.-]{1,20}:\/\/[^\s:@/]*:)([^\s@/]+)(?=@)/gi
+/**
+ * The same in source code, where a text may be put together around it: the password ends at a quote.
+ * An `@` may be part of it (`app:p@ss@host`): it goes to the last one.
+ */
+const CODE_URL_PASSWORD = /\b([a-z][a-z0-9+.-]{1,20}:\/\/[^\s:@/"'`]*:)([^\s/"'`]+)(?=@)/gi
+/** A parameter of an address: `jdbc:postgresql://db/shop?user=app&password=…`, `jdbc:sqlserver://db;password=…`. */
+const CODE_URL_PARAMETER = /(:\/\/[^\s"'`]{0,500}?[?&;](?:password|pwd)=)([^\s"'`&;]+)/gi
+/** A text in quotes that begins with `name=`, up to its closing quote or the end of the line: maybe a row of such pairs. */
+const CODE_PAIRS = /(?<=(["'`]))[A-Za-z][\w .-]{0,40}=(?:(?!\1)[^\\\n]|\\.)*/g
+/** The password in such a row: of pairs joined by `;` (ADO.NET, ODBC, Azure), and by blanks (libpq). Either may have quotes of its own. */
+const PAIR_PASSWORD = /((?:^|;)\s*(?:password|pwd|accountkey|sharedaccesskey)\s*=\s*)(\\?["'](?:[^"'\\]|\\(?!["']))+\\?["']|[^;]+)/gi
+const WORD_PASSWORD = /((?:^|\s)(?:password|pwd)=)('[^']+'|\S+)/gi
+/** What stands where a value is put in later: `${PASSWORD}`, `{password}`, `#{password}`, `$password`, `<password>`, `%s`, `%(password)s`, `%PASSWORD%`. */
+const PLACEHOLDER = /^(?:[$#]?\{.*\}|\$[A-Za-z_]+|<.*>|%(?:\(\w+\))?[a-z]|%\w+%)$/
 /** The key of an Azure storage connection string. */
 const ACCOUNT_KEY = /\b(AccountKey[ \t]*=[ \t]*)([^\s"',;]{6,})/gi
 /**
@@ -132,6 +146,15 @@ function continuesName(text: string, offset: number): boolean {
   return earlier !== '\n' && earlier !== ':'
 }
 
+/** The passwords of connection strings in source code, where only the password goes: the address, the names and a placeholder stay. */
+function maskConnections(text: string): string {
+  const mask = (match: string, lead: string, value: string) => (PLACEHOLDER.test(value) ? match : `${lead}[redacted]`)
+  return text
+    .replace(CODE_URL_PASSWORD, mask)
+    .replace(CODE_URL_PARAMETER, mask)
+    .replace(CODE_PAIRS, (row) => (row.includes(';') ? row.replace(PAIR_PASSWORD, mask) : / \w+=/.test(row) ? row.replace(WORD_PASSWORD, mask) : row))
+}
+
 /** An address with a scheme and no sign-in part (`https://auth.example.com/oauth2/token`): an endpoint, not a secret. */
 const PLAIN_URL = /^[a-z][a-z0-9+.-]*:\/\/[^@]*$/i
 
@@ -142,6 +165,7 @@ const PLAIN_URL = /^[a-z][a-z0-9+.-]*:\/\/[^@]*$/i
  *   digit and does not go on from a longer name, since CSS classes and file names start that way
  *   too (`sk-circleBounceDelay`, `--rk-colors-accentColor`); the "-" of a removed diff line and
  *   the ":-" of a shell default are not a name;
+ * - the password of a connection string (`maskConnections`), unless it is a placeholder;
  * - a quoted literal of 12 characters or more, with both letters and digits, given to a name that
  *   says it holds a secret, unless it is a plain address.
  * Everything else stays, and a masked value keeps its line breaks, so the lines still read as the
@@ -149,7 +173,7 @@ const PLAIN_URL = /^[a-z][a-z0-9+.-]*:\/\/[^@]*$/i
  */
 export function redactCode(text: string): string {
   const keys = text.replace(DASHED_KEY, (match, offset: number) => (/\d/.test(match) && !continuesName(text, offset) ? '[redacted]' : match))
-  return maskFormats(keys).replace(SECRET_LITERAL, (match, lead: string, quote: string, value: string) =>
+  return maskConnections(maskFormats(keys)).replace(SECRET_LITERAL, (match, lead: string, quote: string, value: string) =>
     /[A-Za-z]/.test(value) && /\d/.test(value) && !PLAIN_URL.test(value) ? `${lead}${quote}[redacted]${quote}` : match
   )
 }
