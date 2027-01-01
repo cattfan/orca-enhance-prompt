@@ -589,10 +589,59 @@ test('a long prompt whose input cannot be read any more after a part of it: the 
   }
 })
 
+test('a long prompt whose last part is on the screen only after a rest: a second press still brings the own text back', async () => {
+  // As the real Codex did: the screen stood still for a second with two thirds of the prompt on it.
+  let looks = 0
+  let whole = ''
+  const rests = await inParts((at, written, box) => {
+    if (at !== 'look' || written !== 4) return
+    looks += 1
+    if (looks === 1) whole = box.text
+    if (looks <= 5) box.text = whole.slice(0, -900)
+    if (looks === 6) box.text = whole
+  })
+  await rests.press()
+  await until(() => looks >= 6, 'all of it is on the screen')
+  await idle(rests)
+  assert.deepEqual([rests.box.text, rests.told()], [STEPS, []])
+  assert.equal(await rests.press(), 'Putting your own text back.')
+  await until(() => rests.box.text === 'login page is broken', 'back')
+  await idle(rests)
+  await rests.worker.deactivate()
+})
+
+test('the next part of a long prompt waits until the end of the one before is on the screen, also in an input too small for it', async () => {
+  let written = 0
+  let looks = 0
+  /** How often the screen was looked at before each write. */
+  const before: number[] = []
+  const small = await setup({
+    answer: async () => STEPS,
+    type: (_box, keys) => {
+      if (keys.includes('- step')) {
+        before.push(looks)
+        written += 1
+        looks = 0
+      }
+      small.take(keys)
+      return true
+    }
+  })
+  const { of } = SCREENS
+  // Codex without room for its status line, and Orca reads the last rows only: at first those of a moment ago.
+  SCREENS.of = async (id) => (written === 0 || !small.box.text.includes('- step') ? of(id) : { terminalId: id, rows: ['• Done.', '›', '', ''], draft: small.box.text.slice(-700, ++looks <= 3 ? -350 : undefined) })
+  await small.press()
+  await until(() => written === 4, 'typed')
+  await idle(small)
+  assert.deepEqual(before.slice(1), [4, 4, 4])
+  assert.deepEqual([small.box.text, small.told()], [STEPS, []])
+  await small.worker.deactivate()
+})
+
 test('an input that could not be looked at after the prompt was typed is not said to be empty', async () => {
   const question = { terminalId: 't1', rows: ['Do you want to proceed?', '❯ 1. Yes', '  2. No', '', 'Enter to confirm · Esc to cancel'] }
   // No answer about the screen, for as long as the run waits or for good, and a question over the input.
-  for (const [covered, looks] of [[null, 12], [null, Infinity], [question, Infinity]] as const) {
+  for (const [covered, looks] of [[null, 24], [null, Infinity], [question, Infinity]] as const) {
     let typed = false
     let missed = 0
     const unread = await setup({
@@ -609,7 +658,7 @@ test('an input that could not be looked at after the prompt was typed is not sai
     assert.match(unread.told()[0], /^The agent's input did not take the new text\./)
     await idle(unread)
     // Read again in time, it has the own text back; else it is left as it is.
-    assert.equal(unread.box.text, looks === 12 ? 'login page is broken' : ENHANCED)
+    assert.equal(unread.box.text, looks === 24 ? 'login page is broken' : ENHANCED)
     await unread.worker.deactivate()
   }
 })
