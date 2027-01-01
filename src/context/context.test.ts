@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, test } from 'orca/testing'
 import { compileExcludes, compilePatterns, isExcluded, isSensitive, readText, treeSummary, walkFiles } from './files.ts'
+import { GIT_LIMITS } from './git.ts'
 import { isIgnored, parseIgnore } from './gitignore.ts'
 import { cachedStatic, fitBudget, staticParts, type ContextItem } from './index.ts'
 import { readmeDigest } from './instructions.ts'
@@ -563,6 +564,49 @@ test('hundreds of changed files that a pattern holds back do not end the run or 
     // Whatever else git is asked with a line too long for the system is a read that failed, not an end of the run.
     assert.equal(await git(root, ['status', 'x'.repeat(200_000)]), null)
   } finally {
+    done()
+  }
+})
+
+test('a list git did not finish names no half of a path, and shows nothing of a file that is held back', async () => {
+  const { changedPaths, git, gitDiff, gitFiles, gitStatus } = await import('./git.ts')
+  const { root, run, put, done } = await diffRepo('diff-cut-', { notes: 'one\n', 'src/app.ts': 'one\n', 'src/internal/keys.ts': 'one\n', 'src/z.ts': 'one\n' })
+  const limits = { ...GIT_LIMITS }
+  try {
+    rmSync(join(root, 'notes'))
+    for (const path of ['notes/internal.md', 'src/internal/keys.ts']) put(path, 'HELD-BACK\n')
+    const key = ['sk', 'live', 'abcdefghijklmnop5678'].join('_')
+    put('src/app.ts', `VISIBLE\nconst key = "${key}"\n`)
+    run('add', '-A')
+    run('mv', 'src/z.ts', 'src/y.ts')
+    const allow = (path: string) => !/internal/.test(path)
+    const list = run('diff', 'HEAD', '--name-status', '-z').length
+    // Cut at the end of each name, in the folder a name begins with, and nowhere.
+    for (const bytes of [8, 30, 34, 44, 48, 60, list - 1, list]) {
+      GIT_LIMITS.list = bytes
+      const result = await gitDiff(root, 20_000, allow)
+      assert.ok(!/HELD-BACK|internal/.test(`${result?.stat}\n${result?.diff}`), `${bytes} bytes: ${result?.diff}`)
+      assert.equal(result?.diff.includes('+VISIBLE') ?? false, bytes === list, `${bytes} bytes`)
+    }
+    // The list of the project's files and the status: what is there of them is true.
+    GIT_LIMITS.list = limits.list
+    const files = (await gitFiles(root)) ?? []
+    const changed = changedPaths((await gitStatus(root))?.changed ?? [])
+    assert.deepEqual([files.length, changed.length], [4, 5])
+    for (let bytes = 1; bytes < 130; bytes += 7) {
+      GIT_LIMITS.list = bytes
+      assert.deepEqual(((await gitFiles(root)) ?? []).filter((path) => !files.includes(path)), [], `${bytes} bytes`)
+      assert.deepEqual(changedPaths((await gitStatus(root))?.changed ?? []).filter((path) => !changed.includes(path)), [], `${bytes} bytes`)
+    }
+    // The changed lines cut inside the key.
+    const at = String((await git(root, ['diff', 'HEAD', '--', 'src/app.ts']))).indexOf(key)
+    for (const more of [2, 10, 24]) {
+      GIT_LIMITS.diff = at + more
+      const result = await gitDiff(root, 20_000, (path) => path === 'src/app.ts')
+      assert.ok(result?.diff.includes('+VISIBLE') && !result.diff.includes('const key'), result?.diff)
+    }
+  } finally {
+    Object.assign(GIT_LIMITS, limits)
     done()
   }
 })

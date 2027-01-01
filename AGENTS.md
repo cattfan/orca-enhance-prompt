@@ -170,8 +170,10 @@ The test suite usually finishes in seconds, but some tests start real processes 
   A part of a diff is masked by the name in its `diff --git a/… b/…` line, so every diff is asked for
   with `DIFF` (`src/context/git.ts`), which overrides what the person's own git settings would change:
   the prefixes, the colours, `textconv`, the files of a submodule, the rename limit. git is given the
-  paths it may show (`gitDiff`), never a list of those it may not: what does not fit on its command
-  line is then missing, not shown.
+  paths it may show (`gitDiff`), and beside them only the fixed names no read may show
+  (`SAFE_PATHSPECS`), never the paths a pattern holds back: what does not fit on its command line is
+  then missing, not shown. With a list of changed files that git did not finish there is no diff, and
+  of any other list of git's that a limit cut, the last, half name is dropped (`entriesOf`).
 - **A CLI model runs in an empty temporary folder** and knows that folder (its path, "not a git
   repository", the platform): `runCli` ends the instructions with `NOT_THE_PROJECT` (`src/cli.ts`),
   so none of it is taken for the person's project and written into a prompt.
