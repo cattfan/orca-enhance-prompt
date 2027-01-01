@@ -238,6 +238,12 @@ test('model lists: an environment key is not used while that Privacy switch is o
     await worker.request('models.catalog', { preset: 'groq' })
     assert.deepEqual(seen, [undefined])
     await worker.deactivate()
+    // With the switch on it goes where a run sends it: not to a server at home, which needs no key.
+    const on = await mountWorker(main, { host: mockHost() })
+    await on.request('models.catalog', { preset: 'groq', baseUrl: 'https://llm.example.net/v1' })
+    await on.request('models.catalog', { preset: 'groq', baseUrl: 'http://192.168.1.50:11434/v1' })
+    assert.deepEqual(seen.slice(1), ['Bearer from-env', undefined])
+    await on.deactivate()
   } finally {
     if (previous === undefined) delete process.env.GROQ_API_KEY
     else process.env.GROQ_API_KEY = previous
