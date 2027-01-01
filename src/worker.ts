@@ -1737,7 +1737,10 @@ function registerDraft(orca: OrcaWorkerApi): void {
         if (!result.profile) return { note: result.notes[0] ?? msg('note.command_only') }
         if (signal.aborted) return { prompt: result.enhanced, kept: false }
         const model = result.attempts.find((attempt) => attempt.ok)?.model ?? result.profile.model
-        announce = () => void notifyDone(orca, result.settings, model, Date.now() - started)
+        announce = () => {
+          // Stopped after the model had answered: nothing was typed.
+          if (!signal.aborted) void notifyDone(orca, result.settings, model, Date.now() - started)
+        }
         const { settings, style, project } = result
         const kept = await addHistory(orca, settings, { original: prompt, enhanced: result.enhanced, style, model, source: 'panel', ...(project ? { project } : {}) }).then(
           () => settings.historyLimit > 0 && settings.privacy.saveHistory,
