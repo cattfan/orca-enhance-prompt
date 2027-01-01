@@ -172,7 +172,7 @@ class Problem extends Error {
 }
 
 /** After these the input is the person's again: they typed there, or sent what was in it. Nothing is typed back. */
-const THEIRS: ReadonlySet<string> = new Set(['draft.changed', 'draft.not_seen'])
+const THEIRS: ReadonlySet<string> = new Set(['draft.changed', 'draft.not_seen', 'draft.cut'])
 
 /** On a busy machine one look takes many seconds: the looks end after this long, whatever their number. */
 const LOOKS_MS = 45_000
@@ -248,25 +248,38 @@ async function replace(orca: OrcaWorkerApi, work: DraftWork, terminalId: string,
     throw new Problem(msg(empty ? 'draft.not_seen' : 'draft.not_filled', { where }), true)
   }
   let soFar = ''
+  let part = ''
+  let shown = ''
   for (const [index, write] of writes.entries()) {
     if (!(await type(write))) throw new Problem(msg('draft.not_filled', { where }), index > 0)
-    soFar += letters(write.replace(/\x1b\[20[01]~/g, ''))
+    part = write.replace(/\x1b\[[\d;]*[~u]/g, '')
+    soFar += part
     // Codex folds what arrives while it is still reading (CODEX_WRITE): the next part waits for this one.
     if (box.kind !== 'codex' || index === writes.length - 1) continue
-    const now = await boxWhen(terminalId, (seen) => isSent(seen) || seen.partial || (seen.text !== '' && soFar.endsWith(letters(seen.text))), 16)
+    // It is typed only onto exactly what was typed so far. Something else that stands still is not waited out.
+    const now = await boxWhen(terminalId, (seen) => {
+      const still = seen.shown === shown
+      shown = seen.shown
+      return isSent(seen) || isAllOf(seen, soFar) || (still && !isStartOf(seen, soFar))
+    }, 16)
     // Nothing is typed blind: what stands there now would be half a prompt, and nobody would know.
     if (!now) throw new Problem(msg('draft.not_filled', { where }), true)
-    // Sent before all of it was in, or nothing of it to be seen: the rest does not follow into an empty box.
-    if (isEmptyOf(now, text)) return sentOrLost(now)
+    // Empty, or another text: what was in was sent, most likely, and is only a part of the prompt.
+    if (isEmptyOf(now, text) || !isStartOf(now, soFar)) throw new Problem(msg('draft.cut', { where }), true)
+    if (!isAllOf(now, soFar)) throw new Problem(msg('draft.not_filled', { where }), true)
   }
   // Until it stands still: a long prompt is drawn in several steps.
-  let shown = ''
+  shown = ''
   const filled = await boxWhen(terminalId, (seen) => {
     const still = (seen.text !== '' || seen.partial) && seen.shown === shown
     shown = seen.shown
     return still || isSent(seen)
   })
-  return filled && (filled.text !== '' || filled.partial) ? filled : sentOrLost(filled)
+  if (!filled || (filled.text === '' && !filled.partial)) return sentOrLost(filled)
+  // Only its end stands there: Enter came right before the last part was typed.
+  const held = letters(filled.text)
+  if (writes.length > 1 && !filled.partial && !held.includes(letters(soFar)) && held.endsWith(letters(part))) throw new Problem(msg('draft.cut', { where }), true)
+  return filled
 }
 
 /** One press of the shortcut. Answers at once what it does now; a rewrite goes on after the answer. */
