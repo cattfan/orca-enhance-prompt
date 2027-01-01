@@ -467,6 +467,8 @@ export async function enhanceNow(): Promise<void> {
 
 // ---- attached files
 
+/** Aborted when everything is deleted: a file on its way is not written to the disk after that. */
+let uploadsStop = new AbortController()
 /** The run that waits for files on their way to its prompt (filesReady), and how it is told to start or not to. */
 let waitingRun: { home: Home; tell: (start: boolean) => void } | null = null
 
@@ -475,12 +477,15 @@ let waitingRun: { home: Home; tell: (start: boolean) => void } | null = null
  * after the other. Each belongs to the project it was attached in: the person may be in another one
  * by the time it is there.
  */
-export async function attach(list: readonly { name: string; upload: () => Promise<AttachedFile> }[]): Promise<void> {
+export async function attach(list: readonly { name: string; upload: (signal: AbortSignal) => Promise<AttachedFile> }[]): Promise<void> {
+  const { signal } = uploadsStop
   const home = homeHere()
   const coming = list.map(({ name, upload }) => ({ id: newId('upload'), name, upload }))
   set(uploads, [...read(uploads), ...coming.map(({ id, name }) => ({ id, name, home }))])
   for (const { id, name, upload } of coming) {
-    const file = await upload().catch((error: unknown) => ({ error }))
+    if (signal.aborted) break
+    const file = await upload(signal).catch((error: unknown) => ({ error }))
+    if (signal.aborted) break
     const undo = read(uploads).find((entry) => entry.id === id)?.undo
     if (!('error' in file)) keepFile(home, undo, file)
     set(uploads, read(uploads).filter((entry) => entry.id !== id))
@@ -582,6 +587,8 @@ async function runEnhance(sendTo?: string): Promise<Enhanced | null> {
     let answer = await plugin.request('prompt.enhance', input, waiting)
     // Still going when the request had to answer: wait for it again, until it is done or cancelled.
     while (answer.pending) answer = await plugin.request('prompt.enhance', { prompt, runId, resume: true }, waiting)
+    // Cancelled as the answer came in: it is not shown or saved either.
+    if (controller.signal.aborted) throw new Error('cancelled')
     const ran = { model: answer.model, profileName: answer.profileName, ms: answer.ms, attempts: answer.attempts, notes: answer.notes }
     if (isHere(origin)) {
       put(result, answer.enhanced)
@@ -1372,8 +1379,22 @@ export async function refreshDataSummary(): Promise<void> {
   set(dataSummary, await plugin.request('data.summary').catch(() => null))
 }
 
+/** Before everything is deleted: a run, a context list or a file still on its way would be saved after it, in whichever project it was asked for. */
+function stopEverything(): void {
+  cancel()
+  listsShown += 1
+  if (reading) {
+    reading = null
+    set(busy, null)
+  }
+  uploadsStop.abort()
+  uploadsStop = new AbortController()
+  set(uploads, [])
+}
+
 export async function clearData(what: 'history' | 'catalogs' | 'all'): Promise<void> {
   try {
+    if (what === 'all') stopEverything()
     await plugin.request('data.clear', { what })
     if (what === 'history' || what === 'all') set(historyRaw, [])
     if (what === 'catalogs' || what === 'all') set(catalogs, {})
@@ -1391,6 +1412,7 @@ export async function clearData(what: 'history' | 'catalogs' | 'all'): Promise<v
       set(capabilitiesKnown, false)
       set(pickedTrigger, null)
       set(toolkits, [])
+      set(run, null)
       forgetUndo()
       forgetSaved()
     }
