@@ -77,6 +77,7 @@ export const MESSAGES = {
   'draft.unsure': 'Orca could not say whether the agent is waiting for an answer from you, so its input was left alone. {where}',
   'draft.stuck': 'The agent\'s input could not be emptied, so the enhanced prompt was not typed. {where}',
   'draft.not_filled': 'The agent\'s input did not take the new text. {where}',
+  'draft.not_seen': 'The new text was typed, but the agent\'s input is empty now: you may have sent it already. If not, press the shortcut in the empty input to get your own text back. {where}',
   'draft.in_history': 'The enhanced prompt is in History.',
   'draft.failed': 'Could not enhance the text in the agent\'s input. {reason}',
   'draft.see_status_bar': 'Could not enhance the text in the agent\'s input. Point at "Enhance" in the status bar to see why.',

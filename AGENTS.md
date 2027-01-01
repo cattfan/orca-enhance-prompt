@@ -112,6 +112,12 @@ The test suite usually finishes in seconds, but some tests start real processes 
   and their own text is kept (`owed`) until the change is done, so a failed one can be undone. An agent
   outside the focused workspace is judged by Orca's last event about it, and with no word from Orca
   nothing is typed.
+  A box that is empty after the new text was typed is most likely a prompt that was sent, not a failed
+  change. Once a look has shown the text in it, it was sent: no error. Before that only an agent that
+  began to work since (`working`) tells so; with no such sign the person is told (`draft.not_seen`).
+  Either way nothing is typed into that empty box, or the old request would stand before their next
+  message; without the sign their text stays `owed`. Only a terminal that took nothing of the new text
+  gets the old one back by itself.
   A run works for the project whose input was read, also when another one is in focus by the time the
   screen is read or the model answers: it gets Orca through `withFocus` (`src/worker.ts`), where the
   focus is the one of the press. Nothing in such a run may ask Orca itself for the focused workspace.
