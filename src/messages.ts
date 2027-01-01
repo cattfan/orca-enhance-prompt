@@ -57,6 +57,7 @@ export const MESSAGES = {
   'error.list_cli_missing': '{name} was not found',
   'error.list_unreadable': '{name} did not give its model list',
   'error.key_not_saved': 'Orca could not store the API key: this machine has no key store for it. Use a key from an environment variable, or a subscription CLI.',
+  'error.key_not_removed': 'Orca could not remove the API key saved for the old address, so the change was not saved. Type the key of the new address, or delete this model and add it again.',
   'error.agent_blocked': '{name} is waiting for an answer from you, and what is typed now could be taken as that answer.',
   // Why auto-enhance let a prompt through unchanged (the Settings section shows the last one).
   'hook.no_model': 'No enabled API model: a subscription CLI starts too slowly for the 2 s auto-enhance has.',

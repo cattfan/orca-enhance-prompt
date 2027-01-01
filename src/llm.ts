@@ -107,6 +107,14 @@ export function sameEndpoint(a: string, b: string): boolean {
   }
 }
 
+/**
+ * Whether a model moved from the address `before` to `now` may keep the key saved for it: a saved
+ * key goes only to the address it was saved for. The worker goes by this on save, and the form says it.
+ */
+export function keepsSavedKey(before: string, now: string): boolean {
+  return before === now || sameEndpoint(before, now)
+}
+
 async function readError(response: Response): Promise<string> {
   const body = await response.text().catch(() => '')
   try {
