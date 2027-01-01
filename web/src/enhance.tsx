@@ -764,11 +764,11 @@ function Composer({ refresh }: { refresh: () => void }) {
             <>
               {/* "Send right after enhancing" is on: the one-step button sits next to Enhance, which still stops at the result. */}
               {sendsAfterEnhance() ? (
-                <IconAction label={t('Enhance and send without reading (Ctrl+Enter)')} variant="outline" onClick={() => void enhanceAndSend()} disabled={!text.trim() || working !== null || !read(target)}>
+                <IconAction label={t('Enhance and send without reading (Ctrl+Enter)')} variant="outline" onClick={() => void enhanceAndSend()} disabled={!text.trim() || working === 'send' || !read(target)}>
                   <SendIcon />
                 </IconAction>
               ) : null}
-              <IconAction label={t('Enhance (Enter) · Shift+Enter for a new line')} variant="default" onClick={() => void enhanceNow()} disabled={!text.trim() || working !== null}>
+              <IconAction label={t('Enhance (Enter) · Shift+Enter for a new line')} variant="default" onClick={() => void enhanceNow()} disabled={!text.trim() || working === 'send'}>
                 <CornerDownLeftIcon />
               </IconAction>
             </>
@@ -1107,7 +1107,7 @@ function ResultCard({ output }: { output: string }) {
             </Tooltip>
             <Tooltip>
               <TooltipTrigger asChild>
-                <Button size="sm" onClick={() => void send(output)} disabled={!read(target) || working !== null}>
+                <Button size="sm" onClick={() => void send(output)} disabled={!read(target) || (working !== null && working !== 'preview')}>
                   <SendIcon />
                   {t('Send')}
                 </Button>

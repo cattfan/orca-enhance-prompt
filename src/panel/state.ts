@@ -176,6 +176,11 @@ export const feedbackShown = atom(false)
  */
 export type AttachedFile = { path: string; name: string; bytes: number; type: string; chars?: number }
 export const files = atom<AttachedFile[]>([])
+/**
+ * The project something was asked for in. Its key moves with that project's composer (actions.ts:
+ * switchWorkspace), so what comes later, a run's answer or an attached file, still finds its project.
+ */
+export type Home = { key: string | null; name: string | null }
 
 /**
  * Which project (workspace) the composer below belongs to: its key (Orca's workspace id, or
