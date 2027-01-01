@@ -189,40 +189,52 @@ const AGENT_WORKTREES = 'worktrees'
  * project's .gitignore files name is left out, as git would leave it out: each folder's own file is
  * read (gitignore.ts) and holds for that folder and those below it, so turning git off does not
  * widen what is listed.
+ *
+ * Level by level, so that in a project with more than `maxFiles` what is near the root is listed
+ * first; on the level that no longer fits the folders take turns, so a big one hides no other.
  */
 export async function walkFiles(root: string, maxFiles = 8000, maxDepth = 6, signal?: AbortSignal): Promise<string[]> {
   const out: string[] = []
-  async function visit(dir: string, depth: number, agentDir = false, above: readonly IgnoreFile[] = []): Promise<void> {
-    if (out.length >= maxFiles || depth > maxDepth || signal?.aborted) {
-      return
-    }
-    let entries
-    try {
-      entries = await readdir(dir, { withFileTypes: true })
-    } catch {
-      return
-    }
-    const here = relative(root, dir).split(sep).join('/')
-    const prefix = here ? `${here}/` : ''
-    // Read like any file of the project: a link that leads out of it is not followed.
-    const own = entries.some((entry) => entry.isFile() && entry.name === '.gitignore') ? await readText(root, `${prefix}.gitignore`) : null
-    const ignore = own ? [...above, parseIgnore(own, prefix)] : above
-    for (const entry of entries) {
-      if (out.length >= maxFiles) {
-        return
+  /** `prefix`: the folder from the root, `''` or `'src/'`; `above`: the .gitignore files that hold for it. */
+  type Folder = { prefix: string; agentDir: boolean; above: readonly IgnoreFile[] }
+  let level: Folder[] = [{ prefix: '', agentDir: false, above: [] }]
+  for (let depth = 0; depth <= maxDepth && level.length > 0 && out.length < maxFiles; depth++) {
+    const below: Folder[] = []
+    /** The files of each folder of this level. */
+    const found: string[][] = []
+    for (const { prefix, agentDir, above } of level) {
+      // One file of each of these folders fills the list: the others need not be read.
+      if (signal?.aborted || found.length >= maxFiles - out.length) break
+      let entries
+      try {
+        entries = await readdir(join(root, prefix), { withFileTypes: true })
+      } catch {
+        continue
       }
-      const path = prefix + entry.name
-      if (entry.isDirectory()) {
-        if (agentDir && entry.name === AGENT_WORKTREES) continue
-        if (!WALK_SKIP.has(entry.name) && (!entry.name.startsWith('.') || (depth === 0 && AGENT_DOTDIRS.has(entry.name))) && !ignoresEntry(ignore, path, true)) {
-          await visit(join(dir, entry.name), depth + 1, depth === 0 && AGENT_DOTDIRS.has(entry.name), ignore)
+      // Read like any file of the project: a link that leads out of it is not followed.
+      const own = entries.some((entry) => entry.isFile() && entry.name === '.gitignore') ? await readText(root, `${prefix}.gitignore`) : null
+      const ignore = own ? [...above, parseIgnore(own, prefix)] : above
+      const files: string[] = []
+      for (const entry of entries) {
+        const path = prefix + entry.name
+        if (entry.isDirectory()) {
+          if (agentDir && entry.name === AGENT_WORKTREES) continue
+          if (!WALK_SKIP.has(entry.name) && (!entry.name.startsWith('.') || (depth === 0 && AGENT_DOTDIRS.has(entry.name))) && !ignoresEntry(ignore, path, true)) {
+            below.push({ prefix: `${path}/`, agentDir: depth === 0 && AGENT_DOTDIRS.has(entry.name), above: ignore })
+          }
+        } else if (entry.isFile() && !ignoresEntry(ignore, path, false)) {
+          files.push(path)
         }
-      } else if (entry.isFile() && !ignoresEntry(ignore, path, false)) {
-        out.push(path)
       }
+      if (files.length > 0) found.push(files)
     }
+    if (found.reduce((count, files) => count + files.length, out.length) <= maxFiles) {
+      for (const files of found) out.push(...files)
+    } else {
+      for (let turn = 0; out.length < maxFiles; turn++) out.push(...found.flatMap((files) => files.slice(turn, turn + 1)).slice(0, maxFiles - out.length))
+    }
+    level = below
   }
-  await visit(root, 0)
   return out
 }
 
