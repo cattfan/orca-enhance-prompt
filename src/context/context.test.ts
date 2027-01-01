@@ -10,6 +10,9 @@ import { readmeDigest } from './instructions.ts'
 import { contentScores, extractKeywords, scoreFiles, weightedKeywords } from './relevance.ts'
 import { detectStack } from './stack.ts'
 
+// A busy machine can need longer for one git command than a run waits for it. What a run does when the time is over has tests of its own.
+GIT_LIMITS.ms = 60_000
+
 test('extractKeywords keeps identifiers and paths, drops stop words (EN + VI)', () => {
   const words = extractKeywords('sửa lỗi validateSession trong `src/auth/session.ts` khi token rỗng, please fix the login page')
   assert.ok(words.includes('validatesession'), words.join(','))
@@ -521,7 +524,7 @@ test("no setting of the person's own git opens the diff: its prefixes, its colou
     renamed.put('data.json', `${lines('SECRET')}one more\n`)
     renamed.put('diary.txt', `${lines('note')}one more\n`)
     const result = await gitDiff(renamed.root, 20_000)
-    assert.match(result?.stat ?? '', /notes\.txt => diary\.txt/)
+    assert.match(String(result?.stat), /notes\.txt => diary\.txt/)
     assert.ok(!/SECRET|data\.json/.test(`${result?.stat}\n${result?.diff}`), result?.diff)
   } finally {
     renamed.done()
@@ -548,16 +551,16 @@ test('hundreds of changed files that a pattern holds back do not end the run or 
       for (const path of held.slice(0, count)) put(path, 'HELD-BACK\n')
       put('zebra.ts', 'VISIBLE\n')
       const result = await gitDiff(root, 20_000, allow)
-      assert.match(result?.diff ?? '', /^\+VISIBLE$/m, `${count} files`)
-      assert.match(result?.stat ?? '', / 1 file changed/)
+      assert.match(String(result?.diff), /^\+VISIBLE$/m)
+      assert.match(String(result?.stat), / 1 file changed/)
       assert.ok(!/HELD-BACK|internal/.test(`${result?.stat}\n${result?.diff}`), `${count} files`)
     }
     // As many that may be shown: the first of them are, and how many more there are is said.
     for (const path of open) put(path, 'VISIBLE\n')
     const result = await gitDiff(root, 20_000, allow)
     const shown = Number(/ (\d+) files changed/.exec(result?.stat ?? '')?.[1])
-    assert.ok(shown > 100 && shown < 331, result?.stat.slice(-300))
-    assert.ok(result?.stat.endsWith(`\n…(${331 - shown} more changed files)`), result?.stat.slice(-300))
+    assert.ok(shown > 100 && shown < 331, String(result?.stat).slice(-300))
+    assert.ok(result?.stat.endsWith(`\n…(${331 - shown} more changed files)`), String(result?.stat).slice(-300))
     assert.ok(!/HELD-BACK|internal/.test(`${result?.stat}\n${result?.diff}`))
     // With nothing to show there is no diff, not the diff of everything.
     assert.equal(await gitDiff(root, 20_000, () => false), null)
