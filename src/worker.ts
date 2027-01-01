@@ -70,6 +70,8 @@ const IS_COMMAND = /^[/$@][A-Za-z][A-Za-z0-9._:-]{0,63}$/
  * Mutable for tests only.
  */
 export const RUN_LIMITS = { budgetMs: PANEL_REQUEST_LIMIT_MS - 5_000, pickerMs: 25_000, sliceMs: 90_000, totalMs: 300_000, orphanMs: 10_000 }
+/** How long "Delete everything" waits for a change of the models that is being saved. Mutable for tests only. */
+export const WIPE_LIMITS = { modelsMs: 3_000 }
 /** Opt-in flag kept in plugin storage (no manifest change): read personal skills from ~/.claude, ~/.agents, ~/.codex, ~/.gemini. */
 export const PERSONAL_SKILLS_KEY = 'personalSkills'
 /** Mutable for tests only: redirects personal skills lookup away from the real home directory. */
@@ -581,13 +583,36 @@ async function editableModels(orca: OrcaWorkerApi): Promise<ModelsConfig> {
 
 /**
  * The models are read, changed and written back, as the history is (`withHistory`): two changes at once
- * would lose one. Every change of them runs after the previous one.
+ * would lose one. Every change of them runs after the previous one, and writes them with `save`, which
+ * refuses once the change was given up (`modelChangesDone`): the key it stored for `id` goes then, too.
  */
 let modelsQueue: Promise<unknown> = Promise.resolve()
-function withModels<T>(change: () => Promise<T>): Promise<T> {
-  const next = modelsQueue.then(change)
+/** Goes up each time the changes under way are given up. */
+let modelsGivenUp = 0
+function withModels<T>(orca: OrcaWorkerApi, change: (save: (config: ModelsConfig, id?: string) => Promise<void>) => Promise<T>): Promise<T> {
+  const asked = modelsGivenUp
+  const save = async (config: ModelsConfig, id?: string) => {
+    if (asked === modelsGivenUp) return saveModels(orca, config)
+    if (id) await orca.secrets.delete(secretName(id)).catch(() => undefined)
+    throw hostError(msg('error.cancelled'), 'cancelled')
+  }
+  const next = modelsQueue.then(() => change(save))
   modelsQueue = next.catch(() => undefined)
   return next
+}
+
+/**
+ * Waits for the changes of the models under way, `WIPE_LIMITS.modelsMs` at most. One that takes longer
+ * (the system's key store does not answer) is given up with those behind it, and holds back no later one.
+ */
+async function modelChangesDone(): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<boolean>((resolve) => (timer = setTimeout(() => resolve(true), WIPE_LIMITS.modelsMs)))
+  if (await Promise.race([modelsQueue.then(() => false), late])) {
+    modelsGivenUp += 1
+    modelsQueue = Promise.resolve()
+  }
+  clearTimeout(timer)
 }
 
 /** Removes the key saved for a model, if there is one; throws when it is still there afterwards. */
@@ -1168,7 +1193,7 @@ function registerModelHandlers(orca: OrcaWorkerApi): void {
 
   orca.panels.handle('models.get', async () => modelsView(orca))
 
-  orca.panels.handle('models.save', (input) => withModels(async () => {
+  orca.panels.handle('models.save', (input) => withModels(orca, async (save) => {
     const config = await editableModels(orca)
     const existing = input.id ? config.profiles.findIndex((profile) => profile.id === input.id) : -1
     const id = existing >= 0 ? config.profiles[existing].id : newProfileId(input.name || input.preset)
@@ -1190,22 +1215,22 @@ function registerModelHandlers(orca: OrcaWorkerApi): void {
     }
     if (existing >= 0) config.profiles[existing] = profile
     else config.profiles.push(profile)
-    await saveModels(orca, config)
+    await save(config, id)
     if (input.apiKey !== undefined && !input.apiKey.trim()) await orca.secrets.delete(secretName(id)).catch(() => undefined)
     return modelsView(orca)
   }))
 
-  orca.panels.handle('models.delete', ({ id }) => withModels(async () => {
+  orca.panels.handle('models.delete', ({ id }) => withModels(orca, async (save) => {
     const config = await editableModels(orca)
     config.profiles = config.profiles.filter((profile) => profile.id !== id)
     if (config.hookProfileId === id) config.hookProfileId = null
     if (config.selectorProfileId === id) config.selectorProfileId = null
-    await saveModels(orca, config)
+    await save(config)
     await orca.secrets.delete(secretName(id)).catch(() => undefined)
     return modelsView(orca)
   }))
 
-  orca.panels.handle('models.move', ({ id, direction, to }) => withModels(async () => {
+  orca.panels.handle('models.move', ({ id, direction, to }) => withModels(orca, async (save) => {
     const config = await editableModels(orca)
     const index = config.profiles.findIndex((profile) => profile.id === id)
     const step = direction === 'up' ? -1 : 1
@@ -1213,19 +1238,19 @@ function registerModelHandlers(orca: OrcaWorkerApi): void {
     if (index >= 0 && target >= 0 && target < config.profiles.length) {
       const [moved] = config.profiles.splice(index, 1)
       config.profiles.splice(target, 0, moved)
-      await saveModels(orca, config)
+      await save(config)
     }
     return modelsView(orca)
   }))
 
-  orca.panels.handle('models.roles', ({ hookProfileId, selectorProfileId }) => withModels(async () => {
+  orca.panels.handle('models.roles', ({ hookProfileId, selectorProfileId }) => withModels(orca, async (save) => {
     const config = await editableModels(orca)
     const valid = (id: string | null) => (id && config.profiles.some((profile) => profile.id === id) ? id : null)
     // The hook cannot use a CLI model (too slow for its 2 s), so it is never stored as the hook's.
     const hook = valid(hookProfileId)
     config.hookProfileId = hook && config.profiles.find((profile) => profile.id === hook)?.provider !== 'cli' ? hook : null
     config.selectorProfileId = valid(selectorProfileId)
-    await saveModels(orca, config)
+    await save(config)
     return modelsView(orca)
   }))
 
@@ -1415,8 +1440,10 @@ function registerDataHandlers(orca: OrcaWorkerApi): void {
       for (const key of keys.filter((entry) => entry.startsWith('catalog:'))) await orca.storage.delete(key)
     }
     if (what === 'all') {
-      // After a change of the models that is being saved, or that one would put them back.
-      await withModels(async () => {
+      // After a change of the models that is being saved, or that one would put them back. One that
+      // hangs is not waited for: it writes nothing any more.
+      await modelChangesDone()
+      await withModels(orca, async () => {
         const config = await loadModels(orca)
         for (const profile of config.profiles) await orca.secrets.delete(secretName(profile.id)).catch(() => undefined)
         await orca.storage.delete(MODELS_KEY)

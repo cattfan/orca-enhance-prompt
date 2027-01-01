@@ -343,6 +343,44 @@ test('"Delete everything" deletes a model that was being saved as it was pressed
   await worker.deactivate()
 })
 
+test('"Delete everything" waits only so long for a model that is being saved; that one and its key are not written back', async () => {
+  const waitMs = main.WIPE_LIMITS.modelsMs
+  main.WIPE_LIMITS.modelsMs = 60
+  // The system's key store does not answer until the test lets it. The test's worker answers no request
+  // while a call to Orca is open, so what has been done is read from the storage.
+  let stored = () => {}
+  const host = mockHost({
+    storage: { models: { profiles: [profile('a', 'openai')] }, rules: { rules: [], structures: [] } },
+    results: hostFor(null, { 'secrets.set': () => new Promise((resolve) => (stored = () => resolve({ ok: true }))) })
+  })
+  const worker = await mountWorker(main, { host })
+  const names = () => (host.data().storage.models as { profiles: { name: string }[] } | undefined)?.profiles.map((entry) => entry.name)
+  const outcome = (request: Promise<unknown>) => request.then(() => 'done', (error: Error) => error.message)
+  try {
+    const added = { name: 'Keyed', preset: 'openai', provider: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4.1', maxTokens: 2000, enabled: true } as const
+    const hung = outcome(worker.request('models.save', { ...added, apiKey: 'crafted-key' }))
+    const behind = outcome(worker.request('models.move', { id: 'a', to: 0 }))
+    await pause(20)
+    const cleared = outcome(worker.request('data.clear', { what: 'all' }))
+    await pause(300)
+    assert.deepEqual([names(), host.data().storage.rules], [undefined, undefined])
+    // A model added from here on waits for nothing and stays.
+    const later = outcome(worker.request('models.save', { ...added, name: 'Later' }))
+    await pause(50)
+    assert.deepEqual(names(), ['Later'])
+    stored()
+    assert.deepEqual([await cleared, await later], ['done', 'done'])
+    assert.match(await hung, /Cancelled/)
+    await behind
+    assert.deepEqual(names(), ['Later'])
+    assert.ok((host.callsOf('secrets.delete') as { key: string }[]).some(({ key }) => key.startsWith('apiKey.keyed-')), 'its key was left in the key store')
+  } finally {
+    stored()
+    main.WIPE_LIMITS.modelsMs = waitMs
+    await worker.deactivate()
+  }
+})
+
 test('a saved key goes to no other address: a model given another provider or address without a key loses the saved one first', async () => {
   const calls = stubFetch(() => openaiAnswer('fine'))
   const saved = profile('gpt', 'openai')
