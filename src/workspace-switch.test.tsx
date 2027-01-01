@@ -2,8 +2,8 @@
 // it is being written, or after, never puts it in front of another project's agent.
 import { read } from 'orca'
 import { assert, mockHost, test, type MockRequests, type TestPanel } from 'orca/testing'
-import { copyContext, enhanceNow, enhanceOrSend, pickWorkspace, previewContext, refreshTargets, send } from './panel/actions.ts'
-import { busy, contextShown, draft, lastRun, notice, parked, put, result, run, target, workspaceChoices, workspaceKey } from './panel/state.ts'
+import { attach, copyContext, enhanceNow, enhanceOrSend, pickWorkspace, previewContext, refreshTargets, send } from './panel/actions.ts'
+import { busy, contextShown, draft, files, lastRun, notice, parked, put, result, run, target, workspaceChoices, workspaceKey, type AttachedFile } from './panel/state.ts'
 import { mountPanel } from './panel/testing.ts'
 import { PRESETS, type ProfileView } from './presets.ts'
 
@@ -551,6 +551,14 @@ test('a prompt still being written when the other project of the same name is op
   }
 })
 
+/** A file as the web panel hands it over (web/src/attach.ts): its upload ends when the test says so. */
+function slowFile(name: string) {
+  let finish: (file: AttachedFile) => void = () => undefined
+  const uploaded = new Promise<AttachedFile>((resolve) => (finish = resolve))
+  const file: AttachedFile = { path: `/tmp/attachments/att-1/${name}`, name, bytes: 10, type: 'image/png' }
+  return { file, item: { name, upload: () => uploaded }, finish: () => finish(file) }
+}
+
 /** Two projects: what the panel asks about the focused one is answered when the test says so. */
 function twoProjects(answers: Partial<MockRequests> = {}) {
   let focused = A
@@ -574,6 +582,80 @@ function twoProjects(answers: Partial<MockRequests> = {}) {
   }
   return { host, runs, place, focus }
 }
+
+test('a file attached in one project stays in it when another is in focus before its upload ends: the other project neither shows nor sends it', async () => {
+  const w = twoProjects()
+  const view = await mountPanel(w.host)
+  // Nothing typed yet: the picture is all this composer has, and it is still on its way.
+  const shot = slowFile('shot.png')
+  const attaching = attach([shot.item])
+  await w.focus(B)
+  shot.finish()
+  await attaching
+  assert.deepEqual(read(files), [], "A's file joined B's composer")
+  put(draft, 'task for B')
+  const inB = enhanceNow()
+  await until(() => w.runs.length === 1)
+  assert.deepEqual([w.runs[0].prompt, w.runs[0].files], ['task for B', undefined], "B's run sent A's file")
+  w.runs[0].resolve('Enhanced for B')
+  await inB
+  // Back in A, it is there and goes with A's run.
+  await w.focus(A)
+  assert.deepEqual(read(files), [shot.file])
+  put(draft, 'fix the header as in the picture')
+  const inA = enhanceNow()
+  await until(() => w.runs.length === 2)
+  assert.deepEqual(w.runs[1].files, [shot.file.path])
+  w.runs[1].resolve('Enhanced for A')
+  await inA
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('a run asked for while its file was being attached starts for its own project, with the file, also when another project is in focus by then', async () => {
+  const w = twoProjects()
+  const view = await mountPanel(w.host)
+  put(draft, 'fix the header as in the picture')
+  const shot = slowFile('shot.png')
+  const attaching = attach([shot.item])
+  const running = enhanceNow()
+  await wait()
+  assert.equal(w.runs.length, 0, 'the run started without the file')
+  await w.focus(B)
+  shot.finish()
+  await attaching
+  await until(() => w.runs.length === 1)
+  assert.deepEqual([w.runs[0].prompt, w.runs[0].files, w.runs[0].workspaceId], ['fix the header as in the picture', [shot.file.path], A.id])
+  w.runs[0].resolve('Enhanced for A')
+  await running
+  assert.deepEqual([read(draft), read(result), read(files)], ['', '', []], "B's composer took something of A's")
+  await w.focus(A)
+  assert.deepEqual([read(result), read(files)], ['Enhanced for A', [shot.file]])
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('two projects of one name that Orca cannot tell apart: a file still being attached in the first is not in the second, and is there again in the first', async () => {
+  const main = (terminalId: string) => ({ targets: [{ terminalId, label: 'Claude', agent: 'claude' }], workspace: 'main' })
+  let place = main('t-first')
+  const view = await mountPanel(twoProjects({ 'targets.list': () => place }).host)
+  const shot = slowFile('shot.png')
+  const attaching = attach([shot.item])
+  place = main('t-second')
+  await refreshTargets()
+  place = main('t-first')
+  await refreshTargets()
+  place = main('t-second')
+  await refreshTargets()
+  shot.finish()
+  await attaching
+  assert.deepEqual(read(files), [], 'the file joined the other project of the same name')
+  place = main('t-first')
+  await refreshTargets()
+  assert.deepEqual(read(files), [shot.file])
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
 
 const listItem = (id: string) => ({ id, kind: 'file', label: id, chars: 10 })
 

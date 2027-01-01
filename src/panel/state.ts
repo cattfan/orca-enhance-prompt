@@ -181,6 +181,13 @@ export const files = atom<AttachedFile[]>([])
  * switchWorkspace), so what comes later, a run's answer or an attached file, still finds its project.
  */
 export type Home = { key: string | null; name: string | null }
+/** Files on their way to the worker, shown with a spinner in the project they were attached in. */
+export type Upload = { id: string; name: string; home: Home }
+export const uploads = atom<Upload[]>([])
+/** The files still on their way to the composer of the project with this key. */
+export const uploadsTo = (key: string | null): Upload[] => read(uploads).filter((entry) => entry.home.key === key)
+/** The project of a run that was asked for while a file of its prompt was on its way: it starts once the file is there. Null: none waits. */
+export const runWaits = atom<Home | null>(null)
 
 /**
  * Which project (workspace) the composer below belongs to: its key (Orca's workspace id, or

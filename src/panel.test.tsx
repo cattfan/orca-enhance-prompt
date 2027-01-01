@@ -9,8 +9,8 @@ import { assert, mockHost, test } from 'orca/testing'
 import { loadFiles, putChunk, TEXT_MAX } from './attachments.ts'
 import { dictionaries, t } from './i18n.ts'
 import { attachmentItemId } from './image-limits.ts'
-import { addDetected, setUpDetected, applyCapability, applyPreset, clearCapability, closeFeedback, copyContext, enhanceNow, enhanceOrSend, formCatalogInput, loadCatalog, openForm, patchForm, pickLevel, pickQuickMode, previewContext, refreshCapabilities, removeFile, saveForm, send, sendFeedback, setFeedbackNotes, setPersonalSkills, stopFeedback, testProfile, toggleItem, toggleProfile, useCapability } from './panel/actions.ts'
-import { busy, capabilities, capabilitiesKnown, capabilitiesOpen, contextNotes, contextShown, draft, enabledProfiles, excluded, feedbackAsk, feedbackOff, feedbackShown, files, form, lastRun, notice, personalSkillsEnabled, pickedTrigger, put, result, structureChoice, style, tab, toolkits } from './panel/state.ts'
+import { addDetected, attach, cancel, setUpDetected, applyCapability, applyPreset, clearCapability, closeFeedback, copyContext, enhanceNow, enhanceOrSend, formCatalogInput, loadCatalog, openForm, patchForm, pickLevel, pickQuickMode, previewContext, refreshCapabilities, removeFile, saveForm, send, sendFeedback, setFeedbackNotes, setPersonalSkills, stopFeedback, testProfile, toggleItem, toggleProfile, useCapability } from './panel/actions.ts'
+import { busy, capabilities, capabilitiesKnown, capabilitiesOpen, contextNotes, contextShown, draft, enabledProfiles, excluded, feedbackAsk, feedbackOff, feedbackShown, files, form, lastRun, notice, personalSkillsEnabled, pickedTrigger, put, result, run, runWaits, structureChoice, style, tab, toolkits, uploads, type AttachedFile } from './panel/state.ts'
 import { mountPanel } from './panel/testing.ts'
 import { activeLead, addsInOnePress, activeLevelLabel, activeModeLabel, attachedTextChars, cliName, compactChars, currentModelValue, FEEDBACK_EVERY_DAYS, FEEDBACK_FIRST_RUNS, feedbackDue, filterCapabilities, isQuickModeActive, ISSUES_URL, KEY_LABEL, listedContext, matchingCapabilities, modelWarning, openablePath, optionsSummary, pickModel, QUICK_MODES, resultNotes, SECTION_LABELS, statusSummaryLabel, stripLeadTrigger, withTrigger, writtenBy } from './panel/view.ts'
 import type { Message } from './messages.ts'
@@ -1153,6 +1153,98 @@ test('"Copy what will be sent" asks the Preview for the text a run sends, with w
   await previewContext()
   assert.equal(asked.at(-1)?.text, undefined)
   assert.equal(copied.length, 1)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+/** A panel whose runs are recorded, and a way to attach files whose uploads end when the test says so. */
+async function attaching() {
+  const runs: { prompt: string; files?: string[] }[] = []
+  const host = mockHost({
+    requests: {
+      'models.get': modelsView([gpt]),
+      'targets.list': { targets: [], workspace: 'main', project: 'Shop', workspaceId: 'w1' },
+      'prompt.enhance': (input) => {
+        runs.push({ prompt: input.prompt, files: input.files })
+        return { enhanced: `Better: ${input.prompt}`, model: 'gpt-4.1-mini', profileName: 'OpenAI', ms: 5, attempts: [], context: [], notes: [] }
+      }
+    }
+  })
+  const view = await mountPanel(host)
+  const slow = (...names: string[]) => {
+    const ends = names.map(() => ({ finish: () => undefined as void, fail: (_why: string) => undefined as void }))
+    const items = names.map((name, index) => ({
+      name,
+      upload: () =>
+        new Promise<AttachedFile>((resolve, reject) => {
+          ends[index].finish = () => resolve({ path: `/tmp/attachments/${name}`, name, bytes: 10, type: 'image/png' })
+          ends[index].fail = (why) => reject(new Error(why))
+        })
+    }))
+    return { ends, done: attach(items) }
+  }
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 10))
+  return { view, runs, slow, pause }
+}
+
+test('a run asked for while a file is being attached waits for it, says so, and goes with the file', async () => {
+  const { view, runs, slow, pause } = await attaching()
+  // Two files of one paste go up one after the other: the run waits for both.
+  const { ends, done } = slow('shot.png', 'second.png')
+  assert.deepEqual(read(uploads).map((entry) => entry.name), ['shot.png', 'second.png'])
+  put(draft, 'fix the header as in the picture')
+  const running = enhanceNow()
+  assert.ok(read(runWaits), 'nothing says the run waits')
+  assert.equal(read(busy), 'enhance', 'Cancel is not there while it waits')
+  // No run has begun: no card with steps.
+  assert.equal(read(run), null)
+  ends[0].finish()
+  await pause()
+  assert.deepEqual(runs, [], 'the run started without a file whose chip still spins')
+  ends[1].finish()
+  await Promise.all([done, running])
+  assert.deepEqual(runs, [{ prompt: 'fix the header as in the picture', files: ['/tmp/attachments/shot.png', '/tmp/attachments/second.png'] }])
+  assert.deepEqual([read(runWaits), read(uploads), read(busy)], [null, [], null])
+  assert.equal(read(result), 'Better: fix the header as in the picture')
+  assert.deepEqual(view.errors, [])
+  put(files, [])
+  await view.unmount()
+})
+
+test('a file that cannot be attached stops the run that waited for it, and the notice says why', async () => {
+  const { view, runs, slow } = await attaching()
+  const { ends, done } = slow('shot.png')
+  put(draft, 'fix the header as in the picture')
+  const running = enhanceNow()
+  ends[0].fail('The disk is full.')
+  await Promise.all([done, running])
+  assert.deepEqual(runs, [], 'the run started without the file')
+  assert.deepEqual(read(notice), { tone: 'danger', text: 'Not enhanced: shot.png could not be attached. The disk is full.' })
+  assert.deepEqual([read(runWaits), read(busy), read(draft)], [null, null, 'fix the header as in the picture'])
+  // With no run waiting, only the file is spoken of.
+  const later = slow('other.png')
+  later.ends[0].fail('The disk is full.')
+  await later.done
+  assert.equal(read(notice)?.text, 'The disk is full.')
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('a second press, or Cancel, while the run waits for a file takes it back: the file is attached and nothing runs', async () => {
+  const { view, runs, slow } = await attaching()
+  put(draft, 'fix the header as in the picture')
+  for (const stop of [enhanceNow, enhanceOrSend, cancel]) {
+    const { ends, done } = slow('shot.png')
+    const running = enhanceNow()
+    await stop()
+    await running
+    assert.deepEqual([read(runWaits), read(busy)], [null, null])
+    ends[0].finish()
+    await done
+    assert.deepEqual(runs, [], 'a run that was taken back started when the file was there')
+    assert.equal(read(files).length, 1)
+    put(files, [])
+  }
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })

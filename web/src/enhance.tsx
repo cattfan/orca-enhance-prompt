@@ -60,6 +60,7 @@ import {
   put,
   result,
   run,
+  runWaits,
   say,
   structureChoice,
   style,
@@ -68,6 +69,7 @@ import {
   targets,
   tick,
   toolkits,
+  uploadsTo,
   workspaceChoices,
   workspaceKey,
   workspaceName,
@@ -157,7 +159,7 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
-import { attachFiles, filesOf, MAX_FILES, previews, uploadingNames } from './attach'
+import { attachFiles, filesOf, MAX_FILES, previews } from './attach'
 import { Field, IconAction, megabytes, MoreBelow, Pick, useMoreBelow } from './common'
 
 /** A key press as `enterKey` asks for it (view.ts). */
@@ -166,7 +168,7 @@ const pressOf = (event: KeyboardEvent) => ({ key: event.key, shiftKey: event.shi
 /** Attached files: a thumbnail for images, an icon for the rest, each with its size and a remove button. */
 function Attachments() {
   const list = read(files)
-  const pending = uploadingNames()
+  const pending = uploadsTo(read(workspaceKey))
   if (list.length === 0 && pending.length === 0) return null
   return (
     <div className="flex flex-wrap gap-1.5">
@@ -193,8 +195,8 @@ function Attachments() {
           </button>
         </div>
       ))}
-      {pending.map((name) => (
-        <div key={name} className="text-muted-foreground flex items-center gap-1.5 rounded-md border border-dashed px-2 py-1 text-xs">
+      {pending.map(({ id, name }) => (
+        <div key={id} className="text-muted-foreground flex items-center gap-1.5 rounded-md border border-dashed px-2 py-1 text-xs">
           <Spinner className="size-3" />
           <span className="max-w-32 truncate">{name}</span>
         </div>
@@ -546,13 +548,15 @@ function CapabilitiesDrawer({ activeTrigger, onPick }: { activeTrigger: string |
 }
 
 /** The composer: active command bar, attachments, text + inline autocomplete, toolbar, and drawers. */
-function Composer({ refresh }: { refresh: () => void }) {
+function Composer() {
   const [dragging, setDragging] = useState(false)
   const [activeIndex, setActiveIndex] = useState(0)
   const [dismissedFor, setDismissedFor] = useState<string | null>(null)
   const picker = useRef<HTMLInputElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const working = read(busy)
+  // A run that waits for its files: the button that would stop it says so.
+  const waits = read(runWaits) !== null
   const text = read(draft)
   const caps = read(capabilities)
   const searchable = caps.length > 0 ? caps : STARTER_CAPABILITIES
@@ -561,7 +565,7 @@ function Composer({ refresh }: { refresh: () => void }) {
   const safeIndex = suggestions.length > 0 ? Math.min(activeIndex, suggestions.length - 1) : 0
   // What a run will keep: a command of the list, one picked here, or with no list read a namespaced one.
   const lead = suggestions.length === 0 ? activeLead(text, caps, read(capabilitiesKnown), read(pickedTrigger)) : null
-  const attachedCount = read(files).length + uploadingNames().length
+  const attachedCount = read(files).length + uploadsTo(read(workspaceKey)).length
 
   useEffect(() => {
     setActiveIndex(0)
@@ -641,12 +645,12 @@ function Composer({ refresh }: { refresh: () => void }) {
     const pasted = filesOf(event.clipboardData)
     if (pasted.length === 0) return
     event.preventDefault()
-    void attachFiles(pasted, refresh)
+    void attachFiles(pasted)
   }
   const onDrop = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault()
     setDragging(false)
-    void attachFiles(filesOf(event.dataTransfer), refresh)
+    void attachFiles(filesOf(event.dataTransfer))
   }
 
   return (
@@ -749,7 +753,7 @@ function Composer({ refresh }: { refresh: () => void }) {
             multiple
             hidden
             onChange={(event) => {
-              void attachFiles(Array.from(event.target.files ?? []), refresh)
+              void attachFiles(Array.from(event.target.files ?? []))
               event.target.value = ''
             }}
           />
@@ -757,8 +761,8 @@ function Composer({ refresh }: { refresh: () => void }) {
             <PaperclipIcon />
           </IconAction>
           {working === 'enhance' ? (
-            <IconAction label={t('Cancel')} variant="outline" onClick={cancel}>
-              <SquareIcon className="fill-current" />
+            <IconAction label={waits ? t('Waiting for the attached files. Press again to stop.') : t('Cancel')} variant="outline" onClick={cancel}>
+              {waits ? <Spinner /> : <SquareIcon className="fill-current" />}
             </IconAction>
           ) : (
             <>
@@ -838,6 +842,15 @@ function PromptOptions() {
 /** Live progress of the current run, then how it ended when it did not end well. */
 function RunCard() {
   const current = read(run)
+  const waits = read(runWaits)
+  if (waits) {
+    return (
+      <div className="text-muted-foreground flex items-center gap-2 text-sm">
+        <Spinner />
+        <span className="min-w-0">{waits.key === read(workspaceKey) ? t('Starts when the attached files are ready…') : t('Writing the prompt for {name}…', { name: waits.name ?? '?' })}</span>
+      </div>
+    )
+  }
   if (!current || current.status === 'done') return null
   const running = current.status === 'running'
   if (current.workspace && current.workspace.key !== read(workspaceKey)) {
@@ -1292,7 +1305,7 @@ function QuickModeBar() {
   )
 }
 
-export function EnhanceSection({ refresh }: { refresh: () => void }) {
+export function EnhanceSection() {
   const output = read(result)
   const warning = modelWarning()
   // With no model yet, an agent CLI found on this machine is one press away: it runs on the
@@ -1302,7 +1315,7 @@ export function EnhanceSection({ refresh }: { refresh: () => void }) {
     <div className="flex flex-col gap-2.5">
       <WorkspacePicker />
       <StatusStrip />
-      <Composer refresh={refresh} />
+      <Composer />
       <QuickModeBar />
       <RunCard />
       {output ? <ResultCard output={output} /> : null}
