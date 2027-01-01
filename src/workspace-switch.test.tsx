@@ -2,8 +2,8 @@
 // it is being written, or after, never puts it in front of another project's agent.
 import { read } from 'orca'
 import { assert, mockHost, test, type MockRequests, type TestPanel } from 'orca/testing'
-import { attach, copyContext, enhanceNow, enhanceOrSend, pickWorkspace, previewContext, refreshTargets, send } from './panel/actions.ts'
-import { busy, contextShown, draft, files, lastRun, notice, parked, put, result, run, target, workspaceChoices, workspaceKey, type AttachedFile } from './panel/state.ts'
+import { attach, copyContext, enhanceNow, enhanceOrSend, pickWorkspace, previewContext, refreshTargets, send, toggleItem } from './panel/actions.ts'
+import { busy, contextShown, draft, excluded, files, lastRun, notice, parked, put, result, run, target, workspaceChoices, workspaceKey, type AttachedFile } from './panel/state.ts'
 import { mountPanel } from './panel/testing.ts'
 import { PRESETS, type ProfileView } from './presets.ts'
 
@@ -717,6 +717,30 @@ test('"Copy what will be sent" pressed before another project came into focus co
   assert.equal(read(notice)?.text, 'Copied to clipboard.', 'the second read took the answer to the press away')
   assert.deepEqual([asked[1].workspaceId, asked[1].text], [B.id, false])
   assert.deepEqual(read(contextShown).map((item) => item.id), ['file:ws-b.ts'])
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('an item unticked for a run that ends after you moved on keeps its row in its own project, so it can be ticked again', async () => {
+  const w = twoProjects({
+    // As the worker answers: an unticked item is not in the context of the run.
+    'prompt.enhance': (input) =>
+      new Promise((resolve) => {
+        w.runs.push({ prompt: input.prompt, resolve: (text) => resolve({ enhanced: text, model: 'm', profileName: 'gpt', ms: 5, attempts: [], context: [listItem('file:a.ts')], notes: [] }) })
+      })
+  })
+  const view = await mountPanel(w.host)
+  put(draft, 'task for A')
+  put(contextShown, [listItem('file:a.ts'), listItem('tree')])
+  toggleItem('tree', false)
+  const running = enhanceNow()
+  await until(() => w.runs.length === 1)
+  await w.focus(B)
+  w.runs[0].resolve('Enhanced for A')
+  await running
+  await w.focus(A)
+  assert.deepEqual(read(excluded), ['tree'])
+  assert.deepEqual(read(contextShown).map((item) => item.id), ['file:a.ts', 'tree'], 'the unticked item is left out of every run with no row to tick it back')
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })

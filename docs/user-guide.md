@@ -308,8 +308,9 @@ are found too, and set up as a Custom CLI. Models are tried top to bottom when o
   **Save as a file** under the list writes what the list shows (the search and the project switch
   apply) as one Markdown file: each entry with its date, project, style and model, your request
   and the enhanced prompt.
-  Opening an entry in the Enhance tab replaces what the composer held, and offers **Undo**; an entry
-  written in another project says so before you send it here.
+  Opening an entry in the Enhance tab replaces what the composer held, the attached files and the
+  unticked items with it, and offers **Undo**; an entry written in another project says so before
+  you send it here.
 
   ![The History tab after an entry was removed: the note offers Undo, and Save as a file is under the list](assets/guide/13-undo.png)
 

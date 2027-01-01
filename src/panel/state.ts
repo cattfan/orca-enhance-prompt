@@ -3,6 +3,7 @@
 // Orca's events to it.
 import { atom, derived, read, set, type Atom, type JsonValue } from 'orca'
 import { HISTORY_KEY, parseHistory } from '../history.ts'
+import { attachmentItemId } from '../image-limits.ts'
 import type { RulesConfig } from '../rules.ts'
 import { messageIn, plainText, render, type Message } from '../messages.ts'
 import { type ContextItemView } from '../presets.ts'
@@ -250,9 +251,26 @@ export function forgetSaved(): void {
   for (const [, saved, empty] of KEPT) set(saved, empty as never)
 }
 
-/** On open: the saved copies become the working values. */
+/** The unticked items that have a row to tick them again: one of the list, or an attached text's own (view.ts: listedContext). */
+function untickedRows(slot: Pick<Slot, 'excluded' | 'contextShown' | 'files'>): string[] {
+  const attached = (slot.files ?? []).filter((entry) => typeof entry.chars === 'number').map((entry) => attachmentItemId(entry.path))
+  const rows = new Set([...(slot.contextShown ?? []).map((item) => item.id), ...attached])
+  return (slot.excluded ?? []).filter((id) => rows.has(id))
+}
+
+/**
+ * On open: the saved copies become the working values. An unticked item whose row is gone (3.0.1
+ * left such ones when a history entry was opened) is ticked again: it would be left out of every run
+ * with nothing to show it.
+ */
 export function restoreSaved(): void {
   for (const [now, saved] of KEPT) set(now, read(saved))
+  const unticked = untickedRows({ excluded: read(excluded), contextShown: read(contextShown), files: read(files) })
+  if (unticked.length < read(excluded).length) put(excluded, unticked)
+  const slots = Object.entries(read(parked))
+  if (slots.some(([, slot]) => untickedRows(slot).length < (slot.excluded ?? []).length)) {
+    put(parked, Object.fromEntries(slots.map(([key, slot]) => [key, { ...slot, excluded: untickedRows(slot) }])))
+  }
 }
 export const targets = atom<Target[]>([])
 /** Agents of Orca's chat view in the focused workspace: no terminal, so nothing can be typed into them. */
