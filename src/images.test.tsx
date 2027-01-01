@@ -39,7 +39,11 @@ test('which models see the pictures: Anthropic and the OpenAI, OpenRouter and Ge
   for (const preset of ['groq', 'deepseek', 'mistral', 'ollama', 'lmstudio', 'custom']) assert.equal(imageSupport({ provider: 'openai', preset }), 'none')
   assert.equal(imageSupport({ provider: 'cli', preset: 'codex' }), 'file')
   assert.equal(imageSupport({ provider: 'cli', preset: 'claude-code' }), 'none')
-  assert.deepEqual(cliArgs('codex', '', '/tmp/o', '', ['/a.png', '/b.png']).slice(-5), ['-i', '/a.png', '-i', '/b.png', '-'])
+  // -i takes every argument up to the next option: another option follows the pictures, never the
+  // final "-" (the prompt on stdin), which Codex would take for a picture too.
+  const codex = cliArgs('codex', '', '/tmp/o', '', ['/a.png', '/b.png'])
+  assert.deepEqual(codex.slice(0, 6), ['exec', '-i', '/a.png', '-i', '/b.png', '--skip-git-repo-check'])
+  assert.deepEqual(codex.slice(-3), ['-o', '/tmp/o', '-'])
   // The enhanced prompt names every image the rewriter left out.
   const path = '/tmp/attachments/att-1/login bug.png'
   const image = { path, name: 'login bug.png', bytes: 70, type: 'image/png' as const }

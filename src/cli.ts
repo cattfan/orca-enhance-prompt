@@ -260,6 +260,9 @@ export function cliArgs(kind: CliKind, model: string, outFile: string, customArg
     case 'codex':
       return [
         'exec',
+        // Pictures attached to the prompt (checked image files on this machine). `-i` takes every
+        // argument up to the next option, so they stand where one follows, never before the "-".
+        ...images.flatMap((path) => ['-i', path]),
         '--skip-git-repo-check',
         '--ephemeral',
         '--sandbox', 'read-only',
@@ -267,8 +270,6 @@ export function cliArgs(kind: CliKind, model: string, outFile: string, customArg
         '--color', 'never',
         '-o', outFile,
         ...(m ? ['-m', m] : []),
-        // Pictures attached to the prompt (checked image files on this machine).
-        ...images.flatMap((path) => ['-i', path]),
         '-'
       ]
     case 'gemini-cli':
