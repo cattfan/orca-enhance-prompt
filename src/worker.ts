@@ -1619,6 +1619,29 @@ async function showDraft(orca: OrcaWorkerApi, note: typeof draftNote): Promise<v
   await refreshStatusBar(orca)
 }
 
+/**
+ * Orca for one run of the shortcut: the focus stays the workspace it was when the key was pressed
+ * (`focused`). Reading the screen and asking a model take seconds, and the person may look at another
+ * project by then. All a run reads of "the focused workspace" (its rules, its files, its commands, the
+ * project of its entry in the history) stays that of the input. Orca's list of agents answers for the
+ * focus as it is now: of it only the agents in that workspace's own terminals are taken.
+ */
+function withFocus(orca: OrcaWorkerApi, focused: { terminals: readonly { id: string }[] }): OrcaWorkerApi {
+  const own = new Set<string | null>(focused.terminals.map((terminal) => terminal.id))
+  const call = async (method: string, params: unknown, options: unknown): Promise<unknown> => {
+    if (method === 'workspace.readContext') return focused
+    if (method !== 'agents.list') return orca.host.call(method as never, params as never, options as never)
+    const { agents } = await orca.host.call(method, params as never, options as never)
+    return { agents: agents.filter((agent) => own.has(agent.terminalId)) }
+  }
+  const { api, commands, events, hooks, panels, storage, settings, secrets, grantedCapabilities } = orca
+  return {
+    ...{ api, commands, events, hooks, panels, storage, settings, secrets, grantedCapabilities },
+    log: (message) => orca.log(message),
+    host: { call: call as OrcaWorkerApi['host']['call'], has: (method) => orca.host.has(method) }
+  }
+}
+
 /** The shortcut that enhances the text typed in an agent's own input, in place (src/draft.ts). */
 function registerDraft(orca: OrcaWorkerApi): void {
   orca.commands.register('draft.enhance', async () => {
@@ -1646,7 +1669,7 @@ function registerDraft(orca: OrcaWorkerApi): void {
       },
       enhance: async (prompt, terminalId, signal) => {
         const started = Date.now()
-        const result = await enhance(orca, { prompt, terminalId, ...(workspace ? { workspaceId: workspace.id } : {}) }, signal, undefined, RUN_LIMITS.totalMs)
+        const result = await enhance(focused ? withFocus(orca, focused) : orca, { prompt, terminalId, ...(workspace ? { workspaceId: workspace.id } : {}) }, signal, undefined, RUN_LIMITS.totalMs)
         // No model was asked: a prompt that is only a command stays as it is.
         if (!result.profile) return { note: result.notes[0] ?? msg('note.command_only') }
         if (signal.aborted) return { prompt: result.enhanced, kept: false }

@@ -1,7 +1,12 @@
 // The shortcut that enhances what is typed in an agent's own input (src/draft.ts), on a stand-in for a
 // CLI's input box: it takes the keys the plugin types, and shows the box as Codex draws it and Orca
 // reads it: the text as the draft, its rows blank.
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { after } from 'node:test'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, assert, mockHost, mountWorker, test } from 'orca/testing'
+import { forgetTerminals } from './context/terminals.ts'
 import { forgetDrafts, SCREENS } from './draft.ts'
 import * as main from './worker.ts'
 
@@ -9,16 +14,33 @@ const profile = { id: 'oa', name: 'OpenAI', preset: 'openai', provider: 'openai'
 const ENHANCED = 'Fix the login page on phones.\n\nSteps:\n- find the form\n- run the tests'
 
 const real = { fetch: globalThis.fetch, screens: { ...SCREENS } }
-afterEach(() => {
+afterEach(async () => {
   globalThis.fetch = real.fetch
   Object.assign(SCREENS, real.screens)
   forgetDrafts()
+  await forgetTerminals()
 })
 
-type Setup = { text?: string; settings?: Record<string, boolean | string | number>; state?: string; shown?: string; answer?: () => Promise<string>; type?: (box: { text: string; looks: number }, keys: string) => boolean }
+// Every temporary folder a test makes is removed when the file's tests are done.
+const tempDirs: string[] = []
+after(() => {
+  for (const folder of tempDirs) rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+})
+/** A project with these files. */
+function projectOf(files: Record<string, string>): string {
+  const root = mkdtempSync(join(tmpdir(), 'enhance-draft-'))
+  tempDirs.push(root)
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(join(root, path, '..'), { recursive: true })
+    writeFileSync(join(root, path), text)
+  }
+  return root
+}
+
+type Setup = { results?: Record<string, unknown>; storage?: Record<string, unknown>; text?: string; settings?: Record<string, boolean | string | number>; state?: string; shown?: string; answer?: () => Promise<string>; type?: (box: { text: string; looks: number }, keys: string) => boolean }
 
 /** The worker, a terminal whose agent holds `text` in its input, and a model that answers ENHANCED. */
-async function setup({ text = 'login page is broken', settings = {}, state = 'done', shown = 't1', answer = async () => ENHANCED, type }: Setup = {}) {
+async function setup({ results = {}, storage = {}, text = 'login page is broken', settings = {}, state = 'done', shown = 't1', answer = async () => ENHANCED, type }: Setup = {}) {
   /** `away`: another workspace is in focus, so Orca's lists do not name this terminal. */
   const box = { text, typed: '', looks: 0, state, away: false }
   const take = (keys: string) => {
@@ -35,13 +57,16 @@ async function setup({ text = 'login page is broken', settings = {}, state = 'do
     return { terminalId: shown, rows, ...(box.text ? { draft: box.text } : {}) }
   }
   Object.assign(SCREENS, { shown: async () => draw(), of: async () => draw(), pauseMs: 1 })
+  /** What the models were sent. */
+  const sent: string[] = []
   globalThis.fetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+    sent.push(String(init?.body ?? ''))
     const content = await Promise.race([answer(), new Promise<never>((_, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))))])
     return new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status: 200 })
   }) as typeof fetch
   const host = mockHost({
     settings: { contextLevel: 'basic', ...settings },
-    storage: { models: { profiles: [profile] } },
+    storage: { models: { profiles: [profile] }, ...storage } as never,
     secrets: { 'apiKey.oa': 'k' },
     results: {
       'workspace.readContext': () => (box.away ? { branch: 'dev', displayName: 'other', terminals: [] } : { branch: 'main', displayName: 'demo', terminals: [{ id: 't1', title: 'Codex' }] }),
@@ -54,7 +79,8 @@ async function setup({ text = 'login page is broken', settings = {}, state = 'do
         return { accepted: true }
       },
       'statusBar.update': { ok: true },
-      'notifications.show': { delivered: true }
+      'notifications.show': { delivered: true },
+      ...results
     }
   })
   let orca: Parameters<typeof main.default>[0] | null = null
@@ -64,7 +90,7 @@ async function setup({ text = 'login page is broken', settings = {}, state = 'do
   const bar = () => host.callsOf('statusBar.update').at(-1) as { text: string; tone: string; tooltip: string }
   const told = () => (host.callsOf('notifications.show') as { body: string }[]).map((call) => call.body)
   const history = () => (host.data().storage.history ?? []) as { original: string; enhanced: string }[]
-  return { worker, host, set, box, take, bar, told, history, press: () => worker.command('draft.enhance') as Promise<string> }
+  return { worker, host, set, sent, box, take, bar, told, history, press: () => worker.command('draft.enhance') as Promise<string> }
 }
 
 /** Until it holds: a run goes on after the command has answered. */
@@ -199,6 +225,52 @@ test('a switch turned off while the model works, or while the screen is read, st
     await idle(back)
     assert.deepEqual([back.box.typed, back.box.text], [typed, ENHANCED])
     await back.worker.deactivate()
+  }
+})
+
+test('two projects both called "main": with the other one in focus by the time the screen is read, the run is still for the project of the input, and so is its entry in History', async () => {
+  const shop = projectOf({ 'AGENTS.md': 'MARK-SHOP-RULES Use pnpm.', '.claude/commands/shipit.md': 'Ship the shop.' })
+  const reup = projectOf({ 'AGENTS.md': 'MARK-REUP-RULES Use npm.', '.claude/commands/tdd.md': 'Test the reup first.' })
+  const listed = (path: string) => path.replace(/\\/g, '/')
+  for (const level of ['off', 'standard', 'max']) {
+    let focus = 't1'
+    const { worker, box, sent, press, history, bar } = await setup({
+      text: '/shipit the login page with the new form',
+      settings: { contextLevel: level, allowGit: false, allowOtherAgents: true },
+      storage: { consents: { allowOtherAgents: true } },
+      results: {
+        'workspace.readContext': () => ({ branch: 'main', displayName: 'main', terminals: [{ id: focus, title: focus === 't1' ? 'Codex' : 'Reup migration' }] }),
+        'workspace.list': {
+          workspaces: [
+            { id: 'identity:wt2:local:1111', kind: 'worktree', name: 'main', project: 'Shop', path: listed(shop), branch: 'main', hostId: 'local' },
+            { id: 'identity:wt2:local:2222', kind: 'worktree', name: 'main', project: 'Reup', path: listed(reup), branch: 'main', hostId: 'local' }
+          ],
+          truncated: false
+        },
+        // An Orca that does not look at a workspace id here: it answers for the focus.
+        'agents.list': () => ({ agents: [{ terminalId: focus, agent: 'codex', title: focus === 't1' ? 'Codex' : 'Reup migration', state: 'done', stateStartedAt: 0 }] }),
+        'terminal.read': ({ terminalId }: { terminalId: string }) => ({ lines: [terminalId === 't1' ? 'MARK-SHOP-OUTPUT' : 'MARK-REUP-OUTPUT'], truncated: false })
+      }
+    })
+    await worker.emit('agent.status.changed', { workspaceId: `repo-one::${shop}`, paneKey: 'p1', terminalId: 't1', title: 'Codex', state: 'done', receivedAt: Date.now() })
+    await worker.emit('agent.status.changed', { workspaceId: `repo-two::${reup}`, paneKey: 'p2', terminalId: 't2', title: 'Reup migration', state: 'done', receivedAt: Date.now() })
+    const { shown } = SCREENS
+    SCREENS.shown = async (place) => {
+      focus = 't2'
+      return shown(place)
+    }
+    assert.match(await press(), /^Enhancing/)
+    await until(() => box.text.includes('Fix the login page'), `${level}: typed`)
+    await idle({ box, bar })
+    // Its own command, by its own list.
+    assert.equal(box.text, `/shipit ${ENHANCED}`, level)
+    const body = sent.join('\n')
+    assert.ok(!/MARK-REUP|Reup/.test(body), `${level}: the other project went to the model`)
+    if (level !== 'off') assert.match(body, /MARK-SHOP-RULES/, level)
+    if (level === 'max') assert.match(body, /MARK-SHOP-OUTPUT/)
+    assert.deepEqual(history().map((entry) => (entry as { project?: string }).project), ['Shop'], level)
+    await worker.deactivate()
+    await forgetTerminals()
   }
 })
 

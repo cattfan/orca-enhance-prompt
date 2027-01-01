@@ -112,6 +112,9 @@ The test suite usually finishes in seconds, but some tests start real processes 
   and their own text is kept (`owed`) until the change is done, so a failed one can be undone. An agent
   outside the focused workspace is judged by Orca's last event about it, and with no word from Orca
   nothing is typed.
+  A run works for the project whose input was read, also when another one is in focus by the time the
+  screen is read or the model answers: it gets Orca through `withFocus` (`src/worker.ts`), where the
+  focus is the one of the press. Nothing in such a run may ask Orca itself for the focused workspace.
   Never type a carriage return, not inside a paste either: Codex sends the prompt on it. A line
   break is a line feed inside a bracketed paste, and for OMP, which drops that one and takes a
   line feed outside a paste for Enter, it is Shift+Enter (`fillWrites`). On Windows Codex takes all that
