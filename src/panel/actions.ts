@@ -368,7 +368,8 @@ async function readTargets(asked: number): Promise<boolean> {
     void refreshCapabilities()
     return true
   } catch {
-    if (overtaken()) return false
+    // No answer, so it makes no other list an old one; and it says nothing about a newer one's answer.
+    if (asked < listAnswered) return false
     set(targets, [])
     set(chats, [])
     return false

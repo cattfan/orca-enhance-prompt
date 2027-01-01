@@ -3,7 +3,7 @@
 import { read, set } from 'orca'
 import { assert, mockHost, test, type MockRequests, type TestPanel } from 'orca/testing'
 import { attach, cancel, copyContext, enhanceNow, enhanceOrSend, pickWorkspace, previewContext, refreshTargets, send, toggleItem } from './panel/actions.ts'
-import { busy, contextShown, draft, excluded, files, lastRun, notice, parked, put, result, run, target, workspaceChoices, workspaceKey, type AttachedFile } from './panel/state.ts'
+import { busy, contextShown, draft, excluded, files, lastRun, notice, parked, put, result, run, target, targets, workspaceChoices, workspaceKey, type AttachedFile } from './panel/state.ts'
 import { mountPanel } from './panel/testing.ts'
 import { PRESETS, type ProfileView } from './presets.ts'
 
@@ -728,6 +728,38 @@ test('two projects of one name that Orca cannot tell apart: a file still being a
   place = main('t-first')
   await refreshTargets()
   assert.deepEqual(read(files), [shot.file])
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('a newer list of terminals that Orca did not answer does not hide the older one it did', async () => {
+  const lists: { answer: () => void; fail: () => void }[] = []
+  let slow = false
+  const w = twoProjects({
+    'targets.list': () => {
+      const here = w.place(A)
+      return slow ? new Promise((resolve, reject) => lists.push({ answer: () => resolve(here), fail: () => reject(new Error('no answer')) })) : here
+    }
+  })
+  const view = await mountPanel(w.host)
+  slow = true
+  const older = refreshTargets()
+  const newer = refreshTargets()
+  await until(() => lists.length === 2)
+  lists[1].fail()
+  await newer
+  lists[0].answer()
+  await older
+  assert.deepEqual(read(targets).map((item) => item.terminalId), [A.terminal], 'the terminals Orca listed are not shown')
+  // The other way round: a failure older than the list shown says nothing about it.
+  const first = refreshTargets()
+  const second = refreshTargets()
+  await until(() => lists.length === 4)
+  lists[3].answer()
+  await second
+  lists[2].fail()
+  await first
+  assert.deepEqual(read(targets).map((item) => item.terminalId), [A.terminal])
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })
