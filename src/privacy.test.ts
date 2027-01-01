@@ -997,13 +997,17 @@ test('"Exclude patterns" hold a path back from every read of the project: rule f
   assert.deepEqual(held.filter((mark) => !all.run.includes(mark)), [], 'not in the run without a pattern')
   assert.ok(all.hook.includes('MARK-RULE-FILE') && all.hook.includes('MARK-COMMAND') && all.hook.includes('MARK-MANIFEST'), 'auto-enhance sent no project context')
 
-  const kept = await read(patterns)
-  assert.deepEqual(kept.preview.filter((id) => heldItems.includes(id)), [], 'listed in the Preview as sent')
-  assert.ok(kept.preview.includes('rules:CONTRIBUTING.md') && kept.preview.includes('file:src/login.ts') && kept.preview.includes('tree'), kept.preview.join(', '))
-  assert.deepEqual(held.filter((mark) => kept.run.includes(mark)), [], 'sent by a run')
-  assert.ok(kept.run.includes('MARK-KEPT-RULES') && kept.run.includes('MARK-KEPT-CODE'), 'the rest of the project is not in the run')
-  assert.deepEqual(held.filter((mark) => kept.hook.includes(mark)), [], 'sent by auto-enhance')
-  assert.ok(kept.hook.includes('MARK-KEPT-RULES'), 'the rest of the project is not in what auto-enhance sent')
+  // The same paths, written the way a .gitignore or Windows writes them.
+  const otherwise = ['/AGENTS.md', './README.md', 'specs\\', '/.claude/', '.cursor\\rules\\sessions.mdc', '/{package,composer}.json', '.\\docs\\', '/src/payroll'].join('\n')
+  for (const written of [patterns, otherwise]) {
+    const kept = await read(written)
+    assert.deepEqual(kept.preview.filter((id) => heldItems.includes(id)), [], 'listed in the Preview as sent')
+    assert.ok(kept.preview.includes('rules:CONTRIBUTING.md') && kept.preview.includes('file:src/login.ts') && kept.preview.includes('tree'), kept.preview.join(', '))
+    assert.deepEqual(held.filter((mark) => kept.run.includes(mark)), [], 'sent by a run')
+    assert.ok(kept.run.includes('MARK-KEPT-RULES') && kept.run.includes('MARK-KEPT-CODE'), 'the rest of the project is not in the run')
+    assert.deepEqual(held.filter((mark) => kept.hook.includes(mark)), [], 'sent by auto-enhance')
+    assert.ok(kept.hook.includes('MARK-KEPT-RULES'), 'the rest of the project is not in what auto-enhance sent')
+  }
 
   // In a git repository the changed file is in neither the status nor the diff (the test of "Run git" shows both without a pattern).
   const repo = gitRepo('privacy-exclude-git-')
