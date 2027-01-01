@@ -379,8 +379,9 @@ async function rewrite(orca: OrcaWorkerApi, work: DraftWork, terminalId: string,
     const theirs = error instanceof Problem && THEIRS.has(error.text.code)
     const left = await boxNow(terminalId)
     const maybeSent = left !== null && !(error instanceof Problem && !error.typed) && isEmptyOf(left, result.prompt)
-    if (left && isAllOf(left, box.text) && left.text !== '') owed.delete(terminalId)
-    else if (left && !theirs && !maybeSent && isStartOf(left, result.prompt)) await putBack(orca, work, terminalId, left, box.text, result.prompt).catch(() => undefined)
+    // Their text may still stand there and go a moment later, when a busy CLI gets to the clearing keys: it stays owed as well.
+    const untouched = left !== null && left.text !== '' && isAllOf(left, box.text)
+    if (left && !untouched && !theirs && !maybeSent && isStartOf(left, result.prompt)) await putBack(orca, work, terminalId, left, box.text, result.prompt).catch(() => undefined)
     throw error
   }
   owed.delete(terminalId)
