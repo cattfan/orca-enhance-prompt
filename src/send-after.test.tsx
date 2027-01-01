@@ -765,6 +765,30 @@ test('the one-step send judges by the newest list of terminals: a project focuse
   await view.unmount()
 })
 
+test('what is typed after "Delete everything" stays in the project it was typed in, also while Orca lists no terminals', async () => {
+  const { view, world } = await panel()
+  const shop = world.place
+  world.listed = () => {
+    throw new Error('no answer')
+  }
+  await clearData('all')
+  put(draft, 'only for Shop')
+  world.listed = () => undefined
+  world.place = { targets: [agent('done', 't2')], workspace: 'main', project: 'Billing', workspaceId: 'w2' }
+  await refreshTargets()
+  assert.equal(read(draft), '', 'what was typed in Shop shows in Billing')
+  world.place = shop
+  await refreshTargets()
+  assert.equal(read(draft), 'only for Shop')
+  // The terminals and the commands of the project are read again right after the wipe.
+  let lists = 0
+  world.listed = () => void (lists += 1)
+  await clearData('all')
+  assert.equal(lists, 1)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
 test('the one-step send waits for a file still being attached, and a second Ctrl+Enter takes it back', async () => {
   const { view, sent, world } = await panel()
   setSendAfterEnhance(true)
