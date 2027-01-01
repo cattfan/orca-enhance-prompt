@@ -2,7 +2,7 @@
 // it is being written, or after, never puts it in front of another project's agent.
 import { read } from 'orca'
 import { assert, mockHost, test, type MockRequests, type TestPanel } from 'orca/testing'
-import { enhanceNow, enhanceOrSend, pickWorkspace, send } from './panel/actions.ts'
+import { enhanceNow, enhanceOrSend, pickWorkspace, refreshTargets, send } from './panel/actions.ts'
 import { draft, lastRun, notice, parked, put, result, run, target, workspaceChoices, workspaceKey } from './panel/state.ts'
 import { mountPanel } from './panel/testing.ts'
 import { PRESETS, type ProfileView } from './presets.ts'
@@ -549,4 +549,68 @@ test('a prompt still being written when the other project of the same name is op
     for (const answer of w.pending) answer('')
     await view.unmount()
   }
+})
+
+/** Two projects: what the panel asks about the focused one is answered when the test says so. */
+function twoProjects(answers: Partial<MockRequests> = {}) {
+  let focused = A
+  const runs: { prompt: string; files?: string[]; workspaceId?: string; resolve: (text: string) => void }[] = []
+  const place = (space: Space) => ({ targets: [{ terminalId: space.terminal, label: space.agent, agent: 'claude' }], workspace: space.name, workspaceId: space.id })
+  const host = mockHost({
+    requests: {
+      'models.get': { profiles: [gpt], hookProfileId: null, selectorProfileId: null, fromEnv: false, presets: PRESETS },
+      'models.catalog': { models: [], source: '', fetchedAt: 1 },
+      'targets.list': () => place(focused),
+      'prompt.enhance': (input) =>
+        new Promise((resolve) => {
+          runs.push({ prompt: input.prompt, files: input.files, workspaceId: input.workspaceId, resolve: (text) => resolve({ enhanced: text, model: 'm', profileName: 'gpt', ms: 5, attempts: [], context: [], notes: [] }) })
+        }),
+      ...answers
+    }
+  })
+  const focus = async (space: Space) => {
+    focused = space
+    await refreshTargets()
+  }
+  return { host, runs, place, focus }
+}
+
+test('an answer about the terminals that comes after a newer one is dropped: the panel stays on the project focused last', async () => {
+  const asked: ((space: Space | null) => void)[] = []
+  let held = false
+  const w = twoProjects({
+    'targets.list': () => (held ? new Promise((resolve, reject) => asked.push((space) => (space ? resolve(w.place(space)) : reject(new Error('no answer'))))) : w.place(A))
+  })
+  const view = await mountPanel(w.host)
+  held = true
+  // B, then C at once: C's answer comes first.
+  const first = refreshTargets()
+  const second = refreshTargets()
+  await until(() => asked.length === 2)
+  asked[1](C)
+  await second
+  asked[0](B)
+  await first
+  assert.deepEqual([read(workspaceKey), read(target)], [C.id, C.terminal], 'the slower answer put the panel back on B')
+  // An older request that fails says nothing about the terminals either.
+  const third = refreshTargets()
+  const fourth = refreshTargets()
+  await until(() => asked.length === 4)
+  asked[3](B)
+  await fourth
+  asked[2](null)
+  await third
+  assert.deepEqual([read(workspaceKey), read(target)], [B.id, B.terminal])
+  // In order, each is shown as it comes: a row of quick events never leaves the panel without an answer.
+  const fifth = refreshTargets()
+  const sixth = refreshTargets()
+  await until(() => asked.length === 6)
+  asked[4](A)
+  await fifth
+  assert.equal(read(workspaceKey), A.id)
+  asked[5](C)
+  await sixth
+  assert.equal(read(workspaceKey), C.id)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
 })
