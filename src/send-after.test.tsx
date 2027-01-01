@@ -789,6 +789,35 @@ test('what is typed after "Delete everything" stays in the project it was typed 
   await view.unmount()
 })
 
+test('a prompt that went out by itself is not sent again after going to another project and back: Ctrl+Enter says where it went', async () => {
+  const { view, sent, world } = await panel()
+  setSendAfterEnhance(true)
+  const shop = { ...world.place, targets: [agent('done'), agent('done', 't2')] }
+  world.place = shop
+  await refreshTargets()
+  set(target, 't2')
+  await enhanceOrSend()
+  // In another project one goes out as well: that is no new run of the first.
+  world.place = { targets: [agent('done', 't9')], workspace: 'main', project: 'Billing', workspaceId: 'w2' }
+  await refreshTargets()
+  put(draft, 'add an invoice')
+  await enhanceOrSend()
+  assert.deepEqual(sent.map((item) => item.terminalId), ['t2', 't9'])
+  world.place = shop
+  await refreshTargets()
+  await enhanceOrSend()
+  assert.deepEqual([world.runs, sent.length], [2, 2], 'the same prompt was written and sent a second time')
+  assert.equal(read(notice)?.text, 'This prompt already went to Claude · done.')
+  assert.deepEqual(read(notice)?.action?.run, { kind: 'send.again', terminalId: 't2', text: 'Better: fix the login page' })
+  // A new run here forgets it, as it does without going away.
+  await enhanceNow()
+  await enhanceOrSend()
+  assert.deepEqual(sent.slice(2), [{ terminalId: 't2', text: 'Better: fix the login page' }])
+  set(sendAfterEnhance, false)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
 test('the one-step send waits for a file still being attached, and a second Ctrl+Enter takes it back', async () => {
   const { view, sent, world } = await panel()
   setSendAfterEnhance(true)

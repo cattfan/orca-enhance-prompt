@@ -19,11 +19,17 @@ let inFlight: AbortController | null = null
 /** The enhance-and-send in flight (enhanceAndSend), so that Cancel and a closing panel stop its send too. */
 let oneStep: { cancelled: boolean } | null = null
 /**
- * The prompt the one-step send typed into an agent, and into which terminal. Nobody had read it,
- * so Ctrl+Enter does not type the same text there a second time unasked (enhanceOrSend). A new run
- * forgets it; an edited request or result is another text, and another terminal never had it.
+ * The prompts the one-step send typed into agents, each by its terminal. Nobody had read them, so
+ * Ctrl+Enter does not type the same one there a second time unasked (enhanceOrSend), also once the
+ * person went to another project and came back. A new run forgets those of its project; an edited
+ * request or result is another text, and another terminal never had it.
  */
-let wentUnread: { terminalId: string; text: string } | null = null
+const wentUnread = new Map<string, Enhanced>()
+/** Whether the one-step send typed what the composer holds, for this request, into this terminal. */
+function wentTo(terminalId: string | null): boolean {
+  const went = wentUnread.get(terminalId ?? '')
+  return went !== undefined && went.prompt === read(draft).trim() && went.enhanced === read(result)
+}
 /** The project of the run in flight; filled in if the panel learns its key only after the run started. */
 let runOrigin: Home | null = null
 /** The projects something was asked for in and is not answered yet: a run, a read of the context list, attached files. */
@@ -363,7 +369,9 @@ async function readTargets(asked: number): Promise<boolean> {
     const besideChat = (chatList ?? []).length > 0
     const current = list.find((item) => item.terminalId === read(target))
     if (!current || (besideChat && runsNoAgent(current) && pickedShell !== current.terminalId)) {
-      const first = list.find((item) => item.agent) ?? (besideChat ? list.find((item) => !runsNoAgent(item)) : list[0])
+      // Back where a prompt went out by itself, the agent that has it: another one would get it unasked.
+      const had = list.find((item) => !runsNoAgent(item) && wentTo(item.terminalId))
+      const first = had ?? list.find((item) => item.agent) ?? (besideChat ? list.find((item) => !runsNoAgent(item)) : list[0])
       set(target, first?.terminalId ?? null)
       pickedShell = null
     }
@@ -602,7 +610,7 @@ async function runEnhance(sendTo?: string): Promise<Enhanced | null> {
     beginRun(runId, origin, sendTo)
     set(notice, null)
     set(sendNote, null)
-    wentUnread = null
+    for (const item of read(targets)) wentUnread.delete(item.terminalId)
     set(feedbackShown, false)
     const attached = read(files)
     // Also what was unticked, and the level picked, while the run waited for its files.
@@ -860,19 +868,18 @@ async function typeInto(terminalId: string, text: string, force: boolean): Promi
  */
 export async function enhanceOrSend(): Promise<void> {
   const output = read(result)
-  const current = output.trim() !== '' && read(resultFor) !== null && read(resultFor) === read(draft).trim()
-  if (!current || !(read(target) || chatOnly()) || inUse()) return enhanceAndSend()
-  const went = wentUnread
-  const item = went && went.text === output && went.terminalId === read(target) ? read(targets).find((entry) => entry.terminalId === went.terminalId) : undefined
-  if (went && item) {
+  const item = !inUse() && wentTo(read(target)) ? read(targets).find((entry) => entry.terminalId === read(target)) : undefined
+  if (item) {
     // A held key, or a person who looked away while the one-step send went: asked, not repeated.
     set(notice, {
       tone: 'warning',
       text: t('This prompt already went to {label}.', { label: targetLabel(item) }),
-      action: { label: t('Send again'), run: { kind: 'send.again', terminalId: went.terminalId, text: output } }
+      action: { label: t('Send again'), run: { kind: 'send.again', terminalId: item.terminalId, text: output } }
     })
     return
   }
+  const current = output.trim() !== '' && read(resultFor) !== null && read(resultFor) === read(draft).trim()
+  if (!current || !(read(target) || chatOnly()) || inUse()) return enhanceAndSend()
   return send(output)
 }
 
@@ -966,7 +973,7 @@ export async function enhanceAndSend(): Promise<void> {
       set(sendNote, { tone: 'warning', text: held, at: Date.now(), of: done.enhanced })
       return
     }
-    if (await typeInto(start.terminalId!, done.enhanced, false)) wentUnread = { terminalId: start.terminalId!, text: done.enhanced }
+    if (await typeInto(start.terminalId!, done.enhanced, false)) wentUnread.set(start.terminalId!, done)
   } finally {
     if (oneStep === step) oneStep = null
     set(busy, null)
@@ -1434,6 +1441,7 @@ export async function clearData(what: 'history' | 'catalogs' | 'all'): Promise<v
       set(rulesState, { rules: [], structures: [] })
       set(hookLast, null)
       set(resultFor, null)
+      wentUnread.clear()
       set(sendNote, null)
       // A confirmation like the others: gone with everything else, and asked for again.
       set(sendAfterEnhance, false)
