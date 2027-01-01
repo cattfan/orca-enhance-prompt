@@ -190,9 +190,12 @@ const FENCE = /^[ \t]*(?:```|~~~)/gm
  * Where the first `tag` stands that marks reasoning, or -1. A prompt may be about these tags, so one
  * that is written about does not count: in a code block, in code or quotes, or inside a sentence. One
  * in use begins its line; a closing one may also follow the last word of the reasoning at once, or its
- * full stop and a space at the end of a line.
+ * full stop and a space at the end of a line. A closing tag `alone`, with no opening one in front, must
+ * also end its line: "turn plan</think>answer into answer" is a request. An opening one after other text
+ * ("Sure: <think>…") looks the same as an example in a request, and stays: reasoning that is left in can
+ * be seen, a request that was cut cannot.
  */
-function tagInUse(text: string, tag: string): number {
+function tagInUse(text: string, tag: string, alone = false): number {
   for (let at = text.indexOf(tag); at >= 0; at = text.indexOf(tag, at + tag.length)) {
     const before = text.slice(0, at)
     const after = text.slice(at + tag.length)
@@ -201,6 +204,7 @@ function tagInUse(text: string, tag: string): number {
     const fences = (part: string) => part.match(FENCE)?.length ?? 0
     if (fences(before) % 2 === 1 && fences(after) > 0) continue
     if (['`', '"'].some((mark) => line.split(mark).length % 2 === 0 && rest.includes(mark))) continue
+    if (alone && rest.trim()) continue
     if (!line.trim()) return at
     if (tag === OPEN || line.includes(OPEN)) continue
     if (/['“‘«([{*_]$/.test(line) && /^['”’»)\]}*_]/.test(rest)) continue
@@ -219,7 +223,7 @@ export function withoutReasoning(text: string): string {
   let rest = text
   for (let first = true; ; first = false) {
     const open = tagInUse(rest, OPEN)
-    const close = tagInUse(rest, CLOSE)
+    const close = tagInUse(rest, CLOSE, true)
     if (open >= 0 && (close < 0 || open < close)) {
       const inside = rest.slice(open + OPEN.length)
       const end = tagInUse(inside, CLOSE)

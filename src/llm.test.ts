@@ -141,7 +141,7 @@ const REASONED: [answer: string, prompt: string][] = [
   ['They want a login fix.\nKeep it short.\n</think>\n\nFix the login page.', 'Fix the login page.'],
   ['They want a login fix. I will write it now.</think>\n\nFix the login page.', 'Fix the login page.'],
   ['They want a login fix. I will write it now. </think>\r\n\r\nFix the login page.', 'Fix the login page.'],
-  ['I will answer "Fix the login page."</think>Fix the login page.', 'Fix the login page.'],
+  ['I will answer "Fix the login page."</think>\n\nFix the login page.', 'Fix the login page.'],
   ['</think>\n\nFix the login page.', 'Fix the login page.'],
   // Reasoning about the tag itself, and a prompt that names it too.
   ['They ask to drop the </think> tag, or `</think>`. Done.\n</think>\n\nDrop the `</think>` tag.', 'Drop the `</think>` tag.'],
@@ -158,6 +158,9 @@ const ABOUT_THE_TAG = [
   'Strip what stands between <think> and </think> in the answer.',
   '- Strip <think>reasoning</think>\n- Keep the rest',
   'Turn "plan</think>answer" into "answer".',
+  'Make the parser turn plan</think>answer into answer.\nKeep the rest.',
+  'The steps:\n</think> must be found first.\nThen trim the answer.',
+  'Make the parser handle this answer: <think>plan</think>Fix it.',
   'Handle an answer like this one:\n\n```\nreasoning\n</think>\n\nanswer\n```\n\nReturn only the answer.',
   'Handle an answer like this one:\n\n```\n<think>\nreasoning\n</think>\nanswer\n```\n\nReturn only the answer.'
 ]
