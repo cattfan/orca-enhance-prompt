@@ -34,7 +34,7 @@ import {
 } from 'lucide-react'
 import { t } from '../../src/i18n.ts'
 import { totalPercent, stepPercent } from '../../src/progress.ts'
-import type { CapabilityKind, ProjectCapability } from '../../src/protocol.ts'
+import type { CapabilityKind } from '../../src/protocol.ts'
 import {
   busy,
   capabilities,

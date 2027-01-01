@@ -1,8 +1,8 @@
 // Real progress of one enhance run: the steps it will take (from the context level and Privacy),
 // each marked running, done, skipped or failed as the worker actually reaches it, with how far a
-// running step has got when the worker can count it (git commands finished, words searched, files
-// read). A model call reports no progress of its own: its share is an estimate from the time it has
-// been running, never 100% until the answer is in, and the panel marks it as an estimate.
+// running step has got when the worker can count it (git commands finished, files read). A model
+// call reports no progress of its own: its share is an estimate from the time it has been running,
+// never 100% until the answer is in, and the panel marks it as an estimate.
 
 export type StepKey = 'workspace' | 'project' | 'git' | 'search' | 'pick' | 'terminal' | 'agents' | 'model'
 export type StepStatus = 'pending' | 'running' | 'done' | 'skipped' | 'failed'
