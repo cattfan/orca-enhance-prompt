@@ -172,6 +172,8 @@ function isPartOf(box: InputBox, text: string): boolean {
   return true
 }
 const isAllOf = (box: InputBox, text: string) => (box.partial ? isPartOf(box, text) : letters(box.text) === letters(text))
+/** The same down to its end, which is what a box too small for the text shows: nothing of it is still on its way. */
+const isThrough = (box: InputBox, text: string) => isAllOf(box, text) && (!box.partial || letters(text).endsWith(letters(typedParts(box.text).at(-1) ?? '')))
 /** The same for a text that is still being typed in, or was left halfway: it stands there from its beginning on. */
 const isStartOf = (box: InputBox, text: string) => (box.partial ? isPartOf(box, text) : letters(text).startsWith(letters(box.text)))
 
@@ -191,6 +193,8 @@ const THEIRS: ReadonlySet<string> = new Set(['draft.changed', 'draft.not_seen', 
 
 /** On a busy machine one look takes many seconds: the looks end after this long, whatever their number. */
 const LOOKS_MS = 45_000
+/** So many looks in a row at a text that no longer changes, and it is taken for all there will be. */
+const QUIET_LOOKS = 8
 
 /**
  * Looks at the box until it is as wanted, or for as long as a busy CLI may take to redraw it. A look
@@ -277,7 +281,7 @@ async function replace(orca: OrcaWorkerApi, work: DraftWork, terminalId: string,
     const now = await boxWhen(terminalId, (seen) => {
       const still = seen.shown === shown
       shown = seen.shown
-      return isSent(seen) || isAllOf(seen, soFar) || (still && !isStartOf(seen, soFar))
+      return isSent(seen) || isThrough(seen, soFar) || (still && !isStartOf(seen, soFar))
     }, 16)
     // Nothing is typed blind: what stands there now would be half a prompt, and nobody would know.
     if (!now) throw new Problem(msg('draft.not_filled', { where }), true)
@@ -285,13 +289,16 @@ async function replace(orca: OrcaWorkerApi, work: DraftWork, terminalId: string,
     if (isEmptyOf(now, text) || !isStartOf(now, soFar)) throw new Problem(msg('draft.cut', { where }), true)
     if (!isAllOf(now, soFar)) throw new Problem(msg('draft.not_filled', { where }), true)
   }
-  // Until it stands still: a long prompt is drawn in several steps.
+  // Until all of it stands there, and still: a long prompt is drawn in several steps, and Codex can rest
+  // for a second between two of them. A CLI that draws some of it in another way never shows all of it:
+  // there, one that has stood still for long enough is through.
   shown = ''
+  let quiet = 0
   const filled = await boxWhen(terminalId, (seen) => {
-    const still = (seen.text !== '' || seen.partial) && seen.shown === shown
+    quiet = (seen.text !== '' || seen.partial) && seen.shown === shown ? quiet + 1 : 0
     shown = seen.shown
-    return still || isSent(seen)
-  })
+    return isSent(seen) || (quiet > 0 && isThrough(seen, soFar)) || quiet === QUIET_LOOKS
+  }, 24)
   if (!filled || (filled.text === '' && !filled.partial)) return sentOrLost(filled)
   // Only its end stands there: Enter came right before the last part was typed.
   const held = letters(filled.text)
