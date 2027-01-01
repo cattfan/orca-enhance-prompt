@@ -212,7 +212,8 @@ export function maskedStart(text: string, maxChars: number): string {
 
 export async function gitFiles(root: string, signal?: AbortSignal): Promise<string[] | null> {
   const out = await git(root, ['ls-files', '-co', '--exclude-standard'], { maxBytes: 16_000_000, timeoutMs: 6000, signal })
-  return out === null ? null : out.split('\n').filter(Boolean).slice(0, 50_000)
+  // (In a merge conflict git lists a file once for each side.)
+  return out === null ? null : [...new Set(out.split('\n'))].filter(Boolean).slice(0, 50_000)
 }
 
 /** Per file, how many lines contain `word` (case-insensitive, fixed string). */

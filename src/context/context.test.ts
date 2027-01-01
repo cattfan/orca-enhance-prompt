@@ -300,6 +300,25 @@ test('terminal output that crosses the budget keeps its newest lines, where the 
   assert.ok(file.content.endsWith('\n…(trimmed to fit)'))
 })
 
+test('in a merge conflict each file is listed once, not once for each side', async () => {
+  const { gitFiles } = await import('./git.ts')
+  const { root, run, put, done } = await diffRepo('conflict-', { 'src/cart.ts': 'one\n', 'src/other.ts': 'one\n' })
+  const save = (text: string) => {
+    put('src/cart.ts', text)
+    run('commit', '-q', '-a', '-m', text.trim())
+  }
+  try {
+    run('checkout', '-q', '-b', 'side')
+    save('two\n')
+    run('checkout', '-q', '-')
+    save('three\n')
+    assert.throws(() => run('merge', '-q', 'side'))
+    assert.deepEqual(await gitFiles(root), ['src/cart.ts', 'src/other.ts'])
+  } finally {
+    done()
+  }
+})
+
 test('git diff leaves out secret files, renames of them and excluded paths', async () => {
   const { execFileSync } = await import('node:child_process')
   const { mkdtempSync, mkdirSync, rmSync, writeFileSync, unlinkSync } = await import('node:fs')
