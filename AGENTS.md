@@ -113,14 +113,17 @@ The test suite usually finishes in seconds, but some tests start real processes 
   and their own text is kept (`owed`) until the change is done, so a failed one can be undone. An agent
   outside the focused workspace is judged by Orca's last event about it, and with no word from Orca
   nothing is typed.
-  A box that is empty after the new text was typed is most likely a prompt that was sent, not a failed
-  change. Once a look has shown the text in it, it was sent: no error. Before that only an agent that
+  A box that is empty after all of the new text was typed is most likely a prompt that was sent, not a
+  failed change. Once a look has shown text in it, it was sent: no error. Before that only an agent that
   began to work since (`working`) tells so; with no such sign the person is told (`draft.not_seen`).
   No answer about the box, or a question over it, does not say that it is empty: unless the agent began
   to work, that is a failed change (`draft.not_filled`), and the next part of a long prompt is not typed.
-  Either way nothing is typed into that empty box, or the old request would stand before their next
-  message; without the sign their text stays `owed`. Only a terminal that took nothing of the new text
-  gets the old one back by itself.
+  All this is so of a whole prompt only. The next part of a long one is typed only onto exactly what was
+  typed so far: a box that is empty or holds another text before all of it is in gets nothing more, and
+  the person is told (`draft.cut`), since the agent may have been sent a part of the prompt.
+  Nothing is typed back into a box the person emptied, sent or changed (`THEIRS`), or the old request
+  would stand before their next message; without a sign that it was sent their text stays `owed`. Only a
+  terminal that took nothing of the new text, or still shows its beginning, gets the old one back by itself.
   A run works for the project whose input was read, also when another one is in focus by the time the
   screen is read or the model answers: it gets Orca through `withFocus` (`src/worker.ts`), where the
   focus is the one of the press. Nothing in such a run may ask Orca itself for the focused workspace.

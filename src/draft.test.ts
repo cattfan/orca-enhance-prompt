@@ -614,6 +614,52 @@ test('an input that could not be looked at after the prompt was typed is not sai
   }
 })
 
+test('Enter, or another text, between two parts of a long prompt: nothing more is typed after it, and the person is told that the agent got only a part', async () => {
+  const CUT = /^The agent's input was emptied or changed before all of the new text was in it\. If you pressed Enter, the agent got only a part of it\. .* The enhanced prompt is in History\.$/
+  // Words of the prompt itself: they are the person's all the same.
+  const next = 'check the width'
+  const part = (from: string, to?: string) => STEPS.slice(STEPS.indexOf(from), to ? STEPS.indexOf(to) : undefined)
+  const cases: [string, 'write' | 'look', number, (text: string) => string, number, (left: string) => boolean][] = [
+    ['sent once the second part was seen', 'look', 2, () => '', 2, (left) => left === ''],
+    ['sent before anything of it was seen', 'look', 1, () => '', 1, (left) => left === ''],
+    ['sent, and the next message begun', 'look', 1, () => next, 1, (left) => left === next],
+    ['typed on behind the first part', 'look', 1, (text) => `${text} ${next}`, 1, (left) => left.startsWith(part('- step 0:', '- step 9:')) && left.endsWith(next)],
+    ['sent between the look and the second write', 'write', 1, () => '', 2, (left) => left !== '' && !left.includes('- step 0:') && !left.includes('- step 59:')],
+    ['sent between the look and the last write', 'write', 3, () => '', 4, (left) => !left.includes('- step 30:') && left.endsWith(part('- step 59:'))],
+    ['sent, and the next message begun, before the last write', 'write', 3, () => next, 4, (left) => left.startsWith(next) && left.endsWith(part('- step 59:'))]
+  ]
+  for (const [what, at, after, change, writes, isLeft] of cases) {
+    let once = true
+    const cut = await inParts((moment, written, box) => {
+      if (!once || moment !== at || written !== after) return
+      once = false
+      box.text = change(box.text)
+    })
+    await cut.press()
+    await until(() => cut.told().length === 1, `${what}: told`)
+    assert.match(cut.told()[0], CUT, what)
+    await idle(cut)
+    assert.equal(cut.written(), writes, what)
+    assert.ok(isLeft(cut.box.text), `${what}: ${cut.box.text.slice(0, 60)}`)
+    assert.ok(!cut.box.typed.includes('login page is broken'), `${what}: the old request was typed back`)
+    cut.box.text = ''
+    assert.equal(await cut.press(), 'Putting your own text back.', what)
+    await until(() => cut.box.text === 'login page is broken', `${what}: back`)
+    await idle(cut)
+    await cut.worker.deactivate()
+  }
+
+  // All of it was in: that is a prompt sent, and nothing to tell.
+  const whole = await inParts((at, written, box) => {
+    if (at === 'look' && written === 4) box.text = ''
+  })
+  await whole.press()
+  await until(() => whole.written() === 4, 'typed')
+  await idle(whole)
+  assert.deepEqual([whole.box.text, whole.told()], ['', []])
+  await whole.worker.deactivate()
+})
+
 test('a word typed right after the prompt was sent is not replaced by the old request', async () => {
   let typed = false
   const sent = await setup({
@@ -638,25 +684,6 @@ test('a word typed right after the prompt was sent is not replaced by the old re
   await idle(sent)
   assert.equal(sent.box.text, 'run')
   await sent.worker.deactivate()
-})
-
-test('a long prompt sent to Codex before all of it was in: the rest is not typed into the empty input', async () => {
-  const LONG = Array.from({ length: 60 }, (_, index) => `- step ${index}: check the width of the form at 360 px`).join('\n')
-  const early = await setup({ answer: async () => LONG })
-  const look = SCREENS.of
-  SCREENS.of = async (id) => {
-    const screen = await look(id)
-    if (!screen?.draft?.startsWith('- step 0:')) return screen
-    // Half of the first part is drawn, and Enter is pressed on it.
-    early.box.text = ''
-    return { ...screen, draft: screen.draft.slice(0, 200) }
-  }
-  await early.press()
-  await until(() => early.box.typed.includes('- step 0:'), 'typed')
-  await idle(early)
-  assert.ok(!early.box.typed.includes('- step 59:'), 'typed on')
-  assert.deepEqual([early.box.text, early.told()], ['', []])
-  await early.worker.deactivate()
 })
 
 test('a terminal that stops taking keys halfway: the own text is put back, or comes back with a press', async () => {

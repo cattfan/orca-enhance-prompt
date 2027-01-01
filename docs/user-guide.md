@@ -168,7 +168,8 @@ read it, change it, and press Enter yourself. The shortcut never presses Enter.
   the press enhances it instead. A prompt taller than the input is known by the part you can see: a
   change you made further up is not noticed, and goes when your own text comes back.
 - A long prompt takes Codex a few seconds: it goes in part by part, so Codex does not fold it into
-  "[Pasted Content]".
+  "[Pasted Content]". Press Enter once all of it is there. Pressed earlier, it sends only a part: the rest
+  is not typed then, and a notification says so.
 - **Press it while it works** to stop: your text stays as you typed it. Meanwhile the status bar item
   reads **Enhance…**.
 - It works in Claude Code, Codex, Antigravity CLI, OpenCode and OMP, in the terminal you have in

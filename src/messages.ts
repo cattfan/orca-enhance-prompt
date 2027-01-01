@@ -80,6 +80,7 @@ export const MESSAGES = {
   'draft.stuck': 'The agent\'s input could not be emptied, so the enhanced prompt was not typed. {where}',
   'draft.not_filled': 'The agent\'s input did not take the new text. {where}',
   'draft.not_seen': 'The new text was typed, but the agent\'s input is empty now: you may have sent it already. If not, press the shortcut in the empty input to get your own text back. {where}',
+  'draft.cut': 'The agent\'s input was emptied or changed before all of the new text was in it. If you pressed Enter, the agent got only a part of it. To get your own text back, press the shortcut in the empty input. {where}',
   'draft.in_history': 'The enhanced prompt is in History.',
   'draft.failed': 'Could not enhance the text in the agent\'s input. {reason}',
   'draft.see_status_bar': 'Could not enhance the text in the agent\'s input. Point at "Enhance" in the status bar to see why.',

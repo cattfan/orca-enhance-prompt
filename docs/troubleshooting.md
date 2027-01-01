@@ -95,6 +95,7 @@ Your agent's terminal doesn't support bracketed paste. Set **How to send multi-l
 | Orca could not say whether the agent is waiting for an answer | Go to the agent's workspace, look at the agent, and press it again. |
 | The agent's input could not be emptied / did not take the new text | The agent was busy or its keys are set up differently. The prompt is in **History**; when the input was emptied already, your own text is typed back. If your text is not there, empty the input and press the shortcut: it brings your text back. |
 | The new text was typed, but the agent's input is empty now | Most likely you pressed Enter at once and the agent has the prompt: look at the agent. If it has not, press the shortcut in the empty input: it brings your own text back. |
+| The agent's input was emptied or changed before all of the new text was in it | A long prompt goes into Codex part by part, and you pressed Enter or typed before it was complete. The rest was not typed. If you pressed Enter, the agent has only a part of the prompt: stop it, and send the whole prompt from **History**. To get your own text back, press the shortcut in the empty input. |
 
 Nothing happens at all? Orca or another plugin may use the same keys: pick others in Orca's shortcut settings, under **Plugins**, or run **Enhance Prompt: Enhance the text in the agent's input** from the command palette.
 
