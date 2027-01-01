@@ -577,6 +577,17 @@ async function editableModels(orca: OrcaWorkerApi): Promise<ModelsConfig> {
   return config
 }
 
+/**
+ * The models are read, changed and written back, as the history is (`withHistory`): two changes at once
+ * would lose one. Every change of them runs after the previous one.
+ */
+let modelsQueue: Promise<unknown> = Promise.resolve()
+function withModels<T>(change: () => Promise<T>): Promise<T> {
+  const next = modelsQueue.then(change)
+  modelsQueue = next.catch(() => undefined)
+  return next
+}
+
 /** Removes the key saved for a model, if there is one; throws when it is still there afterwards. */
 async function removeSavedKey(orca: OrcaWorkerApi, id: string): Promise<void> {
   // A key that cannot be read may be there all the same.
@@ -1150,7 +1161,7 @@ function registerModelHandlers(orca: OrcaWorkerApi): void {
 
   orca.panels.handle('models.get', async () => modelsView(orca))
 
-  orca.panels.handle('models.save', async (input) => {
+  orca.panels.handle('models.save', (input) => withModels(async () => {
     const config = await editableModels(orca)
     const existing = input.id ? config.profiles.findIndex((profile) => profile.id === input.id) : -1
     const id = existing >= 0 ? config.profiles[existing].id : newProfileId(input.name || input.preset)
@@ -1175,9 +1186,9 @@ function registerModelHandlers(orca: OrcaWorkerApi): void {
     await saveModels(orca, config)
     if (input.apiKey !== undefined && !input.apiKey.trim()) await orca.secrets.delete(secretName(id)).catch(() => undefined)
     return modelsView(orca)
-  })
+  }))
 
-  orca.panels.handle('models.delete', async ({ id }) => {
+  orca.panels.handle('models.delete', ({ id }) => withModels(async () => {
     const config = await editableModels(orca)
     config.profiles = config.profiles.filter((profile) => profile.id !== id)
     if (config.hookProfileId === id) config.hookProfileId = null
@@ -1185,9 +1196,9 @@ function registerModelHandlers(orca: OrcaWorkerApi): void {
     await saveModels(orca, config)
     await orca.secrets.delete(secretName(id)).catch(() => undefined)
     return modelsView(orca)
-  })
+  }))
 
-  orca.panels.handle('models.move', async ({ id, direction, to }) => {
+  orca.panels.handle('models.move', ({ id, direction, to }) => withModels(async () => {
     const config = await editableModels(orca)
     const index = config.profiles.findIndex((profile) => profile.id === id)
     const step = direction === 'up' ? -1 : 1
@@ -1198,9 +1209,9 @@ function registerModelHandlers(orca: OrcaWorkerApi): void {
       await saveModels(orca, config)
     }
     return modelsView(orca)
-  })
+  }))
 
-  orca.panels.handle('models.roles', async ({ hookProfileId, selectorProfileId }) => {
+  orca.panels.handle('models.roles', ({ hookProfileId, selectorProfileId }) => withModels(async () => {
     const config = await editableModels(orca)
     const valid = (id: string | null) => (id && config.profiles.some((profile) => profile.id === id) ? id : null)
     // The hook cannot use a CLI model (too slow for its 2 s), so it is never stored as the hook's.
@@ -1209,7 +1220,7 @@ function registerModelHandlers(orca: OrcaWorkerApi): void {
     config.selectorProfileId = valid(selectorProfileId)
     await saveModels(orca, config)
     return modelsView(orca)
-  })
+  }))
 
   orca.panels.handle('models.test', async ({ id }, { signal }) => {
     const config = await loadModels(orca)

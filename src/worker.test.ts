@@ -305,6 +305,32 @@ test('model profiles: add with key, reorder, roles, delete', async () => {
   await worker.deactivate()
 })
 
+test('changes of the models made at the same moment all stay, also after one that was refused', async () => {
+  const host = mockHost({
+    storage: { models: { profiles: [profile('a', 'openai'), profile('b', 'groq'), profile('c', 'groq')] } },
+    results: hostFor(null, {
+      'secrets.set': () => {
+        throw new Error('secret store unavailable')
+      }
+    })
+  })
+  const worker = await mountWorker(main, { host })
+  const added = { name: 'Local', preset: 'ollama', provider: 'openai', baseUrl: 'http://localhost:11434/v1', model: 'qwen', maxTokens: 2000, enabled: true } as const
+  const refused = worker.request('models.save', { ...added, name: 'Keyed', apiKey: 'crafted-key' })
+  await Promise.all([
+    assert.rejects(refused, /could not store the API key/),
+    worker.request('models.save', added),
+    worker.request('models.save', profile('a', 'openai', { enabled: false }) as never),
+    worker.request('models.delete', { id: 'b' }),
+    worker.request('models.roles', { hookProfileId: 'c', selectorProfileId: 'a' }),
+    worker.request('models.move', { id: 'c', to: 0 })
+  ])
+  const view = await worker.request('models.get')
+  assert.deepEqual(view.profiles.map((entry) => `${entry.name}${entry.enabled ? '' : ' (off)'}`), ['c', 'a (off)', 'Local'])
+  assert.deepEqual([view.hookProfileId, view.selectorProfileId], ['c', 'a'])
+  await worker.deactivate()
+})
+
 test('a saved key goes to no other address: a model given another provider or address without a key loses the saved one first', async () => {
   const calls = stubFetch(() => openaiAnswer('fine'))
   const saved = profile('gpt', 'openai')
