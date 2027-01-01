@@ -473,6 +473,19 @@ test('a prompt that is only a command goes out as it came: no model is asked, in
   await worker.deactivate()
 })
 
+test('Rules mode adds nothing to a prompt that is only a command: the text would go to the agent as its arguments', async () => {
+  const worker = await mountWorker(main, { host: mockHost({ settings: { autoEnhanceMode: 'rules', autoEnhanceAppend: 'Run the tests.' } }) })
+  const fire = async (prompt: string) => {
+    const decision = await worker.hooks.fire('agent.prompt.before', { agent: 'claude', terminalId: 't1', prompt, inputKind: 'launch' as const })
+    return decision.kind === 'continue' ? decision.event.prompt : decision.kind
+  }
+  for (const prompt of ['/compact', '/speckit.implement', '$deploy-preview']) assert.equal(await fire(prompt), prompt)
+  assert.equal(await worker.request('hook.last'), null)
+  // With a request after the command there is something to add it to.
+  assert.equal(await fire('/tdd fix the login page'), '/tdd fix the login page\n\nRun the tests.')
+  await worker.deactivate()
+})
+
 test('the status bar says Enhance: On or Off under the plugin\'s lightbulb; which kind of auto-enhance is on is in the tooltip', async () => {
   type Shown = { id: string; text: string; icon: string; tone: string; tooltip: string; visible: boolean }
   const settled = () => new Promise((resolve) => setTimeout(resolve, 30))

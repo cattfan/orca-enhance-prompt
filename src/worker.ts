@@ -1464,6 +1464,9 @@ function registerAutoEnhance(orca: OrcaWorkerApi): void {
     const prompt = event.prompt
     if (settings.autoEnhanceMode === 'off' || prompt.trim().length < settings.autoEnhanceMinLength) return
     if (wasLaunchedHere(prompt)) return
+    // A prompt that is only a command (`/compact`) has no request to rewrite or to add to: it goes
+    // out as it came. Text appended to it would be its arguments.
+    if (isBareCommand(prompt)) return
     if (settings.autoEnhanceMode === 'rules') {
       const append = settings.autoEnhanceAppend.trim()
       if (!append || prompt.includes(append)) return
@@ -1471,8 +1474,6 @@ function registerAutoEnhance(orca: OrcaWorkerApi): void {
       noteHook(orca, { outcome: 'appended', agent: event.agent })
       return next({ ...event, prompt: `${prompt.trimEnd()}\n\n${append}` })
     }
-    // A prompt that is only a command (`/compact`) has no request to rewrite: it goes out as it came.
-    if (isBareCommand(prompt)) return
     try {
       const config = await loadModels(orca)
       // The project the prompt goes to, which need not be the one in focus.
