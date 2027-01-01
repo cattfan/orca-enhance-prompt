@@ -42,7 +42,6 @@ import {
   capabilitiesOpen,
   chatOnly,
   contextNotes,
-  contextShown,
   draft,
   effectiveEnter,
   effectiveLevel,
@@ -113,6 +112,7 @@ import {
   CAPABILITY_KIND_LABELS,
   compactChars,
   contextKind,
+  contextUnread,
   currentModelValue,
   DISCLOSURES,
   enterKey,
@@ -937,7 +937,7 @@ function ContextList() {
   const notes = read(contextNotes)
   const working = read(busy)
   // Nothing was read yet: opening the options reads the list once.
-  const empty = read(contextShown).length === 0 && notes.length === 0
+  const empty = contextUnread()
   const ex = new Set(read(excluded))
   useEffect(() => {
     if (empty && read(busy) === null) void previewContext()
@@ -982,7 +982,7 @@ function ContextList() {
                 <span className="min-w-0">
                   <span className="block truncate text-sm">{item.title ? say(item.title) : item.label}</span>
                   <span className="text-muted-foreground block text-xs">
-                    {t('{kind} · {chars} chars', { kind: contextKind(item.kind), chars: item.chars.toLocaleString() })}
+                    {item.chars > 0 ? t('{kind} · {chars} chars', { kind: contextKind(item.kind), chars: item.chars.toLocaleString() }) : contextKind(item.kind)}
                     {itemWhy(item)}
                   </span>
                 </span>
