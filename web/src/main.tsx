@@ -1,6 +1,6 @@
 // The web panel's entry: starts the panel's state (src/panel/setup.ts wires Orca's events to it), then
 // draws the header and the current section.
-import { lazy, StrictMode, Suspense, useReducer } from 'react'
+import { lazy, StrictMode, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
 import { read, set } from 'orca'
 import { BookOpenIcon, BotIcon, LanguagesIcon, ScrollTextIcon, SettingsIcon, SparklesIcon } from 'lucide-react'
@@ -69,8 +69,6 @@ function openSection(value: string): void {
 
 function App() {
   useOrca()
-  // Uploads keep their own list outside the atoms; this redraws when it changes.
-  const [, refresh] = useReducer((count: number) => count + 1, 0)
   const current = SECTIONS.find((section) => section.value === read(tab)) ?? SECTIONS[0]
   return (
     <TooltipProvider delayDuration={300}>
@@ -108,7 +106,7 @@ function App() {
           ) : current.value === 'privacy' ? (
             <SettingsSection />
           ) : (
-            <EnhanceSection refresh={refresh} />
+            <EnhanceSection />
           )}
         </Suspense>
       </div>

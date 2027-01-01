@@ -3,8 +3,8 @@
 // into an agent, so what matters most here is every case in which it must not.
 import { Button, read, set } from 'orca'
 import { assert, mockHost, mount, test, type MockHost } from 'orca/testing'
-import { cancel, clearData, enhanceAndSend, enhanceNow, enhanceOrSend, exportHistory, refreshTargets, runNoticeAction, savePrompt, send, sendsAfterEnhance, setSendAfterEnhance } from './panel/actions.ts'
-import { draft, historyFilter, notice, put, result, run, sendAfterEnhance, target, type Target } from './panel/state.ts'
+import { attach, cancel, clearData, enhanceAndSend, enhanceNow, enhanceOrSend, exportHistory, refreshTargets, runNoticeAction, savePrompt, send, sendsAfterEnhance, setSendAfterEnhance } from './panel/actions.ts'
+import { busy, draft, files, historyFilter, notice, put, result, run, runWaits, sendAfterEnhance, target, type AttachedFile, type Target } from './panel/state.ts'
 import { closePanel, wirePanel } from './panel/setup.ts'
 import { dictionaries } from './i18n.ts'
 import { mountPanel } from './panel/testing.ts'
@@ -760,6 +760,32 @@ test('the one-step send judges by the newest list of terminals: a project focuse
   assert.deepEqual(sent, [])
   assert.match(read(notice)?.text ?? '', /The project in focus changed while it ran/)
   assert.deepEqual(view.errors, [])
+  set(sendAfterEnhance, false)
+  await view.unmount()
+})
+
+test('the one-step send waits for a file still being attached, and a second Ctrl+Enter takes it back', async () => {
+  const { view, sent, world } = await panel()
+  setSendAfterEnhance(true)
+  const shot: AttachedFile = { path: '/tmp/attachments/att-1/shot.png', name: 'shot.png', bytes: 10, type: 'image/png' }
+  let finish: (file: AttachedFile) => void = () => undefined
+  const slow = () => attach([{ name: 'shot.png', upload: () => new Promise((resolve) => (finish = resolve)) }])
+  let attaching = slow()
+  let sending = enhanceOrSend()
+  assert.ok(read(runWaits), 'nothing says the run waits')
+  await enhanceOrSend()
+  await sending
+  assert.equal(read(busy), null)
+  finish(shot)
+  await attaching
+  assert.deepEqual([world.runs, sent], [0, []], 'a run taken back still started')
+  attaching = slow()
+  sending = enhanceOrSend()
+  finish(shot)
+  await Promise.all([attaching, sending])
+  assert.deepEqual([world.runs, sent], [1, [{ terminalId: 't1', text: 'Better: fix the login page' }]])
+  assert.deepEqual(view.errors, [])
+  put(files, [])
   set(sendAfterEnhance, false)
   await view.unmount()
 })

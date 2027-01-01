@@ -210,6 +210,10 @@ already have.
 - **Paste** a screenshot into the prompt box (Ctrl+V), **drop** files on it, or press the
   **paperclip** to pick them.
 - Up to **8 files**, **10 MB** each. The × on a file removes it.
+- You need not wait for a file to be ready: press Enter, and the run starts once it is. The button
+  shows that it waits; a second press takes the run back. If the file cannot be attached, nothing
+  runs, and a note says why.
+- A file belongs to the project you attached it in, also when you go to another one before it is ready.
 
 What happens to them:
 

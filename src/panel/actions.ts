@@ -13,7 +13,7 @@ import { NEEDS_CONSENT, parseOtherAgentsLimits, parsePrivacy } from '../privacy.
 import { stepPercent, totalPercent, type Step } from '../progress.ts'
 import { needsPerson, PANEL_REQUEST_LIMIT_MS, type ProfileInput } from '../protocol.ts'
 import { pathInWorkspaceId, pathKey } from '../workspaces.ts'
-import { capabilities, capabilitiesKnown, capabilitiesOpen, pickedTrigger, consents, feedbackAsk, feedbackOff, feedbackShown, files, ruleDraft, ruleEdit, ruleScope, structureDraft, type Form, terminalWorkspaces, workspaceChoices, tick, workspaceKey, projectName, parked, MAX_PARKED, type Slot, rulesState, structureChoice, workspaceName, tab, draft, result, style, level, profileChoice, modelChoice, outputChoice, excluded, target, historyRaw, confirmClearHistory, form, detected, catalogs, catalogLoading, customModel, type Run, run, dataSummary, privacy, confirmWipe, busy, notice, lastRun, contextShown, contextNotes, KEPT, mayKeep, put, forgetSaved, targets, chats, chatOnly, models, defaults, effectiveStyle, effectiveLevel, effectiveEnter, say, message, errorMessage, historyOpen, hookLast, resultFor, sendAfterEnhance, filteredHistory, personalSkillsEnabled, toolkits, composerTerminals, modelsBusy, confirmDelete, sendNote, type Home, type Notice, type NoticeAction, type Target } from './state.ts'
+import { capabilities, capabilitiesKnown, capabilitiesOpen, pickedTrigger, consents, feedbackAsk, feedbackOff, feedbackShown, files, ruleDraft, ruleEdit, ruleScope, structureDraft, type Form, terminalWorkspaces, workspaceChoices, tick, workspaceKey, projectName, parked, MAX_PARKED, type Slot, rulesState, structureChoice, workspaceName, tab, draft, result, style, level, profileChoice, modelChoice, outputChoice, excluded, target, historyRaw, confirmClearHistory, form, detected, catalogs, catalogLoading, customModel, type Run, run, dataSummary, privacy, confirmWipe, busy, notice, lastRun, contextShown, contextNotes, KEPT, mayKeep, put, forgetSaved, targets, chats, chatOnly, models, defaults, effectiveStyle, effectiveLevel, effectiveEnter, say, message, errorMessage, historyOpen, hookLast, resultFor, sendAfterEnhance, filteredHistory, personalSkillsEnabled, toolkits, composerTerminals, modelsBusy, confirmDelete, sendNote, runWaits, uploads, uploadsTo, type AttachedFile, type Home, type Notice, type NoticeAction, type Target } from './state.ts'
 
 let inFlight: AbortController | null = null
 /** The enhance-and-send in flight (enhanceAndSend), so that Cancel and a closing panel stop its send too. */
@@ -26,7 +26,7 @@ let oneStep: { cancelled: boolean } | null = null
 let wentUnread: { terminalId: string; text: string } | null = null
 /** The project of the run in flight; filled in if the panel learns its key only after the run started. */
 let runOrigin: Home | null = null
-/** The projects something was asked for in and is not answered yet: a run, a read of the context list. */
+/** The projects something was asked for in and is not answered yet: a run, a read of the context list, attached files. */
 const homes = new Set<Home>()
 /** Projects Orca has removed: an answer for one of them is dropped, never shown elsewhere. */
 const removedWorkspaces = new Set<string>()
@@ -91,7 +91,8 @@ const parkKey = (key: string, terminalIds: string[]) => (key.startsWith('name:')
 function parkedKey(key: string, terminalIds: string[]): string | null {
   if (!key.startsWith('name:') || terminalIds.length === 0) return key
   const own = (entry: string) => entry.startsWith(`${key}\n`) && entry.split('\n').slice(1).some((id) => terminalIds.includes(id))
-  return Object.keys(read(parked)).find(own) ?? null
+  // Also a composer with nothing in it but what is still on its way to it (an attached file).
+  return [...Object.keys(read(parked)), ...[...homes].map((home) => home.key ?? '')].find(own) ?? null
 }
 
 /**
@@ -125,7 +126,7 @@ function switchWorkspace(key: string, name: string | null, terminalIds: string[]
   // when it has the terminals that were shown (a terminal is in one workspace only): what the
   // person wrote stays where it is, and a run in flight answers here. Parking it under the name
   // would lose it, since this project is never known by its name again.
-  const running = runOrigin !== null && runOrigin.key === old
+  const running = (runOrigin !== null && runOrigin.key === old) || uploadsTo(old).length > 0
   if (sameTerminals && name !== null && old === `name:${name}` && !key.startsWith('name:') && (running || !isEmpty(snapshot()))) {
     put(workspaceKey, key)
     set(workspaceName, name)
@@ -183,9 +184,8 @@ export async function pickWorkspace(workspaceId: string): Promise<void> {
   await refreshTargets()
 }
 
-/** Orca's id of the workspace the composer belongs to, when it is known (not just its name). */
-export function knownWorkspaceId(): Record<string, string> {
-  const key = read(workspaceKey)
+/** Orca's id of the workspace the composer belongs to, or of the project with this key, when it is known (not just its name). */
+export function knownWorkspaceId(key = read(workspaceKey)): Record<string, string> {
   return key && !key.startsWith('name:') ? { workspaceId: key } : {}
 }
 
@@ -457,15 +457,77 @@ function takeComposer(use: 'enhance' | 'send'): boolean {
 }
 
 export async function enhanceNow(): Promise<void> {
+  if (takeBack()) return
   await runEnhance()
 }
+
+// ---- attached files
+
+/** The run that waits for files on their way to its prompt (filesReady), and how it is told to start or not to. */
+let waitingRun: { home: Home; tell: (start: boolean) => void } | null = null
+
+/**
+ * Attaches files to the prompt in view. `upload` brings one to the worker (web/src/attach.ts), one
+ * after the other. Each belongs to the project it was attached in: the person may be in another one
+ * by the time it is there.
+ */
+export async function attach(list: readonly { name: string; upload: () => Promise<AttachedFile> }[]): Promise<void> {
+  const home = homeHere()
+  const coming = list.map(({ name, upload }) => ({ id: newId('upload'), name, upload }))
+  set(uploads, [...read(uploads), ...coming.map(({ id, name }) => ({ id, name, home }))])
+  for (const { id, name, upload } of coming) {
+    const file = await upload().catch((error: unknown) => ({ error }))
+    if (!('error' in file)) keepFile(home, file)
+    set(uploads, read(uploads).filter((entry) => entry.id !== id))
+    const run = waitingRun?.home.key === home.key ? waitingRun : null
+    if ('error' in file) {
+      const why = message(file.error)
+      set(notice, { tone: 'danger', text: run ? t('Not enhanced: {name} could not be attached. {error}', { name, error: why }) : why })
+      run?.tell(false)
+    } else if (run && uploadsTo(home.key).length === 0) run.tell(true)
+  }
+  homes.delete(home)
+}
+
+/** An attached file is there: it joins the prompt it was attached to, wherever that is now. */
+function keepFile(home: Home, file: AttachedFile): void {
+  if (isHere(home)) put(files, [...read(files), file])
+  else if (home.key !== null && !removedWorkspaces.has(home.key)) {
+    const slot = read(parked)[home.key] ?? snapshotFor(home.name)
+    park(home.key, { ...slot, files: [...(slot.files ?? []), file], at: Date.now() })
+  }
+}
+
+/** Waits for the files on their way to this project's prompt. False: one of them failed, or the run was cancelled. */
+function filesReady(home: Home, signal: AbortSignal): Promise<boolean> {
+  return new Promise((resolve) => {
+    const tell = (start: boolean) => {
+      waitingRun = null
+      set(runWaits, null)
+      resolve(start)
+    }
+    waitingRun = { home, tell }
+    set(runWaits, home)
+    signal.addEventListener('abort', () => (waitingRun?.tell === tell ? tell(false) : undefined), { once: true })
+  })
+}
+
+/** A second press while the run asked for here waits for its files: it is taken back. */
+function takeBack(): boolean {
+  if (!waitingRun || !isHere(waitingRun.home)) return false
+  cancel()
+  return true
+}
+
+// ---- the run
 
 /** What a run left in this composer: the request it was made from, and the prompt it wrote. */
 type Enhanced = { prompt: string; enhanced: string }
 
 /**
  * One enhance run. Answers with what it put into the composer on screen, or null when nothing is
- * there to act on: it failed or was cancelled, or its project is no longer the one in focus.
+ * there to act on: it failed or was cancelled, or its project is no longer the one in focus. Asked
+ * for while a file of the prompt is on its way, it begins once the file is there.
  */
 async function runEnhance(sendTo?: string): Promise<Enhanced | null> {
   const prompt = read(draft).trim()
@@ -476,23 +538,18 @@ async function runEnhance(sendTo?: string): Promise<Enhanced | null> {
   inFlight = controller
   const origin = homeHere()
   runOrigin = origin
-  const runId = beginRun(`${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`, origin, sendTo)
-  set(notice, null)
-  set(sendNote, null)
-  wentUnread = null
-  set(feedbackShown, false)
+  const runId = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`
   try {
     // The picked model while it is still switched on; one switched off since shows as Auto, and is Auto.
     const choice = pickedProfileId()
-    const input = {
+    // As they are at the press: the person may be in another project once the files are there.
+    const asked = {
       prompt,
       runId,
       // Orca ends a request after 120 s; a slower run goes on in the worker and is asked about again.
       resumable: true,
       style: read(effectiveStyle),
       ...(read(structureChoice) ? { structureId: read(structureChoice) } : {}),
-      ...(read(files).length > 0 ? { files: read(files).map((file) => file.path) } : {}),
-      ...knownWorkspaceId(),
       // The command picked in the panel, while the prompt still begins with it (view.ts: pickedLead).
       ...(pickedLead(prompt) ? { picked: pickedLead(prompt) as string } : {}),
       level: read(effectiveLevel),
@@ -503,6 +560,16 @@ async function runEnhance(sendTo?: string): Promise<Enhanced | null> {
       ...(read(outputChoice) === 'default' ? {} : { language: read(outputChoice) }),
       exclude: read(excluded)
     }
+    if (uploadsTo(origin.key).length > 0 && !(await filesReady(origin, controller.signal))) return null
+    // Orca removed the project while its file was on its way: there is nothing left to write for.
+    if (origin.key !== null && removedWorkspaces.has(origin.key)) return null
+    beginRun(runId, origin, sendTo)
+    set(notice, null)
+    set(sendNote, null)
+    wentUnread = null
+    set(feedbackShown, false)
+    const attached = (isHere(origin) ? read(files) : read(parked)[origin.key ?? '']?.files) ?? []
+    const input = { ...asked, ...(attached.length > 0 ? { files: attached.map((file) => file.path) } : {}), ...knownWorkspaceId(origin.key) }
     const waiting = { timeoutMs: PANEL_REQUEST_LIMIT_MS, signal: controller.signal }
     let answer = await plugin.request('prompt.enhance', input, waiting)
     // Still going when the request had to answer: wait for it again, until it is done or cancelled.
@@ -823,8 +890,9 @@ function heldBack(start: { terminalId: string | null; key: string | null }, done
 export async function enhanceAndSend(): Promise<void> {
   if (!sendsAfterEnhance()) return enhanceNow()
   // A second press while a run or a send is going (a key repeat is enough) starts nothing, and it
-  // must leave `oneStep` alone: Cancel and a closing panel reach the run in flight through it.
-  if (inUse()) return
+  // must leave `oneStep` alone: Cancel and a closing panel reach the run in flight through it. Only a
+  // run that waits for its files is taken back by it.
+  if (takeBack() || inUse()) return
   const start = { terminalId: read(target), key: read(workspaceKey) }
   const step = { cancelled: false }
   oneStep = step
