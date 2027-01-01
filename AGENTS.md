@@ -225,8 +225,9 @@ The test suite usually finishes in seconds, but some tests start real processes 
   know is never dropped. With a request after it (three words or more; `Intl.Segmenter` counts them
   in a script without spaces) it stays in front as it was typed, by the same way as a picked one
   (`picked`); with less, which is an argument (`/model opus`), the input is left alone and the person
-  is told (`draft.command_short`). A path, a file's name, a version and a port are no commands there
-  either, and `$word` and `@name` go by the lists. The panel and the hook keep the rules above.
+  is told (`draft.command_short`). A path, a file's name (`FILE_ENDINGS`), a version, a port and a word
+  with a colon or a full stop behind it (`/users:`) are no commands there either, and `$word` and
+  `@name` go by the lists. The panel and the hook keep the rules above.
   `scripts/eval-prompts.mjs` holds the `not a command` cases, and a case that needs a bare command
   says the project lists it (`listed`).
 - **Orca names a workspace two ways.** `workspace.list` answers `identity:…` for a Git worktree,

@@ -81,14 +81,26 @@ export const SCREENS = {
 
 /** A name with a slash in front, as the CLIs write a command, and what follows it. A path has a slash in it as well (`/api/users`). */
 const COMMAND = /^(\/[A-Za-z][A-Za-z0-9._:-]{0,63})\s+(\S[^]*)$/
-/** The same shape, and no command: a version, a port, a file (`/v1.2`, `/localhost:3000`, `/favicon.ico`). */
-const NO_COMMAND = /[.:]\d|\.(?:[cm]?[jt]sx?|py|go|rs|java|kt|rb|php|cs|vue|svelte|s?css|html?|mdx?|json|ya?ml|toml|xml|sql|sh|ps1|txt|env|lock|ico|png|jpe?g|gif|svg|webp|pdf|zip)$/i
+/** What a file's name ends in. No list is complete, but a dot is no proof by itself: `/speckit.plan` is a command. */
+const FILE_ENDINGS = [
+  '[cm]?[jt]sx?|py|ipynb|go|rs|java|kts?|rb|php|cs|c|cc|cpp|cxx|h|hh|hpp|m|mm|swift|scala|dart|lua|pl|r|exs?|erl|hs|zig|vb|sh|bash|zsh|ps1|bat',
+  'vue|svelte|astro|s?css|sass|less|html?\\d?|mdx?|rst|tex|txt|pdf|docx?|xlsx?|pptx?|csv|tsv|log',
+  'jsonc?|jsonl|ya?ml|toml|xml|plist|ini|conf|cfg|properties|env|lock|gradle|tf|tfvars|sql|sqlite|db|graphql|proto|prisma|pem|crt',
+  'ico|png|jpe?g|gif|svg|webp|avif|bmp|mp[34]|mov|wav|webm|ttf|otf|woff2?|zip|tar|t?gz|rar|jar|exe|dll|so|wasm'
+].join('|')
+/** The same shape, and no command: a version, a port, a file (`/v1.2`, `/localhost:3000`, `/favicon.ico`), a word with a sign behind it (`/users:`). */
+const NO_COMMAND = new RegExp(`\\.\\d|:\\d+(?:[.:]|$)|[.:]$|\\.(?:${FILE_ENDINGS})$`, 'i')
 /** Scripts that put no spaces between words. */
 const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u
 const SEGMENTS = new Intl.Segmenter(undefined, { granularity: 'word' })
+/**
+ * A path, whatever its folders are called: it begins as one, has a backslash, or ends in a file's name.
+ * A slash between two words of a text without spaces (`登录/注册`) makes no path of it.
+ */
+const PATH = /\\|^["'`]?(?:[A-Za-z]:|~|\.{1,2})?\/|\/.*\.[A-Za-z]\w{0,4}["'`]?$/
 /** The words of a text: what stands between spaces (a path or a model's name is one), and in a script without spaces the words a dictionary finds. */
 const wordsIn = (text: string) =>
-  text.split(/\s+/).reduce((sum, part) => sum + (UNSPACED.test(part) ? [...SEGMENTS.segment(part)].filter((segment) => segment.isWordLike).length : /[\p{L}\p{N}]/u.test(part) ? 1 : 0), 0)
+  text.split(/\s+/).reduce((sum, part) => sum + (UNSPACED.test(part) && !PATH.test(part) ? [...SEGMENTS.segment(part)].filter((segment) => segment.isWordLike).length : /[\p{L}\p{N}]/u.test(part) ? 1 : 0), 0)
 /** From so many words on, what follows a command is taken for a request; fewer are its argument (`/model opus`). */
 const REQUEST_WORDS = 3
 
