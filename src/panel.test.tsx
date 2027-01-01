@@ -344,6 +344,16 @@ test('panel loads project skills and commands, completes triggers, and opens rul
   assert.deepEqual(matchingCapabilities('$td', sampleCaps).map((c) => c.trigger), ['/tdd'])
   assert.deepEqual(matchingCapabilities('@sec', sampleCaps).map((c) => c.trigger), ['@security-reviewer'])
   assert.deepEqual(matchingCapabilities('/tdd fix login', sampleCaps), [])
+  // Enter and Tab pick the first one: a command typed in full comes first, then those that begin with
+  // what was typed, then the rest in the list's own order.
+  const command = (name: string, description = '') => ({ id: `command:${name}`, kind: 'command' as const, name, trigger: `/${name}`, description, path: '', source: 'claude' })
+  const reviews = [command('ask', 'Asks for a review'), command('code-review'), command('review-tests'), command('review'), command('review-docs')]
+  const offered = (text: string) => matchingCapabilities(text, reviews).map((c) => c.trigger)
+  assert.deepEqual(offered('/review'), ['/review', '/review-tests', '/review-docs', '/ask', '/code-review'])
+  assert.deepEqual(offered('/Rev'), ['/review-tests', '/review', '/review-docs', '/ask', '/code-review'])
+  assert.deepEqual(offered('/'), ['/ask', '/code-review', '/review-tests', '/review', '/review-docs'])
+  // Sorted before the list is cut to what the menu has room for.
+  assert.deepEqual(matchingCapabilities('/review', reviews, 1).map((c) => c.trigger), ['/review'])
 
   // Context item openability covers workspace file, rules, spec and skill items, never personal (~/) skills, aggregate items or attachments.
   assert.equal(openablePath('file:src/a.ts'), 'src/a.ts')
