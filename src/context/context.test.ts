@@ -352,6 +352,89 @@ test('git diff leaves out secret files, renames of them and excluded paths', asy
   assert.deepEqual(statusLinePaths('R  secrets.json -> "data file.json"'), ['secrets.json', 'data file.json'])
 })
 
+/** A repository in a temporary folder, for the tests of the diff; `done` removes it. */
+async function diffRepo(name: string, files: Record<string, string>) {
+  const { execFileSync } = await import('node:child_process')
+  const root = mkdtempSync(join(tmpdir(), name))
+  const run = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'protocol.file.allow=always', ...args], { cwd: root, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1e8 })
+  const put = (path: string, text: string) => {
+    mkdirSync(join(root, path, '..'), { recursive: true })
+    writeFileSync(join(root, path), text)
+  }
+  run('init', '-q')
+  for (const [path, text] of Object.entries(files)) put(path, text)
+  run('add', '-A')
+  run('commit', '-q', '-m', 'init')
+  return { root, run, put, done: () => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) }
+}
+
+test("no setting of the person's own git opens the diff: its prefixes, its colours, a program that shows files, the rename limit, the files of a submodule", async () => {
+  const { gitDiff } = await import('./git.ts')
+  const plain = ['plain', 'diff', 'pw', '2026'].join('-')
+  const { root, run, put, done } = await diffRepo('diff-settings-', {
+    '.gitattributes': '*.enc diff=open\n',
+    'docker-compose.yml': 'services:\n  db:\n    image: postgres\n',
+    'values.enc': 'LOCKED one\n'
+  })
+  const library = await diffRepo('diff-submodule-', { 'secrets.json': '{"key":"OLD-LIBRARY"}\n' })
+  try {
+    run('submodule', '--quiet', 'add', library.root, 'vendor/library')
+    run('commit', '-q', '-m', 'library')
+    put('docker-compose.yml', `services:\n  db:\n    image: postgres\n    environment:\n      POSTGRES_PASSWORD: ${plain}\n`)
+    put('values.enc', 'LOCKED two\n')
+    put('vendor/library/secrets.json', '{"key":"NEW-LIBRARY"}\n')
+    const settings: string[][] = [
+      [],
+      ['diff.mnemonicPrefix=true'],
+      ['diff.noprefix=true'],
+      ['diff.srcPrefix=old/', 'diff.dstPrefix=new/'],
+      ['color.diff=always'],
+      ['color.ui=always'],
+      ['diff.external=echo'],
+      ['diff.open.textconv=sed s/LOCKED/OPENED/'],
+      ['diff.submodule=diff'],
+      ['diff.relative=true']
+    ]
+    for (const list of settings) {
+      const pairs = list.map((setting) => setting.split(/=(.*)/s))
+      for (const [key, value] of pairs) run('config', key, value)
+      const result = await gitDiff(root, 20_000)
+      for (const [key] of pairs) run('config', '--unset', key)
+      const all = `${result?.stat}\n${result?.diff}`
+      const named = list.join(', ')
+      assert.ok(all.includes('diff --git a/docker-compose.yml b/docker-compose.yml') && all.includes('+      POSTGRES_PASSWORD: [redacted]'), `${named}\n${all}`)
+      assert.ok(all.includes('+LOCKED two'), `${named}\n${all}`)
+      for (const kept of [plain, 'OPENED', 'LIBRARY', '\u001b']) assert.ok(!all.includes(kept), `${named}: ${kept}\n${all}`)
+    }
+  } finally {
+    done()
+    library.done()
+  }
+
+  // Past the limit git looks for no renames: the new name of a secret file would be a new file like any other.
+  const lines = (word: string) => Array.from({ length: 30 }, (_, index) => `${word} ${index}\n`).join('')
+  const renamed = await diffRepo('diff-rename-limit-', { 'secrets.json': lines('SECRET'), 'notes.txt': lines('note') })
+  try {
+    renamed.run('config', 'diff.renameLimit', '1')
+    renamed.run('mv', 'secrets.json', 'data.json')
+    renamed.run('mv', 'notes.txt', 'diary.txt')
+    renamed.put('data.json', `${lines('SECRET')}one more\n`)
+    renamed.put('diary.txt', `${lines('note')}one more\n`)
+    const result = await gitDiff(renamed.root, 20_000)
+    assert.match(result?.stat ?? '', /notes\.txt => diary\.txt/)
+    assert.ok(!/SECRET|data\.json/.test(`${result?.stat}\n${result?.diff}`), result?.diff)
+  } finally {
+    renamed.done()
+  }
+})
+
+test('a diff finds the name of a file that git writes in quotes', async () => {
+  const { redactDiff } = await import('./git.ts')
+  const plain = ['plain', 'quoted', 'pw', '2026'].join('-')
+  const diff = `diff --git "a/de\\tploy.yml" "b/de\\tploy.yml"\n--- "a/de\\tploy.yml"\n+++ "b/de\\tploy.yml"\n@@ -1 +1 @@\n+DB_PASSWORD: ${plain}\n`
+  assert.match(redactDiff(diff), /^\+DB_PASSWORD: \[redacted\]$/m)
+})
+
 test('git diff leaves out the changed lines of an MCP configuration or an agent tool\'s settings, also when git tracks the file', async () => {
   const { execFileSync } = await import('node:child_process')
   const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import('node:fs')
