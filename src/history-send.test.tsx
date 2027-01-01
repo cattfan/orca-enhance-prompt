@@ -3,10 +3,10 @@
 // answer, and the history by project.
 import { plugin, read, set } from 'orca'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
-import { changeUiLanguage, enhanceNow, enhanceOrSend, pickTarget, pressClearHistory, refreshTargets, removeEntry, reuse, runNoticeAction, send } from './panel/actions.ts'
-import { busy, chatOnly, chats, confirmClearHistory, contextShown, draft, filteredHistory, history, historyByProject, historyOpen, historyScope, lastRun, notice, put, result, resultFor, tab, target, targets, type Target } from './panel/state.ts'
+import { changeUiLanguage, enhanceNow, enhanceOrSend, pickTarget, pressClearHistory, refreshTargets, removeEntry, reuse, runNoticeAction, send, toggleItem } from './panel/actions.ts'
+import { busy, chatOnly, chats, confirmClearHistory, contextShown, draft, excluded, files, filteredHistory, history, historyByProject, historyOpen, historyScope, lastRun, notice, put, result, resultFor, tab, target, targets, type AttachedFile, type Target } from './panel/state.ts'
 import { mountPanel } from './panel/testing.ts'
-import { enterKey, targetLabel, type EnterPress } from './panel/view.ts'
+import { enterKey, listedContext, targetLabel, type EnterPress } from './panel/view.ts'
 import { msg, withMessage } from './messages.ts'
 import { PRESETS } from './presets.ts'
 import type { HistoryEntry } from './history.ts'
@@ -486,6 +486,63 @@ test('"Clear history" asks for a second press wherever it is: in the History tab
   assert.deepEqual(asked, ['history.clear', 'data.clear history'])
   assert.equal(read(notice)?.text, 'History cleared.')
   assert.equal(read(confirmClearHistory), null)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+/** A panel in project Shop that records what each run was asked with. */
+async function shop(options: Parameters<typeof mountPanel>[1] = {}) {
+  const inputs: { prompt: string; exclude?: string[]; files?: string[] }[] = []
+  const sent: string[] = []
+  const host = mockHost({
+    requests: {
+      'models.get': models,
+      'targets.list': { targets: [{ terminalId: 't1', label: 'Claude · done', agent: 'claude', title: 'Claude', state: 'done' }], workspace: 'main', project: 'Shop', workspaceId: 'w1' },
+      'prompt.enhance': (input) => {
+        inputs.push(input)
+        return answer(`Better: ${input.prompt}`)
+      },
+      'prompt.send': (input) => {
+        sent.push(input.text)
+        return { accepted: true }
+      }
+    }
+  })
+  const view = await mountPanel(host, options)
+  return { view, inputs, sent }
+}
+const tree = { id: 'tree', kind: 'tree', label: 'Repository tree', chars: 800 }
+const shot: AttachedFile = { path: '/tmp/attachments/att-1/shot.png', name: 'shot.png', bytes: 10, type: 'image/png' }
+
+test('a history entry opens without what was unticked and attached for the prompt before it, and Undo brings both back', async () => {
+  const { view, inputs } = await shop()
+  put(draft, 'my own request')
+  put(contextShown, [tree])
+  toggleItem('tree', false)
+  put(files, [shot])
+  reuse(entry('h1', 'from the history', 'Shop'))
+  assert.deepEqual([read(excluded), read(files)], [[], []])
+  const undo = read(notice)?.action
+  await enhanceNow()
+  assert.deepEqual([inputs[0].exclude, inputs[0].files], [[], undefined], 'the run left out an item no row shows, or sent the file of another prompt')
+  await runNoticeAction(undo!.run)
+  assert.deepEqual([read(draft), read(excluded), read(files)], ['my own request', ['tree'], [shot]])
+  assert.deepEqual(listedContext().map((item) => item.id), ['tree'], 'the unticked item came back with no row')
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('an unticked item that no row shows, as 3.0.1 left behind, is not in force when the panel opens again; one with a row is', async () => {
+  const log = { path: '/tmp/attachments/att-2/build.log', name: 'build.log', bytes: 30, type: 'text/plain', chars: 30 }
+  const slot = { name: 'Other', draft: 'other request', result: '', lastRun: null, contextShown: [], contextNotes: [], excluded: ['git:diff'], at: 1 }
+  const saved = { draft: 'my request', contextShown: [tree], files: [log], excluded: ['git:diff', 'tree', 'attach:att-2/build.log'], workspaceKey: 'w1', parked: { w2: slot } }
+  const { view, inputs } = await shop({ persisted: { plugin: JSON.parse(JSON.stringify(saved)) } })
+  await enhanceNow()
+  assert.deepEqual(inputs[0].exclude, ['tree', 'attach:att-2/build.log'], 'an item is left out of every run and nothing shows it')
+  // Gone from what is saved as well, for this project and the one that waits.
+  const kept = view.persisted.plugin as unknown as { excluded: string[]; parked: Record<string, { draft: string; excluded: string[] }> }
+  assert.deepEqual(kept.excluded, ['tree', 'attach:att-2/build.log'])
+  assert.deepEqual([kept.parked.w2.draft, kept.parked.w2.excluded], ['other request', []])
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })

@@ -431,10 +431,14 @@ let listsShown = 0
 
 export function showContext(items: ContextItemView[], notes: (Message | string)[]): void {
   listsShown += 1
-  const ex = new Set(read(excluded))
-  const keptExcluded = read(contextShown).filter((item) => ex.has(item.id) && !items.some((i) => i.id === item.id))
-  put(contextShown, [...items, ...keptExcluded])
+  put(contextShown, withUnticked(items, { excluded: read(excluded), contextShown: read(contextShown) }))
   put(contextNotes, notes)
+}
+
+/** A list just read, and the unticked rows it no longer holds: they stay, or nothing could tick them again. */
+function withUnticked(items: ContextItemView[], before: Pick<Slot, 'excluded' | 'contextShown'>): ContextItemView[] {
+  const ex = new Set(before.excluded)
+  return [...items, ...before.contextShown.filter((item) => ex.has(item.id) && !items.some((i) => i.id === item.id))]
 }
 
 // ---------------------------------------------------------------- actions
@@ -585,8 +589,8 @@ async function runEnhance(sendTo?: string): Promise<Enhanced | null> {
       shown = { prompt, enhanced: answer.enhanced }
     } else if (origin.key !== null && !removedWorkspaces.has(origin.key)) {
       // The person moved to another project meanwhile: the prompt waits in its own project.
-      const slot = read(parked)[origin.key]
-      park(origin.key, { ...(slot ?? snapshotFor(origin.name)), result: answer.enhanced, lastRun: ran, contextShown: answer.context, contextNotes: answer.notes, at: Date.now() })
+      const slot = read(parked)[origin.key] ?? snapshotFor(origin.name)
+      park(origin.key, { ...slot, result: answer.enhanced, lastRun: ran, contextShown: withUnticked(answer.context, slot), contextNotes: answer.notes, at: Date.now() })
       set(notice, { tone: 'neutral', text: t('The enhanced prompt is kept for {name}: go back to that project to send it.', { name: origin.name ?? '?' }) })
     } else {
       // Its project is gone (or unknown): showing it here could send it to the wrong agent.
@@ -1014,14 +1018,17 @@ function restoreComposer(): void {
  */
 export function reuse(entry: HistoryEntry): void {
   const had = snapshot()
-  const replaced = !isEmpty(had) && (had.draft !== entry.original || had.result !== entry.enhanced)
+  const replaced = !isEmpty(had) && (had.draft !== entry.original || had.result !== entry.enhanced || read(files).length > 0 || had.excluded.length > 0)
   beforeReuse = replaced ? { slot: had, key: read(workspaceKey) } : null
   put(draft, entry.original)
   put(result, entry.enhanced)
-  // What the composer showed about its last run was about another prompt.
+  // What the composer showed about its last run was about another prompt, and so were the items
+  // unticked and the files attached for it: with its list gone, an unticked one could not be ticked again.
   put(lastRun, null)
   put(contextShown, [])
   put(contextNotes, [])
+  put(excluded, [])
+  put(files, [])
   if (isStyle(entry.style)) set(style, entry.style)
   set(tab, 'enhance')
   // Written in another project, or (where Orca cannot tell which project is open) in one that may
