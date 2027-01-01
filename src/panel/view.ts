@@ -384,6 +384,21 @@ export function matchingCapabilities(text: string, items: readonly ProjectCapabi
   return [...fits].sort((a, b) => rank(a) - rank(b)).slice(0, max)
 }
 
+/** A key press in one of the two boxes, as the browser reports it. `composing`: it belongs to an input method. */
+export type EnterPress = { key: string; shiftKey: boolean; ctrlKey: boolean; metaKey: boolean; repeat: boolean; composing: boolean }
+
+/**
+ * What Enter does in the prompt box and in the result box: enhance, send (Ctrl+Enter, ⌘ on a Mac), or
+ * null where the key stays the box's own (a new line). A held key repeats: `held` is a press that was
+ * answered already and does nothing more, or each repeat would enhance, or type the prompt again.
+ */
+export function enterKey(press: EnterPress, box: 'prompt' | 'result'): 'enhance' | 'send' | 'held' | null {
+  if (press.key !== 'Enter' || press.composing) return null
+  const send = press.ctrlKey || press.metaKey
+  if (box === 'result' ? !send : press.shiftKey) return null
+  return press.repeat ? 'held' : send ? 'send' : 'enhance'
+}
+
 /**
  * One-click mode pills shown under the composer: common styles plus Spec-Driven Development. A
  * chip with a `style` sets the style and nothing else; the chip with a `structureId` is the one

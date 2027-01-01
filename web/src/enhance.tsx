@@ -111,6 +111,7 @@ import {
   contextKind,
   currentModelValue,
   DISCLOSURES,
+  enterKey,
   filterCapabilities,
   isQuickModeActive,
   itemWhy,
@@ -158,6 +159,9 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { cn } from '@/lib/utils'
 import { attachFiles, filesOf, MAX_FILES, previews, uploadingNames } from './attach'
 import { Field, IconAction, megabytes, MoreBelow, Pick, useMoreBelow } from './common'
+
+/** A key press as `enterKey` asks for it (view.ts). */
+const pressOf = (event: KeyboardEvent) => ({ key: event.key, shiftKey: event.shiftKey, ctrlKey: event.ctrlKey, metaKey: event.metaKey, repeat: event.repeat, composing: event.nativeEvent.isComposing })
 
 /** Attached files: a thumbnail for images, an icon for the rest, each with its size and a remove button. */
 function Attachments() {
@@ -584,6 +588,11 @@ function Composer({ refresh }: { refresh: () => void }) {
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    const enter = enterKey(pressOf(event), 'prompt')
+    if (enter === 'held') {
+      event.preventDefault()
+      return
+    }
     // Ctrl+/ (or ⌘/ on macOS) opens the searchable Skills & Commands drawer directly.
     if (event.key === '/' && (event.ctrlKey || event.metaKey) && !event.shiftKey) {
       event.preventDefault()
@@ -623,9 +632,9 @@ function Composer({ refresh }: { refresh: () => void }) {
     // a Mac) sends the result once it is there and still the one for this text, so a prompt goes
     // from idea to terminal without the mouse, and never unread, unless the person turned on
     // "Send right after enhancing": then Ctrl+Enter enhances and sends in one go.
-    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+    if (enter) {
       event.preventDefault()
-      void (event.ctrlKey || event.metaKey ? enhanceOrSend() : enhanceNow())
+      void (enter === 'send' ? enhanceOrSend() : enhanceNow())
     }
   }
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
@@ -1057,10 +1066,9 @@ function ResultCard({ output }: { output: string }) {
         onChange={(event) => put(result, event.target.value)}
         onKeyDown={(event) => {
           // Ctrl+Enter (⌘ on a Mac) sends what is in the box, edits included.
-          if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
-            event.preventDefault()
-            void send(output)
-          }
+          const enter = enterKey(pressOf(event), 'result')
+          if (enter) event.preventDefault()
+          if (enter === 'send') void send(output)
         }}
         className="max-h-[60vh] text-[13px]"
       />
