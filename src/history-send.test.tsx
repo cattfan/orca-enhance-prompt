@@ -6,7 +6,7 @@ import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { changeUiLanguage, enhanceNow, enhanceOrSend, pickTarget, pressClearHistory, refreshTargets, removeEntry, reuse, runNoticeAction, send } from './panel/actions.ts'
 import { busy, chatOnly, chats, confirmClearHistory, contextShown, draft, filteredHistory, history, historyByProject, historyOpen, historyScope, lastRun, notice, put, result, resultFor, tab, target, targets, type Target } from './panel/state.ts'
 import { mountPanel } from './panel/testing.ts'
-import { targetLabel } from './panel/view.ts'
+import { enterKey, targetLabel, type EnterPress } from './panel/view.ts'
 import { msg, withMessage } from './messages.ts'
 import { PRESETS } from './presets.ts'
 import type { HistoryEntry } from './history.ts'
@@ -488,4 +488,24 @@ test('"Clear history" asks for a second press wherever it is: in the History tab
   assert.equal(read(confirmClearHistory), null)
   assert.deepEqual(view.errors, [])
   await view.unmount()
+})
+
+test('a held key presses Enter once: its repeats neither enhance nor send, in the prompt box and in the result box', () => {
+  const press = (more: Partial<EnterPress> = {}): EnterPress => ({ key: 'Enter', shiftKey: false, ctrlKey: false, metaKey: false, repeat: false, composing: false, ...more })
+  // The prompt box: Enter enhances, Ctrl+Enter (⌘ on a Mac) sends, Shift+Enter is a new line.
+  assert.equal(enterKey(press(), 'prompt'), 'enhance')
+  assert.equal(enterKey(press({ ctrlKey: true }), 'prompt'), 'send')
+  assert.equal(enterKey(press({ metaKey: true }), 'prompt'), 'send')
+  assert.equal(enterKey(press({ shiftKey: true }), 'prompt'), null)
+  // The result box: Enter is a new line, Ctrl+Enter sends.
+  assert.equal(enterKey(press(), 'result'), null)
+  assert.equal(enterKey(press({ ctrlKey: true }), 'result'), 'send')
+  // Held down: each repeat was another enhance or another send.
+  for (const keys of [{}, { ctrlKey: true }, { metaKey: true }]) assert.equal(enterKey(press({ ...keys, repeat: true }), 'prompt'), 'held')
+  for (const keys of [{ ctrlKey: true }, { metaKey: true }]) assert.equal(enterKey(press({ ...keys, repeat: true }), 'result'), 'held')
+  // New lines still repeat, and a key that picks a word of an input method is not ours.
+  assert.equal(enterKey(press({ shiftKey: true, repeat: true }), 'prompt'), null)
+  assert.equal(enterKey(press({ repeat: true }), 'result'), null)
+  for (const repeat of [false, true]) assert.equal(enterKey(press({ composing: true, repeat }), 'prompt'), null)
+  assert.equal(enterKey(press({ key: 'a', ctrlKey: true, repeat: true }), 'prompt'), null)
 })
