@@ -1237,6 +1237,7 @@ test('a second press, or Cancel, while the run waits for a file takes it back: t
     const { ends, done } = slow('shot.png')
     const running = enhanceNow()
     await stop()
+    assert.equal(read(runWaits), null, 'the run still waits')
     await running
     assert.deepEqual([read(runWaits), read(busy)], [null, null])
     ends[0].finish()

@@ -828,6 +828,7 @@ test('the one-step send waits for a file still being attached, and a second Ctrl
   let sending = enhanceOrSend()
   assert.ok(read(runWaits), 'nothing says the run waits')
   await enhanceOrSend()
+  assert.equal(read(runWaits), null, 'the run still waits')
   await sending
   assert.equal(read(busy), null)
   finish(shot)
