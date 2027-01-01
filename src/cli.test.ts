@@ -4,6 +4,7 @@ import { after } from 'node:test'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, assert, mockHost, mountWorker, test } from 'orca/testing'
+import type { LlmError } from './llm.ts'
 import { AGY_SETTINGS_FILE, agyResult, CLI_BINARIES, cliArgs, cliInput, NOT_THE_PROJECT, OTHER_AGENT_CLIS, runCli } from './cli.ts'
 import * as main from './worker.ts'
 
@@ -75,6 +76,40 @@ test("a CLI model is started in an empty temporary folder of its own, not in the
   assert.deepEqual(answer.files, [])
   // The run is over: its folder is gone.
   assert.ok(!existsSync(answer.cwd), answer.cwd + ' is still there')
+})
+
+test("Codex prints the whole prompt before its error: the error is what is told, and a usage limit moves on to the next model", async () => {
+  // As `codex exec` does: the prompt it was given on stderr, then what went wrong.
+  const codex = standIn('codex-limit', [
+    "let input = ''",
+    "process.stdin.on('data', (c) => (input += c))",
+    "process.stdin.on('end', () => {",
+    "  const said = process.argv.includes('gpt-down') ? 'ERROR: stream disconnected before completion' : \"ERROR: You've hit your usage limit. Try again in 3 hours.\"",
+    "  process.stderr.write('OpenAI Codex\\n--------\\nuser\\n' + input + '\\n' + said + '\\n', () => process.exit(1))",
+    '})'
+  ])
+  // Longer than what is kept of stderr, with words of a sign-in and of a limit in its last lines.
+  const user = `${'src/context/file.ts\n'.repeat(8000)}src/auth/login.ts\nsrc/rate-limit.ts`
+  const failure = (model: string) => runCli({ kind: 'codex', command: codex, model, customArgs: '' }, 'SYSTEM', user).then(() => assert.fail('it answered'), (error: LlmError) => error)
+  const limit = await failure('')
+  assert.equal(limit.message, "codex exited with 1: ERROR: You've hit your usage limit. Try again in 3 hours.")
+  assert.equal(limit.code, 'rate_limited')
+  // What the prompt says is no reason of Codex's: neither a sign-in nor a limit.
+  const down = await failure('gpt-down')
+  assert.equal(down.message, 'codex exited with 1: ERROR: stream disconnected before completion')
+  assert.equal(down.code, 'action_failed')
+
+  // The next model answers, also when only a limit or a network error may fall back.
+  const model = (id: string, extra: Record<string, unknown>) => ({ id, name: id, provider: 'cli', baseUrl: '', model: '', maxTokens: 2000, enabled: true, args: '', ...extra })
+  const host = mockHost({
+    storage: { models: { profiles: [model('codex', { preset: 'codex', command: codex }), model('next', { preset: 'custom-cli', command: node, args: script })] } },
+    settings: { fallbackOn: 'transient' },
+    results: { 'workspace.readContext': null, 'agents.list': { agents: [] } }
+  })
+  const worker = await mountWorker(main, { host })
+  const answer = await worker.request('prompt.enhance', { prompt: `${'a long request '.repeat(8000)}end`, level: 'off' })
+  assert.equal(answer.profileName, 'next')
+  await worker.deactivate()
 })
 
 test('runCli reports a sign-in failure and a missing binary', async () => {
