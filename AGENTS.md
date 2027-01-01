@@ -160,7 +160,8 @@ The test suite usually finishes in seconds, but some tests start real processes 
   name and may cut too much. Source code (the diff, a file's lines) goes through `redactCode`,
   which must leave code readable: only a value in a known credential format, a quoted literal
   given to a name that says it holds a secret, or the password of a connection string (the password
-  alone, and never a placeholder such as `${PASSWORD}`). A file's lines and the diff go through `redactFile`
+  alone, and never a placeholder such as `${PASSWORD}` or an SQL parameter such as `$1`; a shape a
+  password can have too, `@name` say, counts as one only in SQL). A file's lines and the diff go through `redactFile`
   and `redactDiff`, which add `redactSecrets` for a file that is not program code (`isConfigFile`:
   YAML, properties, INI, TOML, shell scripts, Dockerfiles, rc and env-example files), where a
   credential stands without quotes. Mask before cutting (a file's lines to width, a long
