@@ -22,6 +22,23 @@ const stripQuotes = (value: string): string => {
   return trimmed
 }
 
+/** The entries of a list written in one line: cut at the commas outside braces, so `a/*.{ts,tsx}, b/**` is two. */
+function splitList(text: string): string[] {
+  const entries = ['']
+  let depth = 0
+  for (const char of text) {
+    if (char === ',' && depth === 0) {
+      entries.push('')
+      continue
+    }
+    if (char === '{') depth++
+    else if (char === '}' && depth > 0) depth--
+    entries[entries.length - 1] += char
+  }
+  // A brace that never closes is no group.
+  return depth > 0 ? text.split(',') : entries
+}
+
 /**
  * Lightweight YAML frontmatter parser for SKILL.md, `.claude/rules/*.md`, `.cursor/rules/*.mdc`
  * and `.claude/agents/*.md`. Handles single-line strings, folded/literal blocks and string lists.
@@ -60,22 +77,18 @@ export function parseFrontmatter(rawText: string): Frontmatter {
 
     // Inline list: `paths: ["src/**/*.ts", "web/**"]`
     if (rest.startsWith('[') && rest.endsWith(']')) {
-      const items = rest
-        .slice(1, -1)
-        .split(',')
-        .map(stripQuotes)
-        .filter(Boolean)
+      const items = splitList(rest.slice(1, -1)).map(stripQuotes).filter(Boolean)
       lists[key] = items
       if (items.length > 0) fields[key] = items.join(', ')
       i++
       continue
     }
 
-    // Empty value followed by block list (`- item`) or indented continuation
+    // Empty value followed by block list (`- item`, indented or not) or indented continuation
     if (!rest) {
       const items: string[] = []
       i++
-      while (i < lines.length && (/^[ \t]+/.test(lines[i]) || lines[i].trim() === '')) {
+      while (i < lines.length && (/^(?:[ \t]+|- )/.test(lines[i]) || lines[i].trim() === '')) {
         const trimmed = lines[i].trim()
         if (trimmed.startsWith('- ')) items.push(stripQuotes(trimmed.slice(2)))
         i++
@@ -142,7 +155,7 @@ function ruleGlobs(fm: Frontmatter): string[] {
     if (fm.lists[key]?.length) {
       raw.push(...fm.lists[key])
     } else if (fm.fields[key]) {
-      raw.push(...fm.fields[key].split(',').map((entry) => entry.trim()).filter(Boolean))
+      raw.push(...splitList(fm.fields[key]).map((entry) => entry.trim()).filter(Boolean))
     }
   }
   return raw
