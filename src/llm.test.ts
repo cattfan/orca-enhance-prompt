@@ -232,6 +232,35 @@ test('a redirect within the same address is followed with the request as it was,
   }
 })
 
+test('a redirect from http to https on the same host is followed; to another host, or back to http, it is not', async () => {
+  const config: LlmConfig = { provider: 'openai', baseUrl: 'http://192.168.1.50:8080/v1', model: 'm', apiKey: 'crafted-key', maxTokens: 100 }
+  const redirecting = (to: string) => {
+    const sent: string[] = []
+    globalThis.fetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
+      sent.push(`${String(url)} ${new Headers(init?.headers).get('authorization')}`)
+      if (sent.length === 1) return new Response(null, { status: 308, headers: { location: to } })
+      return new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }), { status: 200 })
+    }) as typeof fetch
+    return sent
+  }
+  // That host got the request and the key already, in the clear.
+  for (const to of ['https://192.168.1.50/v1/chat/completions', 'https://192.168.1.50:8443/v1/chat/completions']) {
+    const sent = redirecting(to)
+    assert.equal(await complete(config, 's', 'u'), 'ok', to)
+    assert.equal(sent[1], `${to} Bearer crafted-key`)
+  }
+  for (const [baseUrl, to] of [
+    [config.baseUrl, 'https://192.168.1.51/v1/chat/completions'],
+    [config.baseUrl, 'http://192.168.1.50:9090/v1/chat/completions'],
+    ['https://192.168.1.50/v1', 'http://192.168.1.50/v1/chat/completions'],
+    ['https://192.168.1.50/v1', 'https://192.168.1.50:8443/v1/chat/completions']
+  ]) {
+    const sent = redirecting(to)
+    await assert.rejects(complete({ ...config, baseUrl }, 's', 'u'), /redirects to another address/)
+    assert.equal(sent.length, 1, to)
+  }
+})
+
 test('a cut-off answer falls back to the next model, and only the whole prompt is kept', async () => {
   answering((url) =>
     url.includes('groq') ? { choices: [{ finish_reason: 'stop', message: { content: 'Fix the login page.' } }] } : { choices: [{ finish_reason: 'length', message: { content: 'Fix the lo' } }] }
