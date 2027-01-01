@@ -21,7 +21,7 @@ Orca approves a plugin's access as a whole: it shows everything the plugin may d
 | Open files in Orca | No open button on files in the context list |
 | Save history | Nothing is added to History |
 | Use API keys from environment variables | Only keys you saved in the Models tab |
-| Fetch model lists online | No `GET /models`; CLI lists still come from your machine: Claude Code is not started and its program file is read for the models it names, Codex is asked only for the list shipped with it (`codex debug models --bundled`, never the list it refreshes online), and Gemini CLI is not started |
+| Fetch model lists online | No `GET /models`; CLI lists still come from your machine: Claude Code is not started and its program file is read for the models it names (where it names none, the short names such as `opus` are offered), Codex is asked only for the list shipped with it (`codex debug models --bundled`, never the list it refreshes online), and Gemini CLI is not started |
 
 ### What each switch risks
 

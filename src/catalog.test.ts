@@ -110,13 +110,33 @@ test('Claude Code that does not answer: what its program file names stands in, i
   }
 })
 
-test('Claude Code list: with nothing to show it says why, and offers no made-up names', async () => {
+test('Claude Code list: a program file that names no model (npm\'s claude.cmd) leaves the short names, and they are not kept', async () => {
   const claude = await standInClaude('')
+  const names = ['opus', 'sonnet', 'haiku', 'fable']
   try {
-    const silent = await claudeCatalog(claude.program)
-    assert.deepEqual([silent.models, silent.error, silent.errorText?.code], [[], 'Claude Code did not give its model list', 'error.list_unreadable'])
-    const off = await claudeCatalog(claude.program, false)
-    assert.deepEqual([off.models, off.errorText?.code, claude.runs()], [[], 'error.lists_off', 1])
+    await withClaudeSettings(claude.dir, {}, async () => {
+      // Not asked: online model lists are off. That is the person's choice, not an error.
+      const off = await claudeCatalog(claude.program, false)
+      assert.deepEqual([off.models, off.error, claude.runs()], [names.map((id) => ({ id, label: id })), undefined, 0])
+      // Asked, and no answer: the names again, and that it gave no list.
+      const silent = await claudeCatalog(claude.program)
+      assert.deepEqual([silent.models.map((model) => model.id), silent.error, silent.errorText?.code], [names, 'Claude Code did not give its model list', 'error.list_unreadable'])
+
+      // With the switch on again, its own list is there at once: the names were not kept for the day.
+      claude.answers(initialized(ROWS))
+      const storage: Record<string, unknown> = {}
+      for (const [allowOnlineModelLists, count] of [[false, 4], [true, 3]] as const) {
+        const host = mockHost({ settings: { allowOnlineModelLists }, storage: { ...storage } as never })
+        const worker = await mountWorker(main, { host })
+        assert.equal((await worker.request('models.catalog', { preset: 'claude-code', command: claude.program })).models.length, count)
+        Object.assign(storage, host.data().storage)
+        await worker.deactivate()
+      }
+    })
+    // The person's own model is marked, and "availableModels" holds for the names as well.
+    await withClaudeSettings(claude.dir, { model: 'haiku', availableModels: ['haiku', 'sonnet'] }, async () =>
+      assert.deepEqual((await claudeCatalog(claude.program, false)).models, [{ id: 'sonnet', label: 'sonnet' }, { id: 'haiku', label: 'haiku', isDefault: true }])
+    )
     assert.equal((await claudeCatalog('C:/nope/claude.exe')).errorText?.code, 'error.list_cli_missing')
   } finally {
     claude.remove()

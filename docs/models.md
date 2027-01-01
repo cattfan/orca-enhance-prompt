@@ -60,7 +60,7 @@ You don't type model ids. The **Model** field lists what each source offers toda
 | Antigravity CLI, OMP | No list yet: **CLI default** runs the CLI's own default model, or type an id (`agy models` and OMP's `--model` names). |
 | API presets | The provider's `GET /models` (Anthropic: `/v1/models`), newest first. |
 
-With **Fetch model lists online** off (gear icon → Privacy) nothing is asked over the network: an API preset lists nothing, Claude Code is not started, and its list is the models its program file names, Codex is asked for the list shipped with it (`codex debug models --bundled`), and Gemini CLI is not started (known models). A Codex too old to know `--bundled` is not asked the other way: its list is then **CLI default** and the model in your `config.toml`.
+With **Fetch model lists online** off (gear icon → Privacy) nothing is asked over the network: an API preset lists nothing, Claude Code is not started, and its list is the models its program file names (or, where that file names none, as with Claude Code installed through npm on Windows, the short names `opus`, `sonnet`, `haiku` and `fable`), Codex is asked for the list shipped with it (`codex debug models --bundled`), and Gemini CLI is not started (known models). A Codex too old to know `--bundled` is not asked the other way: its list is then **CLI default** and the model in your `config.toml`.
 
 Lists are cached for a day. Click **Refresh model list** (↻) next to the field to fetch them now. **Other (type the id)…** takes any id that is not listed. On each card, the model menu switches models in place.
 
