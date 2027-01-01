@@ -2,7 +2,7 @@
 // it is being written, or after, never puts it in front of another project's agent.
 import { read, set } from 'orca'
 import { assert, mockHost, test, type MockRequests, type TestPanel } from 'orca/testing'
-import { attach, cancel, copyContext, enhanceNow, enhanceOrSend, pickWorkspace, previewContext, refreshTargets, send, toggleItem } from './panel/actions.ts'
+import { attach, cancel, clearResult, copyContext, enhanceNow, enhanceOrSend, pickWorkspace, previewContext, refreshTargets, runNoticeAction, send, toggleItem } from './panel/actions.ts'
 import { busy, contextShown, draft, excluded, files, lastRun, notice, parked, put, result, run, target, targets, workspaceChoices, workspaceKey, type AttachedFile } from './panel/state.ts'
 import { mountPanel } from './panel/testing.ts'
 import { PRESETS, type ProfileView } from './presets.ts'
@@ -796,6 +796,26 @@ test('a project Orca cannot tell apart gets its file also when the upload ends a
   shot.finish()
   await attaching
   assert.deepEqual(read(files), [shot.file], 'the file is not in the project in view')
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('Undo works after going to another project and back, and brings nothing into the other one', async () => {
+  const w = twoProjects()
+  const view = await mountPanel(w.host)
+  put(draft, 'task for A')
+  put(result, 'edited by hand')
+  clearResult()
+  const undo = read(notice)?.action
+  await w.focus(B)
+  put(draft, 'task for B')
+  // The notice stays on screen for a few seconds, whichever project is in view.
+  await runNoticeAction(undo!.run)
+  assert.deepEqual([read(draft), read(result)], ['task for B', ''])
+  assert.deepEqual(read(notice), { tone: 'warning', text: 'That text belongs to app-a: go back to that project, then press Undo.', action: undo })
+  await w.focus(A)
+  await runNoticeAction(undo!.run)
+  assert.deepEqual([read(draft), read(result)], ['task for A', 'edited by hand'], 'what Undo held is gone')
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })
