@@ -381,6 +381,9 @@ test('a file newly listed under "Always include files" is in the very next read,
     assert.ok(!labels(await staticParts(root, [], false, false)).includes('docs/plan.md'))
     // What auto-enhance takes is that last read, not one made with the list as it was.
     assert.ok(!labels(cachedStatic(root)).includes('docs/plan.md'))
+    // And it asks for the list as it is now: a read made with another one is no answer.
+    assert.notEqual(cachedStatic(root, '', []), null)
+    assert.equal(cachedStatic(root, '', ['docs/plan.md']), null)
     // With nothing changed, the project is not read again.
     const parts = await staticParts(root, [], false, false)
     assert.equal(await staticParts(root, [], false, false), parts)

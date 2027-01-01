@@ -1668,3 +1668,19 @@ test('auto-enhance reads a project by itself with the same "Exclude patterns": w
   assert.ok(!held.includes('secret rules') && !held.includes('secret command description'), 'auto-enhance sent what a pattern names')
   assert.ok(held.includes('MARK-KEPT-RULES'), 'the rest of the project is not in what auto-enhance sent')
 })
+
+test('auto-enhance sends nothing of a file taken off "Always include files", also right after the change', async () => {
+  const root = projectWithCommand('privacy-hook-list-')
+  writeFileSync(join(root, 'NOTES.md'), 'MARK-LISTED-FILE\n')
+  const bodies = capture('rewritten')
+  for (const [extraContextFiles, sent] of [['NOTES.md', true], ['', false]] as const) {
+    const worker = await mountWorker(main, { host: hostOfProject({ autoEnhanceMode: 'ai', allowGit: false, extraContextFiles }, root) })
+    // The panel's run reads the project with the list as it is; the prompt after the change comes before the next run.
+    if (sent) await worker.request('prompt.enhance', { prompt: 'write the release notes', level: 'standard' })
+    await worker.hooks.fire('agent.prompt.before', hookPrompt('write the release notes please'))
+    assert.equal(textIn(bodies.at(-1)).includes('MARK-LISTED-FILE'), sent, `the list is "${extraContextFiles}"`)
+    await worker.deactivate()
+    await forgetTerminals()
+  }
+  assert.equal(bodies.length, 3)
+})

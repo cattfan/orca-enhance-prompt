@@ -659,11 +659,11 @@ export async function hookPlace(orca: OrcaWorkerApi, terminalId: string): Promis
   }
 }
 
-function hookContext(place: HookPlace | null, allowProjectFiles: boolean, excludePatterns: string): ContextItem[] {
+function hookContext(place: HookPlace | null, { privacy, excludePatterns, extraContextFiles }: Settings): ContextItem[] {
   if (!place) return []
   const items: ContextItem[] = [{ id: 'workspace', kind: 'workspace', label: 'Workspace', content: place.label, chars: place.label.length }]
-  if (!allowProjectFiles) return items
-  const cached = place.workspace && isLocalWorkspace(place.workspace) ? cachedStatic(place.workspace.path, excludePatterns) : null
+  if (!privacy.allowProjectFiles) return items
+  const cached = place.workspace && isLocalWorkspace(place.workspace) ? cachedStatic(place.workspace.path, excludePatterns, extraContextFiles) : null
   if (cached) items.push(...cached.items.filter((entry) => entry.kind !== 'tree'))
   return items
 }
@@ -1526,7 +1526,7 @@ function registerAutoEnhance(orca: OrcaWorkerApi): void {
       const place = await hookPlace(orca, event.terminalId)
       // A project that is not in focus has not been read yet: read it now, for the next prompt that
       // goes there (this one has 2 s and goes with the workspace's name alone).
-      if (settings.autoEnhanceContext && settings.privacy.allowProjectFiles && place?.workspace && isLocalWorkspace(place.workspace) && !cachedStatic(place.workspace.path, settings.excludePatterns)) {
+      if (settings.autoEnhanceContext && settings.privacy.allowProjectFiles && place?.workspace && isLocalWorkspace(place.workspace) && !cachedStatic(place.workspace.path, settings.excludePatterns, settings.extraContextFiles)) {
         const root = place.workspace.path
         // Once per project at a time: several tasks sent to one project start one read, not one each.
         let reading = warming.get(root)
@@ -1541,16 +1541,16 @@ function registerAutoEnhance(orca: OrcaWorkerApi): void {
         // most, and goes out as it came when the project is not read by then.
         if (MAY_BE_COMMAND.test(prompt) && !splitLeadCommand(prompt)) {
           await atMost(reading, HOOK_READ_WAIT_MS)
-          if (!cachedStatic(root, settings.excludePatterns)) {
+          if (!cachedStatic(root, settings.excludePatterns, settings.extraContextFiles)) {
             orca.log('auto-enhance skipped: the project was not read in time to tell whether the prompt begins with one of its commands')
             noteHook(orca, { outcome: 'skipped', agent: event.agent, reason: msg('hook.may_be_command') })
             return
           }
         }
       }
-      const items = settings.autoEnhanceContext ? hookContext(place, settings.privacy.allowProjectFiles, settings.excludePatterns) : []
+      const items = settings.autoEnhanceContext ? hookContext(place, settings) : []
       const rules = rulesFor(parseRulesConfig(await orca.storage.get(RULES_KEY).catch(() => null)), place?.where ?? { workspace: null, project: null })
-      const cached = settings.autoEnhanceContext && settings.privacy.allowProjectFiles && place?.workspace && isLocalWorkspace(place.workspace) ? cachedStatic(place.workspace.path, settings.excludePatterns) : null
+      const cached = settings.autoEnhanceContext && settings.privacy.allowProjectFiles && place?.workspace && isLocalWorkspace(place.workspace) ? cachedStatic(place.workspace.path, settings.excludePatterns, settings.extraContextFiles) : null
       // Which first word is a command, the project's list says when it was read; with no list
       // only a name under a namespace is one (`splitLeadCommand`).
       const lead = splitLeadCommand(prompt, cached?.capabilities.map((cap) => cap.trigger), cached !== null)

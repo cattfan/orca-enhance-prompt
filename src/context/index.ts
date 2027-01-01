@@ -317,12 +317,14 @@ const STATIC_TTL_MS = 90_000
  * ("Run git" on or off, the "Exclude patterns" of the read): the one read last is the answer, so an
  * old read from before a switch was turned never stands in front of the one made since. With
  * `excludePatterns` given, only a read made with those very patterns is an answer: what they name
- * now is in nothing that is handed out.
+ * now is in nothing that is handed out. So it is with `extraFiles` ("Always include files"): a
+ * file taken off the list is in no answer.
  */
-export function cachedStatic(root: string, excludePatterns?: string): StaticParts | null {
+export function cachedStatic(root: string, excludePatterns?: string, extraFiles?: readonly string[]): StaticParts | null {
   let hit: StaticParts | null = null
   for (const entry of staticCache.get(root) ?? []) {
     if (excludePatterns !== undefined && entry.readWith.patterns !== excludePatterns) continue
+    if (extraFiles !== undefined && entry.readWith.always !== extraFiles.join('\n')) continue
     if (!hit || entry.at > hit.at) hit = entry
   }
   return hit && Date.now() - hit.at < STATIC_TTL_MS * 4 ? hit : null
