@@ -88,7 +88,7 @@ export const historyShown = atom(HISTORY_PAGE)
 export const confirmClearHistory = atom<'history' | 'settings' | null>(null)
 export const form = atom<Form | null>('form', null)
 export const detected = atom<{ preset: string; label: string; path: string; added: boolean }[]>([])
-export type Catalog = { models: { id: string; label: string; description?: string; isDefault?: boolean }[]; source: string; fetchedAt: number; error?: string; errorText?: Message }
+export type Catalog = { models: { id: string; label: string; description?: string; isDefault?: boolean; alias?: string }[]; source: string; fetchedAt: number; error?: string; errorText?: Message }
 /** Model lists by profile id, or 'form' for the add/edit form. */
 export const catalogs = atom<Record<string, Catalog>>({})
 export const catalogLoading = atom<Record<string, boolean>>({})

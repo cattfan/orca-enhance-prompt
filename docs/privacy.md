@@ -21,7 +21,7 @@ Orca approves a plugin's access as a whole: it shows everything the plugin may d
 | Open files in Orca | No open button on files in the context list |
 | Save history | Nothing is added to History |
 | Use API keys from environment variables | Only keys you saved in the Models tab |
-| Fetch model lists online | No `GET /models` or schema download; CLI lists still come from your machine: Codex is asked only for the list shipped with it (`codex debug models --bundled`, never the list it refreshes online), and Gemini CLI is not started |
+| Fetch model lists online | No `GET /models`; CLI lists still come from your machine: Claude Code is not started and its program file is read for the models it names, Codex is asked only for the list shipped with it (`codex debug models --bundled`, never the list it refreshes online), and Gemini CLI is not started |
 
 ### What each switch risks
 
@@ -42,7 +42,7 @@ The panel says this under every switch (**Risk and when to use it**). In short:
 | Open files in Orca | An editor tab opens; nothing is read or changed. | You check what was read. |
 | Save history | Prompts, enhanced prompts, drafts and results are kept as plain text on this machine. | You reuse prompts. Off on a shared machine. |
 | Use API keys from environment variables | The key goes to that provider, and its account pays. | Your keys already live in the environment. |
-| Fetch model lists online | Requests go to your API providers and to schemastore.org, with no prompt and no project data. Codex and Gemini CLI, asked for their lists, may refresh them from their own service with your sign-in. | You want new models without updating the plugin. |
+| Fetch model lists online | Requests go to your API providers, with no prompt and no project data. Claude Code, Codex and Gemini CLI, asked for their lists, may refresh them from their own service with your sign-in. | You want new models without updating the plugin. |
 
 ### Switches that ask to confirm
 
@@ -66,7 +66,7 @@ The same section shows what is stored and has **Clear history**, **Clear model l
 - With fallback on, a failed request is retried on your next model.
 - At the Max level one more request is made before the prompt is written: your prompt and a list of the project's file paths (36,000 characters at most; the paths, not what is in the files) go to a model that picks the files to quote and names what else to search your project for (that search runs on your machine). That is the model the run itself uses (the one in the **Model** menu, then the next ones while fallback is on), or the **File picker model** when you set one in the Models tab (it is asked first, the others after it while fallback is on). On the progress card the step **AI picking files** names the model that is asked. Untick **Repository tree** in the context list and this request is not made: the file names go to no model, the files quoted are those the search found, and the step shows as skipped.
 - Files you attach: images go with it to models that read images (Anthropic, and the OpenAI, OpenRouter and Gemini presets; Codex CLI with `-i`). Other models get only their paths. Text files join the context (of a long one, the beginning and the end: 20,000 characters in all) unless you untick them in the context list. The text is masked before it is cut and sent: source code and markup, told by the file's ending (`.ts`, `.py`, `.css`, `.html`, `.md` and the like), the way the lines of your source files are (a shell script by the names of its values as well), and any other text (a log, a configuration, a file with no ending) the way terminal output is; both are described under [What is read on your machine](#what-is-read-on-your-machine). A picture is sent as it is. Only files you attached in the panel are read this way. The enhanced prompt lists the paths so your agent can open the files.
-- Model lists are fetched from the same providers (`GET /models`), from the CLIs themselves, and, for Claude Code aliases, from the public [Claude Code settings schema](https://www.schemastore.org/claude-code-settings.json). Nothing about you or your project is sent with these. A saved API key goes only to the address it was saved for: while you edit a model and type another address or pick another provider, that list is asked with the key typed in the form, or with that provider's environment key at the provider's own address.
+- Model lists are fetched from the same providers (`GET /models`) and from the CLIs themselves. Claude Code is started for its list with no message, so no model is called; its answer also names the signed-in account, which the plugin does not read or keep. Nothing about you or your project is sent with these. A saved API key goes only to the address it was saved for: while you edit a model and type another address or pick another provider, that list is asked with the key typed in the form, or with that provider's environment key at the provider's own address.
 
 ## What is read on your machine
 

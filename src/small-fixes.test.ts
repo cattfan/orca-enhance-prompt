@@ -1,11 +1,10 @@
-// Small fixes: non-JSON answers, `claude --help` memo, unticked context not read, git hardening, presets.
+// Small fixes: non-JSON answers, unticked context not read, git hardening, presets.
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after } from 'node:test'
 import { afterEach, assert, mockHost, mountWorker, test } from 'orca/testing'
-import { claudeCatalog } from './catalog.ts'
 import { gitStatus } from './context/git.ts'
 import { complete, LlmError } from './llm.ts'
 import { presetById } from './presets.ts'
@@ -64,27 +63,6 @@ test('with fallback on transient errors only, an HTML answer moves on to the nex
   assert.equal(answer.enhanced, 'from groq')
   assert.match(answer.attempts[0].error ?? '', /did not answer with JSON/)
   await worker.deactivate()
-})
-
-test('`claude --help` that fails once is asked again next time', async () => {
-  const dir = tempDir('fake-claude-')
-  const script = join(dir, 'help.mjs').replace(/\\/g, '/')
-  const flag = join(dir, 'ran-once').replace(/\\/g, '/')
-  writeFileSync(
-    script,
-    `import { existsSync, writeFileSync } from 'node:fs'
-if (!existsSync(${JSON.stringify(flag)})) { writeFileSync(${JSON.stringify(flag)}, '1'); process.exit(1) }
-process.stdout.write("Options:\\n  --model <model>  Model for the session. Provide an alias such as 'zetamodel' or 'sonnet'.\\n")
-`
-  )
-  const command = join(dir, process.platform === 'win32' ? 'claude.cmd' : 'claude')
-  writeFileSync(command, process.platform === 'win32' ? `@"${process.execPath}" "${script}" %*\r\n` : `#!/bin/sh\n"${process.execPath}" "${script}" "$@"\n`, { mode: 0o755 })
-  const first = await claudeCatalog(command, false)
-  assert.ok(!first.models.some((model) => model.id === 'zetamodel'))
-  assert.ok(!first.source.includes('claude --help'))
-  const second = await claudeCatalog(command, false)
-  assert.ok(second.models.some((model) => model.id === 'zetamodel'), second.models.map((model) => model.id).join(','))
-  assert.match(second.source, /claude --help/)
 })
 
 test('an unticked terminal output is not read at all', async () => {

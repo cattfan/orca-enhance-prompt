@@ -54,6 +54,8 @@ export const MESSAGES = {
   'error.open_off': 'Opening files in Orca is off in Settings.',
   // Shown inside "Could not load the list (…)": no capital, no full stop.
   'error.lists_off': 'online model lists are off in Settings',
+  'error.list_cli_missing': '{name} was not found',
+  'error.list_unreadable': '{name} did not give its model list',
   'error.key_not_saved': 'Orca could not store the API key: this machine has no key store for it. Use a key from an environment variable, or a subscription CLI.',
   'error.agent_blocked': '{name} is waiting for an answer from you, and what is typed now could be taken as that answer.',
   // Why auto-enhance let a prompt through unchanged (the Settings section shows the last one).

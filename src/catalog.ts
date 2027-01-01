@@ -1,22 +1,26 @@
 // Model catalogs that keep themselves current:
-//   Claude Code  aliases from `claude --help` and the Claude Code settings schema (schemastore.org),
-//                which always point at the newest model; restricted by your `availableModels`.
+//   Claude Code  its own answer to `initialize`, the list its /model menu shows; with online model
+//                lists off, what its program file names. Restricted by your `availableModels`.
 //   Codex CLI    `codex debug models`: the catalog Codex itself shows (visibility "list"); with
 //                online model lists off, `--bundled`: the one shipped with the program.
 //   Gemini CLI   `gemini models list --output-format json` (Gemini CLI 0.67 and later), else known
 //                models; plus the one in ~/.gemini/settings.json.
 //   APIs         GET /models (OpenAI-compatible) or /v1/models (Anthropic) with the profile's key.
 import { open, readFile, stat } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CLI_BINARIES, readCommand, resolveBinary } from './cli.ts'
+import { CLI_BINARIES, isModelToken, readCommand, resolveBinary } from './cli.ts'
 import { endpointUrl } from './llm.ts'
-import type { Message } from './messages.ts'
+import { english, msg, type Message } from './messages.ts'
 import type { Provider } from './presets.ts'
 
-export type CatalogModel = { id: string; label: string; description?: string; isDefault?: boolean }
-/** `errorText`: the same as `error` as a message, when the reason is the plugin's own (the panel shows it in its language). */
-export type Catalog = { models: CatalogModel[]; source: string; fetchedAt: number; error?: string; errorText?: Message }
+/** `alias`: the CLI's short name for this model ("haiku"), which a profile may have saved in place of the id. */
+export type CatalogModel = { id: string; label: string; description?: string; isDefault?: boolean; alias?: string }
+/**
+ * `errorText`: the same as `error` as a message, when the reason is the plugin's own (the panel shows it in its language).
+ * `standIn`: the CLI gave no list and this is what could be read without it, so it is not kept for the day.
+ */
+export type Catalog = { models: CatalogModel[]; source: string; fetchedAt: number; error?: string; errorText?: Message; standIn?: boolean }
 
 /** A cached catalog from storage, or null when it is missing or malformed. */
 export function parseCatalog(value: unknown): Catalog | null {
@@ -32,24 +36,12 @@ export function parseCatalog(value: unknown): Catalog | null {
       id: model.id,
       label: typeof model.label === 'string' ? model.label : model.id,
       ...(typeof model.description === 'string' ? { description: model.description } : {}),
-      ...(model.isDefault === true ? { isDefault: true } : {})
+      ...(model.isDefault === true ? { isDefault: true } : {}),
+      ...(typeof model.alias === 'string' ? { alias: model.alias } : {})
     })
   }
   return { models, source: typeof raw.source === 'string' ? raw.source : 'cache', fetchedAt: raw.fetchedAt }
 }
-
-const CLAUDE_SCHEMA_URL = 'https://www.schemastore.org/claude-code-settings.json'
-
-/** What each Claude Code alias means; unknown aliases still show up, with a generic label. */
-const CLAUDE_ALIAS_INFO: Record<string, string> = {
-  default: 'Account default',
-  opus: 'Opus, newest',
-  sonnet: 'Sonnet, newest',
-  haiku: 'Haiku, newest (fastest)',
-  fable: 'Fable, newest',
-  opusplan: 'Opus plans, Sonnet writes'
-}
-const NOT_ALIASES = new Set(['model', 'models', 'alias', 'none', 'null', 'true', 'false', 'auto', 'string'])
 
 async function readJson(path: string): Promise<Record<string, unknown> | null> {
   try {
@@ -57,19 +49,6 @@ async function readJson(path: string): Promise<Record<string, unknown> | null> {
   } catch {
     return null
   }
-}
-
-/** Single-word quoted aliases near the word "alias", e.g. `'fable', 'opus', or 'sonnet'`. */
-export function aliasesFromText(text: string): string[] {
-  const found = new Set<string>()
-  // Look just after each "alias": "e.g." and version numbers make sentence splitting unreliable.
-  for (const hit of text.matchAll(/alias/gi)) {
-    const window = text.slice(hit.index, hit.index + 160)
-    for (const match of window.matchAll(/["'\u2018\u201c]([a-z][a-z0-9-]{2,20})["'\u2019\u201d]/g)) {
-      if (!NOT_ALIASES.has(match[1])) found.add(match[1])
-    }
-  }
-  return [...found]
 }
 
 async function fetchJson(url: string, init: RequestInit, timeoutMs = 8000): Promise<unknown> {
@@ -88,7 +67,8 @@ async function fetchJson(url: string, init: RequestInit, timeoutMs = 8000): Prom
  * The model table built into the installed Claude Code: entries such as
  * {id:"claude-fable-5-1",name:"Fable 5.1",short_name:"Fable",description:"…",section:"main"}, the same
  * list its /model menu shows. Read straight from the program file (a native binary or cli.js), in
- * chunks, so it always matches the version you have. "main" models first, then older ("overflow").
+ * chunks. "main" models first, then older ("overflow"). Used only when Claude Code itself is not
+ * asked (`parseClaudeModels`): a compiled one (seen with 2.1.358) holds no such table.
  */
 export function parseClaudeModelTable(text: string): ClaudeModel[] {
   const found = new Map<string, ClaudeModel>()
@@ -107,9 +87,10 @@ type ClaudeModel = { id: string; name: string; description?: string; main: boole
 /**
  * Claude Code knows a new model before its /model menu table lists it: the provider id table
  * (`anthropic.claude-fable-5-2`, `us.anthropic.claude-fable-5-2`…) gets it first. These ids, one
- * family and version each (no dated or `-v1` ids, no restricted Mythos), named like the menu.
+ * family and version each (no dated or `-v1` ids, no restricted Mythos), named like the menu. A
+ * compiled program has its texts one after the other with nothing between them, so a letter may follow.
  */
-const PROVIDER_ID = /anthropic\.(claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d))?)(?![a-z0-9@-]|-v\d)/g
+const PROVIDER_ID = /anthropic\.(claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d))?)(?![0-9@-])/g
 export function parseProviderIds(text: string): { id: string; family: string; version: number; name: string }[] {
   const found = new Map<string, { id: string; family: string; version: number; name: string }>()
   for (const match of text.matchAll(PROVIDER_ID)) {
@@ -121,15 +102,16 @@ export function parseProviderIds(text: string): { id: string; family: string; ve
   return [...found.values()]
 }
 
-/** The menu table's version of a model id (claude-fable-5-1 is 5.1), for comparing with provider ids. */
+/** The menu table's version of a model id (claude-fable-5-1 is 5.1, with a date after it or not), for comparing with provider ids. */
 const menuVersion = (id: string) => {
-  const match = /^claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d))?$/.exec(id)
+  const match = /^claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d))?(?:-\d{8})?$/.exec(id)
   return match ? { family: match[1], version: Number(match[2]) + (match[3] ? Number(match[3]) / 10 : 0) } : null
 }
 
 /**
  * Models newer than every model of their family in the menu table: Claude Code accepts them already
  * (the `fable` alias points at Fable 5.2 while the menu still ends at 5.1), so they come first.
+ * With no menu table to compare with, all of them.
  */
 export function newerThanMenu(menu: readonly ClaudeModel[], provider: ReturnType<typeof parseProviderIds>): ClaudeModel[] {
   const best = new Map<string, number>()
@@ -138,9 +120,9 @@ export function newerThanMenu(menu: readonly ClaudeModel[], provider: ReturnType
     if (parsed) best.set(parsed.family, Math.max(best.get(parsed.family) ?? 0, parsed.version))
   }
   return provider
-    .filter((entry) => best.has(entry.family) && entry.version > (best.get(entry.family) ?? 0))
+    .filter((entry) => menu.length === 0 || (best.has(entry.family) && entry.version > (best.get(entry.family) ?? 0)))
     .sort((a, b) => b.version - a.version)
-    .map((entry) => ({ id: entry.id, name: entry.name, description: 'Newest', main: true }))
+    .map((entry) => ({ id: entry.id, name: entry.name, main: true }))
 }
 
 /** Keeps the richest entry per id: a description beats none, "main" beats "overflow". */
@@ -210,21 +192,74 @@ async function scanModelTable(binary: string, fileSize: number): Promise<ClaudeM
   }
 }
 
-/** Aliases named in `claude --help`, remembered for the same program file (starting it takes time). */
-let helpMemo: { signature: string; aliases: string[] | null } | null = null
+/**
+ * How Claude Code is asked for its models: the `initialize` request of its stream-json input, the
+ * one behind `supportedModels()` in Anthropic's Agent SDK. No message follows it, so no model is
+ * called and the run ends with its stdin. Started as a run is (`cliArgs`: tools off, none of the
+ * person's settings, hooks or MCP servers, no session saved).
+ */
+const CLAUDE_LIST_ARGS = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--tools', '', '--no-session-persistence', '--setting-sources', '', '--strict-mcp-config']
+const CLAUDE_LIST_REQUEST = `${JSON.stringify({ type: 'control_request', request_id: 'models', request: { subtype: 'initialize' } })}\n`
 
-async function claudeHelpAliases(binary: string): Promise<string[] | null> {
-  const info = await stat(binary).catch(() => null)
-  const signature = info ? `${binary}:${info.size}:${info.mtimeMs}` : binary
-  if (helpMemo?.signature === signature) return helpMemo.aliases
-  const help = await readCommand(binary, ['--help'], 10_000)
-  // A failed or timed-out run is not remembered: the next list asks again.
-  if (help === null) return null
-  const at = help.indexOf('--model')
-  const aliases = at >= 0 ? aliasesFromText(help.slice(at, at + 400).replace(/\s+/g, ' ')) : null
-  helpMemo = { signature, aliases }
-  return aliases
+/**
+ * The models in Claude Code's answer to `initialize`, each by the id of the version it runs: the
+ * menu's `opus` row is "Opus 5.6", claude-opus-5-6, with `opus` as its alias. "Default" is another
+ * row's model as a rule; where it is not, it is listed by its own name. Only `models` is read: the
+ * answer also names the signed-in account. Null when there is no such list (an older Claude Code
+ * answers without ids). Exported for tests.
+ */
+export function parseClaudeModels(out: string): CatalogModel[] | null {
+  for (const line of out.split('\n')) {
+    if (!line.includes('"control_response"')) continue
+    let rows: unknown
+    try {
+      rows = (JSON.parse(line) as { response?: { response?: { models?: unknown } } }).response?.response?.models
+    } catch {
+      continue
+    }
+    if (!Array.isArray(rows)) continue
+    const models: CatalogModel[] = []
+    let fallback: CatalogModel | null = null
+    for (const row of rows as ({ value?: unknown; resolvedModel?: unknown; displayName?: unknown; description?: unknown } | null)[]) {
+      const id = row?.resolvedModel
+      if (!row || typeof id !== 'string' || !isModelToken(id)) continue
+      const description = typeof row.description === 'string' ? row.description : ''
+      if (row.value === 'default') {
+        // "Default (recommended)" is described as "Opus 5.6 · For complex work".
+        const [name, ...rest] = description.split(' · ')
+        fallback = { id, label: rest.length > 0 ? name : id, ...(rest.length > 0 ? { description: rest.join(' · ') } : {}) }
+        continue
+      }
+      if (models.some((model) => model.id === id)) continue
+      models.push({
+        id,
+        label: typeof row.displayName === 'string' && row.displayName ? row.displayName : id,
+        ...(description ? { description } : {}),
+        ...(typeof row.value === 'string' && row.value !== id ? { alias: row.value } : {})
+      })
+    }
+    const own = fallback
+    if (own && !models.some((model) => model.id === own.id)) models.unshift(own)
+    if (models.length > 0) return models
+  }
+  return null
 }
+
+/** The list read from the program file. A family's short name ("haiku") is its newest model there, as in Claude Code. */
+function fromProgramFile(table: readonly ClaudeModel[]): CatalogModel[] {
+  const newest = new Map<string, { id: string; version: number }>()
+  for (const { id } of table) {
+    const parsed = menuVersion(id)
+    if (parsed && parsed.version > (newest.get(parsed.family)?.version ?? 0)) newest.set(parsed.family, { id, version: parsed.version })
+  }
+  return table.map(({ id, name, description }) => {
+    const family = menuVersion(id)?.family
+    return { id, label: name, ...(description ? { description } : {}), ...(family && newest.get(family)?.id === id ? { alias: family } : {}) }
+  })
+}
+
+/** Does an entry of `availableModels` allow this model? It is a family ("opus"), the start of an id ("claude-opus-5") or an id. */
+const allows = (entry: string, id: string) => [entry, `claude-${entry}`].some((start) => id === start || id.startsWith(`${start}-`))
 
 /**
  * Which Claude Code program a cached list came from: its size and modification time. Part of the
@@ -236,57 +271,37 @@ export async function claudeProgramSignature(command: string): Promise<string> {
   return info ? `${info.size}-${Math.round(info.mtimeMs)}` : 'none'
 }
 
+/**
+ * Claude Code's models, every one by its name and version. Claude Code is asked itself, and may
+ * refresh its list online, so that is done only while online model lists are allowed in Privacy.
+ * Otherwise, and when it does not answer, the list is what its program file names.
+ */
 export async function claudeCatalog(command: string, online = true): Promise<Catalog> {
-  const aliases = new Set<string>(['default', 'opus', 'sonnet', 'haiku'])
-  const sources: string[] = ['built-in']
   const binary = resolveBinary(command || CLI_BINARIES['claude-code'])
-  const exact = binary ? await claudeModelTable(binary) : []
-  if (exact.length > 0) sources.push('Claude Code model table')
-  if (binary) {
-    const helpAliases = await claudeHelpAliases(binary)
-    if (helpAliases) {
-      helpAliases.forEach((alias) => aliases.add(alias))
-      sources.push('claude --help')
-    }
-  }
-  if (online) try {
-    const schema = (await fetchJson(CLAUDE_SCHEMA_URL, {})) as { properties?: Record<string, { description?: string }> }
-    for (const [key, property] of Object.entries(schema.properties ?? {})) {
-      if (/model/i.test(key) && property.description) aliasesFromText(property.description).forEach((alias) => aliases.add(alias))
-    }
-    sources.push('schemastore')
-  } catch {
-    // offline: the CLI's own help and the built-in aliases still apply
-  }
+  const failed = (source: string, reason: Message): Catalog => ({ models: [], source, fetchedAt: Date.now(), error: english(reason), errorText: reason })
+  if (!binary) return failed('claude', msg('error.list_cli_missing', { name: 'Claude Code' }))
+  const out = online ? await readCommand(binary, CLAUDE_LIST_ARGS, 20_000, tmpdir(), CLAUDE_LIST_REQUEST) : null
+  const answered = out ? parseClaudeModels(out) : null
+  let models = answered ?? fromProgramFile(await claudeModelTable(binary))
+  const source = answered ? 'Claude Code' : 'Claude Code program file'
+  if (models.length === 0) return failed(source, online ? msg('error.list_unreadable', { name: 'Claude Code' }) : msg('error.lists_off'))
+
   const settings = await readJson(join(homedir(), '.claude', 'settings.json'))
-  const current = typeof settings?.model === 'string' ? settings.model : null
-  if (current) aliases.add(current)
+  const allowed = Array.isArray(settings?.availableModels) ? settings.availableModels.filter((entry): entry is string => typeof entry === 'string') : []
+  if (allowed.length > 0) models = models.filter((model) => allowed.some((entry) => allows(entry, model.id)))
+  // The person's own model, and those their settings name by an id of their own (a gateway's).
+  const current = typeof settings?.model === 'string' ? settings.model.replace(/\[1m\]$/, '') : ''
   const env = (settings?.env ?? {}) as Record<string, unknown>
-  for (const key of ['ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL']) {
-    if (typeof env[key] === 'string') aliases.add(env[key])
+  const named = ['ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL'].map((key) => env[key])
+  for (const id of [current, ...named]) {
+    if (typeof id !== 'string' || id === 'default' || !isModelToken(id)) continue
+    if (!models.some((model) => model.id === id || model.alias === id)) models.push({ id, label: id })
   }
-  let list = [...aliases]
-  const allowed = Array.isArray(settings?.availableModels) ? settings.availableModels.filter((m): m is string => typeof m === 'string') : []
-  if (allowed.length > 0) list = list.filter((alias) => alias === 'default' || allowed.includes(alias))
-  const order = ['haiku', 'sonnet', 'opus', 'fable', 'opusplan', 'default']
-  list.sort((a, b) => (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99) || a.localeCompare(b))
-  const exactAllowed = allowed.length > 0 ? exact.filter((model) => allowed.includes(model.id)) : exact
   return {
-    models: [
-      ...exactAllowed.map((model) => ({
-        id: model.id,
-        label: model.name,
-        ...(model.description ? { description: model.description } : {}),
-        ...(model.id === current ? { isDefault: true } : {})
-      })),
-      ...list.map((id) => ({
-        id,
-        label: CLAUDE_ALIAS_INFO[id] ? `${id}: ${CLAUDE_ALIAS_INFO[id]}` : id,
-        ...(id === current ? { isDefault: true, description: 'Your Claude Code default' } : {})
-      }))
-    ],
-    source: sources.join(' + '),
-    fetchedAt: Date.now()
+    models: models.map((model) => (current && (model.id === current || model.alias === current) ? { ...model, isDefault: true } : model)),
+    source,
+    fetchedAt: Date.now(),
+    ...(online && !answered ? { standIn: true } : {})
   }
 }
 

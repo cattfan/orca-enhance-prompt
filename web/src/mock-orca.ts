@@ -212,12 +212,21 @@ async function enhance(input: Record<string, unknown>, signal?: AbortSignal) {
 }
 
 let attachmentCount = 0
+/** Claude Code's list as the worker gives it: each model by name, with the short name a profile may have saved. */
+const CLAUDE_MODELS = [
+  { id: 'claude-opus-5-6', label: 'Opus 5.6', description: 'For complex work and everyday tasks', alias: 'opus' },
+  { id: 'claude-fable-5-2', label: 'Fable 5.2', description: 'For your toughest challenges', alias: 'fable' },
+  { id: 'claude-sonnet-5-6', label: 'Sonnet 5.6', description: 'Most efficient for simpler tasks', alias: 'sonnet' },
+  { id: 'claude-haiku-5-5', label: 'Haiku 5.5', description: 'Fastest for quick answers', alias: 'haiku' },
+  { id: 'claude-opus-5-5', label: 'Opus 5.5', description: 'For complex work and everyday tasks' },
+  { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', description: 'Most efficient for simpler tasks' }
+]
 /** Switches confirmed in the panel (the worker keeps them in storage). */
 const granted = new Set<string>()
 const handlers: Record<string, (input: Record<string, unknown>, signal?: AbortSignal) => unknown> = {
   'models.get': () => ({ ...models, ...(noKeyStore ? { keysUnavailable: true } : {}) }),
   'models.catalog': (input) => ({
-    models: input.preset === 'claude-code' ? [{ id: 'sonnet', label: 'sonnet: Sonnet, newest' }, { id: 'opus', label: 'opus: Opus, newest' }, { id: 'haiku', label: 'haiku: Haiku, newest' }] : [{ id: 'gpt-5-mini', label: 'GPT-5 mini' }, { id: 'gpt-5', label: 'GPT-5' }],
+    models: input.preset === 'claude-code' ? CLAUDE_MODELS : [{ id: 'gpt-5-mini', label: 'GPT-5 mini' }, { id: 'gpt-5', label: 'GPT-5' }],
     source: 'mock',
     fetchedAt: Date.now()
   }),

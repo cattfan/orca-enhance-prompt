@@ -1301,19 +1301,21 @@ test('what agents did and which files were saved is kept only while its switch i
   await worker.deactivate()
 })
 
-test('online lists off: the Claude Code list asks no web address and Gemini CLI is not started (on: both happen)', async () => {
+test('online lists off: neither Claude Code nor Gemini CLI is started for its list (on: both are); no list of theirs asks a web address', async () => {
   // Stand-ins for the two programs: each run leaves a mark, nothing real is started.
   const dir = tempDir('privacy-online-')
-  const standIn = (name: string, output: string) => {
+  const standIn = (name: string, output: string, inside = '') => {
     const runs = join(dir, name + '-runs.txt').replace(/\\/g, '/')
     const script = join(dir, name + '.mjs').replace(/\\/g, '/')
     writeFileSync(runs, '')
     writeFileSync(script, "import { appendFileSync } from 'node:fs'\nappendFileSync(" + JSON.stringify(runs) + ", 'x')\nprocess.stdout.write(" + JSON.stringify(output) + ')\n')
     const program = join(dir, process.platform === 'win32' ? name + '.cmd' : name)
-    writeFileSync(program, process.platform === 'win32' ? '@"' + process.execPath + '" "' + script + '" %*\r\n' : '#!/bin/sh\n"' + process.execPath + '" "' + script + '" "$@"\n', { mode: 0o755 })
+    const windows = process.platform === 'win32'
+    writeFileSync(program, (windows ? '@"' + process.execPath + '" "' + script + '" %*\r\n' : '#!/bin/sh\n"' + process.execPath + '" "' + script + '" "$@"\n') + (windows ? '@rem ' : '# ') + inside + '\n', { mode: 0o755 })
     return { program, runs: () => readFileSync(runs, 'utf8').length }
   }
-  const claude = standIn('claude', "--model <m>  an alias such as 'sonnet'")
+  // Claude Code's program file names a model: what the list is made of while the program is not started.
+  const claude = standIn('claude', '', 'anthropic.claude-haiku-5-5')
   const gemini = standIn('gemini', '[]')
   const asked: string[] = []
   globalThis.fetch = (async (url: RequestInfo | URL) => {
@@ -1322,18 +1324,17 @@ test('online lists off: the Claude Code list asks no web address and Gemini CLI 
   }) as typeof fetch
   const lists = async (settings: Settings) => {
     asked.length = 0
-    const before = gemini.runs()
+    const before = [claude.runs(), gemini.runs()]
     const worker = await mountWorker(main, { host: mockHost({ settings }) })
     const fromClaude = await worker.request('models.catalog', { preset: 'claude-code', command: claude.program })
     const fromGemini = await worker.request('models.catalog', { preset: 'gemini-cli', command: gemini.program })
     await worker.deactivate()
     // Off or on, the lists are there: off shows what the plugin knows without asking.
     assert.ok(fromClaude.models.length > 0 && fromGemini.models.length > 0)
-    return { webAddresses: asked.length, geminiStarted: gemini.runs() - before }
+    return { webAddresses: asked.length, claudeStarted: claude.runs() - before[0], geminiStarted: gemini.runs() - before[1] }
   }
-  assert.deepEqual(await lists({ allowOnlineModelLists: false }), { webAddresses: 0, geminiStarted: 0 })
-  const on = await lists({})
-  assert.ok(on.webAddresses >= 1 && on.geminiStarted >= 1, JSON.stringify(on))
+  assert.deepEqual(await lists({ allowOnlineModelLists: false }), { webAddresses: 0, claudeStarted: 0, geminiStarted: 0 })
+  assert.deepEqual(await lists({}), { webAddresses: 0, claudeStarted: 1, geminiStarted: 1 })
 })
 
 test('online lists off: Codex is asked for the list shipped with it (--bundled) and never for the one it refreshes online; a Codex that does not know the flag gives what the plugin knows by itself (on: the refreshed list, as before)', async () => {
