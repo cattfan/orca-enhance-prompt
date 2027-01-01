@@ -359,7 +359,9 @@ export async function pressDraft(orca: OrcaWorkerApi, work: DraftWork): Promise<
 
 /** The person's own text goes in as they typed it, with its line breaks also when prompts are sent in a single line. */
 async function putBack(orca: OrcaWorkerApi, work: DraftWork, terminalId: string, box: InputBox, original: string, instead: string): Promise<void> {
-  keep(owed, terminalId, { text: original, typed: '' })
+  // What a failed change typed is known until it is cleared: this one can fail before it gets that far.
+  const due = owed.get(terminalId)
+  keep(owed, terminalId, { text: original, typed: due?.text === original ? due.typed : '' })
   await replace(orca, work, terminalId, box, original, false, instead)
   owed.delete(terminalId)
   typedIn.delete(terminalId)

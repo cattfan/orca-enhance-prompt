@@ -743,6 +743,28 @@ test('a prompt, or the half of one, that stands in the input after the run gave 
   await idle(half)
   await half.worker.deactivate()
 
+  // The terminal takes nothing any more after the first part, so the own text could not be put back either.
+  let dead = false
+  let parts = 0
+  const gone = await setup({
+    answer: async () => STEPS,
+    type: (_box, keys) => {
+      if (keys.includes('- step') && ++parts === 2) dead = true
+      if (dead) return false
+      gone.take(keys)
+      return true
+    }
+  })
+  await gone.press()
+  await until(() => gone.told().length === 1, 'told')
+  await idle(gone)
+  dead = false
+  assert.ok(gone.box.text.startsWith('- step 0:') && !gone.box.text.includes('- step 59:'))
+  assert.equal(await gone.press(), 'Putting your own text back.')
+  await until(() => gone.box.text === 'login page is broken', 'back')
+  await idle(gone)
+  await gone.worker.deactivate()
+
   // Nothing was typed into an input that could not be emptied: a text of signs alone is not taken for it.
   const stuck = await setup({ type: () => true })
   await stuck.press()
