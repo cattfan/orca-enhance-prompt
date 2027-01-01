@@ -153,6 +153,59 @@ async function readJson(response: Response, baseUrl: string, signal?: AbortSigna
   }
 }
 
+const OPEN = '<think>'
+const CLOSE = '</think>'
+/** A line that opens or closes a code block. */
+const FENCE = /^[ \t]*(?:```|~~~)/gm
+
+/**
+ * Where the first `tag` stands that marks reasoning, or -1. A prompt may be about these tags, so one
+ * that is written about does not count: in a code block, in code or quotes, or inside a sentence. One
+ * in use begins its line; a closing one may also follow the last word of the reasoning at once, or its
+ * full stop and a space at the end of a line.
+ */
+function tagInUse(text: string, tag: string): number {
+  for (let at = text.indexOf(tag); at >= 0; at = text.indexOf(tag, at + tag.length)) {
+    const before = text.slice(0, at)
+    const after = text.slice(at + tag.length)
+    const line = before.slice(before.lastIndexOf('\n') + 1)
+    const rest = after.split('\n', 1)[0]
+    const fences = (part: string) => part.match(FENCE)?.length ?? 0
+    if (fences(before) % 2 === 1 && fences(after) > 0) continue
+    if (['`', '"'].some((mark) => line.split(mark).length % 2 === 0 && rest.includes(mark))) continue
+    if (!line.trim()) return at
+    if (tag === OPEN || line.includes(OPEN)) continue
+    if (/['“‘«([{*_]$/.test(line) && /^['”’»)\]}*_]/.test(rest)) continue
+    if (/\S$/.test(line) || (/[.!?…。！？]\s+$/.test(line) && !rest.trim())) return at
+  }
+  return -1
+}
+
+/**
+ * An answer without the reasoning some models put in front of it: `<think>…</think>`, or a closing
+ * tag alone where the server's template had opened it already. Only the first tag can be such a lone
+ * one: after reasoning that was taken out, the rest is the answer.
+ */
+export function withoutReasoning(text: string): string {
+  let kept = ''
+  let rest = text
+  for (let first = true; ; first = false) {
+    const open = tagInUse(rest, OPEN)
+    const close = tagInUse(rest, CLOSE)
+    if (open >= 0 && (close < 0 || open < close)) {
+      const inside = rest.slice(open + OPEN.length)
+      const end = tagInUse(inside, CLOSE)
+      const at = end >= 0 ? end : inside.indexOf(CLOSE)
+      if (at < 0) break
+      kept += rest.slice(0, open)
+      rest = inside.slice(at + CLOSE.length)
+    } else if (close >= 0 && first) {
+      rest = rest.slice(close + CLOSE.length)
+    } else break
+  }
+  return (kept + rest).trim()
+}
+
 /** A picture for a model that reads images: its type and bytes in base64. */
 export type LlmImage = { type: string; base64: string }
 
@@ -266,7 +319,7 @@ export async function complete(
     text = Array.isArray(content) ? content.map((part) => part.text ?? '').join('') : (content ?? '')
   }
   // Reasoning models served through compatible APIs sometimes inline their thinking.
-  text = text.replace(/<think>[\s\S]*?<\/think>/g, '').trim()
+  text = withoutReasoning(text)
   if (!text) {
     throw new LlmError(msg('error.empty_answer'))
   }
