@@ -14,7 +14,7 @@ import type { PrivacyKey } from '../privacy.ts'
 import type { CapabilityKind, ModelsView, ProjectCapability } from '../protocol.ts'
 import type { Message } from '../messages.ts'
 import { isOwnNetworkUrl, isThisMachineUrl } from '../addresses.ts'
-import { keepsSavedKey } from '../llm.ts'
+import { asksForKey, endpointUrl, keepsSavedKey, sameEndpoint } from '../llm.ts'
 import { type Catalog, type FeedbackAsk, type Form, type LastRun, type Run, type Target, catalogs, contextShown, defaults, enabledProfiles, effectiveLevel, effectiveStyle, files, lastRun, modelChoice, models, outputChoice, pickedTrigger, profileChoice, projectName, result, rulesState, sendNote, structureChoice, say, workspaceChoices, workspaceName } from './state.ts'
 
 /**
@@ -636,18 +636,28 @@ export function plainHttpNote(baseUrl: string): { text: string; refused: boolean
 /**
  * What the model form says in its key field while that is empty, and what it says about the model's key
  * before it is saved. A saved key stays with the address it was saved for: the worker removes it on save.
+ * An environment key goes with the preset, to whatever address the model has (`resolveKey`).
  */
 export function keyField(current: Form, view: ModelsView): { placeholder: string; notes: string[] } {
-  const preset = presetById(current.preset)
+  const { env, baseUrl } = presetById(current.preset)
+  const address = current.baseUrl.trim() || baseUrl
   const saved = view.profiles.find((profile) => profile.id === current.id)
-  const moved = saved !== undefined && !keepsSavedKey(saved.effectiveBaseUrl, current.baseUrl.trim() || preset.baseUrl)
+  const hasKey = saved?.keySource === 'secret'
+  const kept = hasKey && keepsSavedKey(saved.effectiveBaseUrl, address)
   const notes: string[] = []
-  if (moved && saved.keySource === 'secret') {
-    notes.push(current.provider === 'cli' ? t('A CLI needs no key: saving removes the saved one.') : t('The saved key belongs to the old address: saving removes it. Type the key for this one, if it needs one.'))
-  }
-  return {
-    placeholder: current.id && !moved ? t('Leave empty to keep the saved key') : preset.env ? t('Or set {env}', { env: preset.env }) : t('Not needed for local servers'),
-    notes
+  if (hasKey && !kept) notes.push(current.provider === 'cli' ? t('A CLI needs no key: saving removes the saved one.') : t('The saved key belongs to the old address: saving removes it. Type the key for this one, if it needs one.'))
+  const elsewhere = !kept && !current.apiKey.trim() && view.envKeys?.includes(env) && !sameEndpoint(address, baseUrl)
+  const host = elsewhere ? keyedHost(current.provider, address) : null
+  if (host) notes.push(t('Without a key here, the one in your environment ({env}) is sent to {host}.', { env, host }))
+  return { placeholder: kept ? t('Leave empty to keep the saved key') : env ? t('Or set {env}', { env }) : t('Not needed for local servers'), notes }
+}
+
+/** The host a run sends a key to, or null: an address that is none yet or is refused, or a server that needs no key. */
+function keyedHost(provider: Form['provider'], address: string): string | null {
+  try {
+    return asksForKey(provider, address) ? endpointUrl(address, '/chat/completions').host : null
+  } catch {
+    return null
   }
 }
 

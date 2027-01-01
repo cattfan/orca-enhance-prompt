@@ -119,7 +119,7 @@ const formOf = (preset: string, patch: { id?: string; baseUrl?: string; apiKey?:
   const { provider, baseUrl } = presetById(preset)
   return { name: 'Mine', preset, provider, baseUrl, model: 'm', maxTokens: 8000, enabled: true, command: '', args: '', apiKey: '', ...patch }
 }
-const modelsWith = (profiles: ProfileView[]) => ({ profiles, hookProfileId: null, selectorProfileId: null, fromEnv: false, presets: PRESETS })
+const modelsWith = (profiles: ProfileView[], envKeys?: string[]) => ({ profiles, hookProfileId: null, selectorProfileId: null, fromEnv: false, presets: PRESETS, ...(envKeys ? { envKeys } : {}) })
 const savedOpenai = (keySource: ProfileView['keySource'], baseUrl = 'https://api.openai.com/v1'): ProfileView => ({ ...formOf('openai', { baseUrl }), id: 'gpt', keySource, envName: 'OPENAI_API_KEY', effectiveBaseUrl: baseUrl, effectiveModel: 'm' })
 
 test('the model form says that saving removes the saved key: at another address, and for a model that becomes a CLI', () => {
@@ -131,6 +131,35 @@ test('the model form says that saving removes the saved key: at another address,
   // With no saved key there is nothing to remove.
   assert.deepEqual(keyField(formOf('claude-code', { id: 'gpt' }), modelsWith([savedOpenai('env')])).notes, [])
   assert.deepEqual(keyField(formOf('claude-code'), view).notes, [])
+})
+
+test('the model form names the environment key that goes to an address other than the preset\'s own, and the host it goes to', () => {
+  const set = ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY']
+  const notes = (form: ReturnType<typeof formOf>, profiles: ProfileView[] = [], envKeys: string[] | undefined = set) => keyField(form, modelsWith(profiles, envKeys)).notes
+  const sent = (env: string, host: string) => `Without a key here, the one in your environment (${env}) is sent to ${host}.`
+  const gateway = 'https://llm.example.net:8443/v1'
+  const note = sent('OPENAI_API_KEY', 'llm.example.net:8443')
+  // A new model, one whose saved key goes as it moves, and one that has run on that key before.
+  assert.deepEqual(notes(formOf('openai', { baseUrl: gateway })), [note])
+  assert.deepEqual(notes(formOf('openai', { id: 'gpt', baseUrl: gateway }), [savedOpenai('secret')]), ['The saved key belongs to the old address: saving removes it. Type the key for this one, if it needs one.', note])
+  assert.deepEqual(keyField(formOf('openai', { id: 'gpt', baseUrl: gateway }), modelsWith([savedOpenai('env', gateway)], set)), { placeholder: 'Or set OPENAI_API_KEY', notes: [note] })
+  // An Anthropic-style server is asked with a key on the person's own network too.
+  assert.deepEqual(notes(formOf('anthropic', { baseUrl: 'http://192.168.1.50:8080' })), [sent('ANTHROPIC_API_KEY', '192.168.1.50:8080')])
+
+  const quiet: [why: string, form: ReturnType<typeof formOf>, profiles?: ProfileView[], envKeys?: string[]][] = [
+    ["the preset's own address", formOf('openai', { baseUrl: '' })],
+    ['the same, written another way', formOf('openai', { baseUrl: 'https://API.openai.com/v1/' })],
+    ['a key is typed', formOf('openai', { baseUrl: gateway, apiKey: 'crafted-key' })],
+    ['the saved key stays', formOf('openai', { id: 'gpt', baseUrl: gateway }), [savedOpenai('secret', gateway)]],
+    ['the variable is not set', formOf('groq', { baseUrl: gateway })],
+    ['environment keys are off', formOf('openai', { baseUrl: gateway }), [], []],
+    ['the preset has no variable', formOf('custom', { baseUrl: gateway })],
+    ['a server at home needs no key', formOf('openai', { baseUrl: 'http://192.168.1.50:11434/v1' })],
+    ['an address a run refuses', formOf('openai', { baseUrl: 'http://llm.example.net/v1' })],
+    ['half an address', formOf('openai', { baseUrl: 'https://' })],
+    ['a CLI', formOf('claude-code')]
+  ]
+  for (const [why, form, profiles, envKeys] of quiet) assert.deepEqual(notes(form, profiles, envKeys), [], why)
 })
 
 test('an answer cut off at the token limit is an error naming the model and the limit, never a half-written prompt', async () => {

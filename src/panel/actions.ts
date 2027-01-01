@@ -222,13 +222,15 @@ export async function refreshDefaults(): Promise<void> {
     notifyWhenDone: all.notifyWhenDone === true,
     otherAgents: parseOtherAgentsLimits(all)
   })
-  const prevFiles = read(privacy).allowProjectFiles
+  const { allowProjectFiles: prevFiles, allowEnvKeys: prevEnvKeys } = read(privacy)
   set(uiLanguageSetting, typeof all.uiLanguage === 'string' ? all.uiLanguage : 'auto')
   const nextPrivacy = parsePrivacy(all)
   set(privacy, nextPrivacy)
   // Saving history is off: nothing typed or produced stays on disk after the panel closes.
   if (!mayKeep()) forgetSaved()
   if (prevFiles !== undefined && prevFiles !== nextPrivacy.allowProjectFiles) void refreshCapabilities()
+  // Which key a model has, and what the model form says of it, goes by this switch.
+  if (prevEnvKeys !== undefined && prevEnvKeys !== nextPrivacy.allowEnvKeys) void refreshModels()
 }
 
 export async function changeUiLanguage(value: string): Promise<void> {

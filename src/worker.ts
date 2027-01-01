@@ -25,6 +25,7 @@ import {
   candidates,
   ChainError,
   effectiveBaseUrl,
+  envKeyNames,
   loadModels,
   resolveKey,
   runChain,
@@ -567,6 +568,7 @@ async function modelsView(orca: OrcaWorkerApi): Promise<ModelsView> {
     selectorProfileId: config.selectorProfileId,
     fromEnv: config.fromEnv,
     presets: PRESETS,
+    envKeys: await envKeyNames(orca),
     ...(keys?.status === 'unavailable' ? { keysUnavailable: true } : {})
   }
 }

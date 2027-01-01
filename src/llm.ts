@@ -73,6 +73,11 @@ export function isLocalUrl(url: string): boolean {
   return isOwnNetworkUrl(url)
 }
 
+/** Whether an API at this address is asked with a key: one in OpenAI's format on the person's own network needs none. */
+export function asksForKey(provider: Provider, baseUrl: string): boolean {
+  return !(provider === 'openai' && isLocalUrl(baseUrl))
+}
+
 /**
  * Validates the person's configured base URL and returns the endpoint URL. Only https is allowed,
  * or plain http to this machine or the person's own network (Ollama, LM Studio on a home server);
@@ -248,7 +253,7 @@ export async function complete(
   signal?: AbortSignal,
   images: readonly LlmImage[] = []
 ): Promise<string> {
-  if (!config.apiKey && !(config.provider === 'openai' && isLocalUrl(config.baseUrl))) {
+  if (!config.apiKey && asksForKey(config.provider, config.baseUrl)) {
     throw new LlmError(
       config.envName ? msg('error.no_key_env', { env: config.envName }) : msg('error.no_key'),
       'invalid_params'

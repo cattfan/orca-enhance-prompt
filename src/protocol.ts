@@ -52,6 +52,8 @@ export type HookRecord = { at: number; outcome: 'rewritten' | 'appended' | 'skip
 export type ModelsView = {
   /** This machine has no OS key store: Orca cannot save an API key (`secrets.protection`). */
   keysUnavailable?: boolean
+  /** Which of the presets' environment variables are set here, by name, never a value; none while environment keys are switched off. */
+  envKeys?: string[]
   profiles: ProfileView[]
   hookProfileId: string | null
   selectorProfileId: string | null

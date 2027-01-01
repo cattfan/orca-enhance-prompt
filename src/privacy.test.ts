@@ -1174,6 +1174,34 @@ test('history off: auto-enhance saves nothing either (on: one entry)', async () 
   assert.equal(await fire({ saveHistory: false }), 0)
 })
 
+test('the panel learns which environment keys are set by their names only, and none while they are switched off', async () => {
+  const NAME = 'DEEPSEEK_API_KEY'
+  if (Object.hasOwn(process.env, NAME)) return // a real key is set on this machine: it is not touched
+  const value = 'crafted-' + 'env-value-4712'
+  const sent: string[] = []
+  globalThis.fetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
+    sent.push(`${new URL(String(url)).host} ${new Headers(init?.headers).get('authorization')}`)
+    return new Response(JSON.stringify({ choices: [{ message: { content: 'rewritten' } }] }), { status: 200 })
+  }) as typeof fetch
+  process.env[NAME] = value
+  try {
+    for (const allowEnvKeys of [true, false]) {
+      const worker = await mountWorker(main, { host: mockHost({ settings: { allowEnvKeys }, storage: { models: { profiles: [profile] } }, results: { 'workspace.readContext': null } }) })
+      const view = await worker.request('models.get')
+      assert.equal(view.envKeys?.includes(NAME) ?? false, allowEnvKeys)
+      assert.ok(!JSON.stringify(view).includes(value))
+      // What the form says of such a model: the key goes to the address it was given.
+      const saved = await worker.request('models.save', { name: 'Gateway', preset: 'deepseek', provider: 'openai', baseUrl: 'https://llm.example.net/v1', model: 'm', maxTokens: 2000, enabled: true, apiKey: '' })
+      const gateway = saved.profiles.find((entry) => entry.name === 'Gateway')
+      await worker.request('prompt.enhance', { prompt: 'do it', level: 'off', profileId: gateway?.id }).catch(() => undefined)
+      assert.equal(sent.splice(0).includes(`llm.example.net Bearer ${value}`), allowEnvKeys)
+      await worker.deactivate()
+    }
+  } finally {
+    delete process.env[NAME]
+  }
+})
+
 test('environment keys off: neither a run nor auto-enhance sends the key from the environment (on: both do)', async () => {
   const NAME = 'DEEPSEEK_API_KEY'
   if (Object.hasOwn(process.env, NAME)) return // a real key is set on this machine: it is not touched
