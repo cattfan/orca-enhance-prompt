@@ -42,7 +42,7 @@ import { CONSENTS_KEY, NEEDS_CONSENT, parseConsents, parseOtherAgentsLimits, par
 import { createProgress, planSteps, type StepReporter } from './progress.ts'
 import { MODELS_KEY } from './presets.ts'
 import { BRAND, BRAND_SHORT } from './brand.ts'
-import { keepsSavedKey, LlmError, messageOf, sameEndpoint } from './llm.ts'
+import { asksForKey, keepsSavedKey, LlmError, messageOf, sameEndpoint } from './llm.ts'
 import { english, msg, raw, render, withMessage, type Message } from './messages.ts'
 
 const AUTO_MODES = ['off', 'rules', 'ai'] as const
@@ -855,10 +855,12 @@ async function fetchCatalog(
   if (source.presetId === 'gemini-cli') return geminiCatalog(source.command, online)
   if (source.provider === 'cli') return { models: [], source: 'custom CLI', fetchedAt: Date.now() }
   if (!online) return { models: [], source: 'GET /models', fetchedAt: Date.now(), error: english(msg('error.lists_off')), errorText: msg('error.lists_off') }
-  // Privacy: an environment key is used only while "Use API keys from environment variables" is on.
-  const envKey = privacy.allowEnvKeys && source.env ? (process.env[source.env] ?? null) : null
+  const provider = source.provider === 'anthropic' ? 'anthropic' : 'openai'
+  // Privacy: an environment key is used only while "Use API keys from environment variables" is on, and
+  // only where a run would send it (`resolveKey`): a server at home that needs no key is given none.
+  const envKey = privacy.allowEnvKeys && source.env && asksForKey(provider, source.baseUrl) ? (process.env[source.env] ?? null) : null
   const savedKey = source.profile ? (await resolveKey(orca, source.profile)).key : null
-  return apiCatalog(source.provider === 'anthropic' ? 'anthropic' : 'openai', source.baseUrl, source.typedKey || savedKey || envKey)
+  return apiCatalog(provider, source.baseUrl, source.typedKey || savedKey || envKey)
 }
 
 /** The latest progress of recent runs, by run id, for callers that cannot hear panel events (the web panel's dev server). */
