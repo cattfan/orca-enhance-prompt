@@ -72,6 +72,7 @@ export const MESSAGES = {
   'draft.no_screen': 'Could not tell which terminal is on screen. Click into the agent\'s terminal and try again; for an agent in Orca\'s chat view, use the panel.',
   'draft.no_box': 'No agent\'s input was found in the terminal on screen. The shortcut knows Claude Code, Codex, Antigravity, OpenCode and OMP; for another agent, use the panel.',
   'draft.empty': 'Nothing is typed in the agent\'s input.',
+  'draft.command_short': 'Your text begins with a command, and what follows is too short to be a request (fewer than three words), so it was left as you typed it.',
   'draft.partial': 'The agent\'s input does not show all of its text (it is long, or holds a pasted block or an image), so it was left alone. Use the panel for this one.',
   'draft.changed': 'The text in the agent\'s input changed meanwhile, so it was left alone. {where}',
   'draft.unsure': 'Orca could not say whether the agent is waiting for an answer from you, so its input was left alone. {where}',

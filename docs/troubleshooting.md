@@ -90,6 +90,7 @@ Your agent's terminal doesn't support bracketed paste. Set **How to send multi-l
 | No agent's input was found in the terminal on screen | The shortcut knows Claude Code, Codex, Antigravity CLI, OpenCode and OMP, at their prompt and not in a menu or a question. For another agent, use the panel. |
 | Could not tell which terminal is on screen | Click into the agent's terminal and press it again. This also comes when the computer is so busy that Orca's own command line does not answer in time. |
 | The agent's input does not show all of its text | It holds a folded paste, an image, or more lines than fit. Enhance that one in the panel. |
+| Your text begins with a command, and what follows is too short to be a request | A command with an argument (`/model opus`) has nothing to rewrite. Write what you want in three words or more after it. |
 | The text in the agent's input changed meanwhile | You typed on, or sent it, before the enhanced prompt was ready. The prompt is in **History**. |
 | Orca could not say whether the agent is waiting for an answer | Go to the agent's workspace, look at the agent, and press it again. |
 | The agent's input could not be emptied / did not take the new text | The agent was busy or its keys are set up differently. The prompt is in **History**; when the input was emptied already, your own text is typed back. If your text is not there, empty the input and press the shortcut: it brings your text back. |
