@@ -87,6 +87,8 @@ export type DraftWork = {
   singleLine: boolean
   /** Why nothing may be typed: the agent waits for an answer from the person, or Orca could not say. Null when it is at its prompt. */
   waiting: (terminalId: string) => Promise<Message | null>
+  /** Whether Orca says the agent is at work. False when it says nothing of it. */
+  working: (terminalId: string) => Promise<boolean>
   /** Rewrites the text. `note` instead of a prompt when no model was asked; `kept`: it is in the history. */
   enhance: (text: string, terminalId: string, signal: AbortSignal) => Promise<{ prompt: string; kept: boolean } | { note: Message }>
   /** The work on a box began, or ended: with what went wrong, or null when all went well or it was stopped. */
@@ -134,9 +136,12 @@ const isAllOf = (box: InputBox, text: string) => (box.partial ? isPartOf(box, te
 
 class Problem extends Error {
   readonly text: Message
-  constructor(text: Message) {
+  /** The terminal took some of the new text: where the box is empty all the same, the person may have sent it. */
+  readonly typed: boolean
+  constructor(text: Message, typed = false) {
     super(text.code)
     this.text = text
+    this.typed = typed
   }
 }
 
@@ -165,17 +170,22 @@ const boxNow = (terminalId: string) => boxWhen(terminalId, () => true, 2)
 const rowsOf = (text: string) => text.split('\n').reduce((sum, line) => sum + 1 + Math.floor(line.length / 40), 0)
 
 /**
+ * Whether nothing of `text` stands in the box any more. Orca now and then does not say what is typed
+ * while a CLI redraws; the rows still show it.
+ */
+const isEmptyOf = (box: InputBox, text: string) => box.text === '' && !box.partial && !(letters(box.shown) !== '' && letters(text).includes(letters(box.shown)))
+
+/**
  * Empties the box and types a text in. Every step is looked at on the screen before the next one, so
  * the text never lands on top of another. `known` is the text that stands there, which the box may not
- * show in full. Answers the box as it is then.
+ * show in full. Answers the box as it is then, or null when the person has sent the text already.
  */
-async function replace(orca: OrcaWorkerApi, terminalId: string, box: InputBox, text: string, singleLine: boolean, known: string, where: Message = raw('')): Promise<InputBox> {
+async function replace(orca: OrcaWorkerApi, work: DraftWork, terminalId: string, box: InputBox, text: string, singleLine: boolean, known: string, where: Message = raw('')): Promise<InputBox | null> {
   const type = (keys: string) => orca.host.call('terminal.sendText', { terminalId, text: keys }).then((answer) => answer.accepted, () => false)
   // Apart from each other: keys that arrive as one long run are taken for a paste.
   const apart = () => new Promise((resolve) => setTimeout(resolve, Math.min(50, SCREENS.pauseMs)))
   const there = known || box.text
-  // Orca now and then does not say what is typed while a CLI redraws; the rows still show it.
-  const isEmpty = (seen: InputBox) => seen.text === '' && !seen.partial && !(letters(seen.shown) !== '' && letters(there).includes(letters(seen.shown)))
+  const isEmpty = (seen: InputBox) => isEmptyOf(seen, there)
   let left: InputBox = box
   for (let round = 0; round < 3; round++) {
     for (const keys of clearKeys(Math.max(left.height, rowsOf(left.text), round === 0 ? rowsOf(known) : 0))) {
@@ -194,22 +204,36 @@ async function replace(orca: OrcaWorkerApi, terminalId: string, box: InputBox, t
   }
   if (!isEmpty(left)) throw new Problem(msg('draft.stuck', { where }))
   const writes = fillWrites(text, box.kind, singleLine)
+  const wasWorking = await work.working(terminalId)
+  // Enter can come between two looks, or before the first one. A box that showed the text and is empty
+  // now was sent. One that never showed it was sent when the agent began to work since; else nobody can say.
+  let landed = false
+  const isSent = (seen: InputBox) => {
+    landed ||= seen.text !== '' || seen.partial
+    return landed && isEmptyOf(seen, text)
+  }
+  const sentOrLost = async (): Promise<null> => {
+    if (landed || (!wasWorking && (await work.working(terminalId)))) return null
+    throw new Problem(msg('draft.not_seen', { where }), true)
+  }
   let soFar = ''
   for (const [index, write] of writes.entries()) {
-    if (!(await type(write))) throw new Problem(msg('draft.not_filled', { where }))
+    if (!(await type(write))) throw new Problem(msg('draft.not_filled', { where }), index > 0)
     soFar += letters(write.replace(/\x1b\[20[01]~/g, ''))
     // Codex folds what arrives while it is still reading (CODEX_WRITE): the next part waits for this one.
-    if (box.kind === 'codex' && index < writes.length - 1) await boxWhen(terminalId, (seen) => seen.partial || (seen.text !== '' && soFar.endsWith(letters(seen.text))), 16)
+    if (box.kind !== 'codex' || index === writes.length - 1) continue
+    const now = await boxWhen(terminalId, (seen) => isSent(seen) || seen.partial || (seen.text !== '' && soFar.endsWith(letters(seen.text))), 16)
+    // Sent before all of it was in, or nothing of it to be seen: the rest does not follow into an empty box.
+    if (!now || isEmptyOf(now, text)) return sentOrLost()
   }
   // Until it stands still: a long prompt is drawn in several steps.
   let shown = ''
   const filled = await boxWhen(terminalId, (seen) => {
     const still = (seen.text !== '' || seen.partial) && seen.shown === shown
     shown = seen.shown
-    return still
+    return still || isSent(seen)
   })
-  if (!filled || (filled.text === '' && !filled.partial)) throw new Problem(msg('draft.not_filled', { where }))
-  return filled
+  return filled && (filled.text !== '' || filled.partial) ? filled : sentOrLost()
 }
 
 /** One press of the shortcut. Answers at once what it does now; a rewrite goes on after the answer. */
@@ -254,7 +278,7 @@ export async function pressDraft(orca: OrcaWorkerApi, work: DraftWork): Promise<
   // Both go on after the answer: Orca gives a command 30 s, a model or a busy CLI can take longer.
   run.typing = back !== undefined
   work.began()
-  const done = back !== undefined ? putBack(orca, terminalId, box, back, undo?.enhanced ?? '') : rewrite(orca, work, terminalId, box, run)
+  const done = back !== undefined ? putBack(orca, work, terminalId, box, back, undo?.enhanced ?? '') : rewrite(orca, work, terminalId, box, run)
   void done
     .then(
       () => null,
@@ -268,9 +292,9 @@ export async function pressDraft(orca: OrcaWorkerApi, work: DraftWork): Promise<
 }
 
 /** The person's own text goes in as they typed it, with its line breaks also when prompts are sent in a single line. */
-async function putBack(orca: OrcaWorkerApi, terminalId: string, box: InputBox, original: string, instead: string): Promise<void> {
+async function putBack(orca: OrcaWorkerApi, work: DraftWork, terminalId: string, box: InputBox, original: string, instead: string): Promise<void> {
   keep(owed, terminalId, original)
-  await replace(orca, terminalId, box, original, false, instead)
+  await replace(orca, work, terminalId, box, original, false, instead)
   owed.delete(terminalId)
   typedIn.delete(terminalId)
 }
@@ -299,19 +323,21 @@ async function rewrite(orca: OrcaWorkerApi, work: DraftWork, terminalId: string,
   run.typing = true
   keep(owed, terminalId, box.text)
   typedIn.delete(terminalId)
-  let filled: InputBox
+  let filled: InputBox | null
   try {
-    filled = await replace(orca, terminalId, now, result.prompt, work.singleLine, box.text, where)
+    filled = await replace(orca, work, terminalId, now, result.prompt, work.singleLine, box.text, where)
   } catch (error) {
     // The new text did not go in, or only a part of it: the person's own goes back, unless they have
-    // typed something else there meanwhile. Where that fails too, it is owed.
+    // typed something else there meanwhile, or may have sent the new one (an empty box that had taken
+    // some of it: the old request would stand before their next message). Where that fails too, it is owed.
     const left = await boxNow(terminalId)
+    const maybeSent = left !== null && !(error instanceof Problem && !error.typed) && isEmptyOf(left, result.prompt)
     if (left && isAllOf(left, box.text) && left.text !== '') owed.delete(terminalId)
-    else if (left && isPartOf(left, result.prompt)) await putBack(orca, terminalId, left, box.text, result.prompt).catch(() => undefined)
+    else if (left && !maybeSent && isPartOf(left, result.prompt)) await putBack(orca, work, terminalId, left, box.text, result.prompt).catch(() => undefined)
     throw error
   }
   owed.delete(terminalId)
   // Known again by what it shows, so a press takes it back: not when the person typed on already, and
   // not after "Delete everything".
-  if (!signal.aborted && isAllOf(filled, result.prompt)) keep(typedIn, terminalId, { shown: filled.shown, original: box.text, enhanced: result.prompt })
+  if (filled && !signal.aborted && isAllOf(filled, result.prompt)) keep(typedIn, terminalId, { shown: filled.shown, original: box.text, enhanced: result.prompt })
 }

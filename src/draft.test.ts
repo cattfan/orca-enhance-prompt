@@ -423,6 +423,100 @@ test('what the person types right after the prompt landed, or while the input is
   await during.worker.deactivate()
 })
 
+test('Enter pressed right after the prompt landed: it was sent, so nothing is typed back and nothing is said', async () => {
+  // Between two looks at the input: the first one still saw the prompt. What Orca says of the agent is not needed.
+  const between = await setup()
+  const look = SCREENS.of
+  SCREENS.of = async (id) => {
+    const screen = await look(id)
+    if (screen?.draft === ENHANCED) between.box.text = ''
+    return screen
+  }
+  await between.press()
+  await until(() => between.box.typed.includes('Steps:'), 'typed')
+  await idle(between)
+  assert.deepEqual([between.box.text, between.told()], ['', []])
+  // The next message is typed into an empty input, and the old request does not come back with a press either.
+  assert.equal(await between.press(), "Nothing is typed in the agent's input.")
+  await between.worker.deactivate()
+
+  // The own text that a second press brings back, sent just as quickly.
+  const back = await setup()
+  await back.press()
+  await until(() => back.box.text === ENHANCED, 'typed')
+  await idle(back)
+  const lookBack = SCREENS.of
+  SCREENS.of = async (id) => {
+    const screen = await lookBack(id)
+    if (screen?.draft === 'login page is broken') back.box.text = ''
+    return screen
+  }
+  await back.press()
+  await until(() => back.box.typed.endsWith('login page is broken\x1b[201~'), 'typed back')
+  await idle(back)
+  assert.deepEqual([back.box.text, back.told()], ['', []])
+  await back.worker.deactivate()
+
+  // Before the first look: the agent began to work, so it has the prompt.
+  const before = await setup({
+    type: (box, keys) => {
+      before.take(keys)
+      if (keys.includes('Steps:')) Object.assign(box, { text: '', state: 'working' })
+      return true
+    }
+  })
+  await before.press()
+  await until(() => before.box.typed.includes('Steps:'), 'typed')
+  await idle(before)
+  assert.deepEqual([before.box.text, before.told()], ['', []])
+  before.box.state = 'done'
+  assert.equal(await before.press(), "Nothing is typed in the agent's input.")
+  await before.worker.deactivate()
+})
+
+test('an input that is empty after the prompt was typed, with no sign that it was sent: nothing is typed back, and the own text waits for a press', async () => {
+  // The agent worked before as well, or still seems to be at its prompt: neither says what became of the text.
+  for (const state of ['done', 'working']) {
+    const unsure = await setup({
+      state,
+      type: (box, keys) => {
+        unsure.take(keys)
+        if (keys.includes('Steps:')) box.text = ''
+        return true
+      }
+    })
+    await unsure.press()
+    await until(() => unsure.told().length === 1, 'told')
+    await idle(unsure)
+    assert.match(unsure.told()[0], /^The new text was typed, but the agent's input is empty now: you may have sent it already\. .* The enhanced prompt is in History\.$/)
+    assert.equal(unsure.box.text, '')
+    assert.ok(!unsure.box.typed.includes('login page is broken'), 'the old request was typed back')
+    assert.equal(await unsure.press(), 'Putting your own text back.')
+    await until(() => unsure.box.text === 'login page is broken', 'back')
+    await idle(unsure)
+    await unsure.worker.deactivate()
+  }
+})
+
+test('a long prompt sent to Codex before all of it was in: the rest is not typed into the empty input', async () => {
+  const LONG = Array.from({ length: 60 }, (_, index) => `- step ${index}: check the width of the form at 360 px`).join('\n')
+  const early = await setup({ answer: async () => LONG })
+  const look = SCREENS.of
+  SCREENS.of = async (id) => {
+    const screen = await look(id)
+    if (!screen?.draft?.startsWith('- step 0:')) return screen
+    // Half of the first part is drawn, and Enter is pressed on it.
+    early.box.text = ''
+    return { ...screen, draft: screen.draft.slice(0, 200) }
+  }
+  await early.press()
+  await until(() => early.box.typed.includes('- step 0:'), 'typed')
+  await idle(early)
+  assert.ok(!early.box.typed.includes('- step 59:'), 'typed on')
+  assert.deepEqual([early.box.text, early.told()], ['', []])
+  await early.worker.deactivate()
+})
+
 test('a terminal that stops taking keys halfway: the own text is put back, or comes back with a press', async () => {
   const LONG = Array.from({ length: 160 }, (_, index) => `- step ${index}: check the width of the form`).join('\n')
   // The second of two writes is refused, or throws: a half of the prompt stands there.

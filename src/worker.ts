@@ -1667,6 +1667,11 @@ function registerDraft(orca: OrcaWorkerApi): void {
         const name = blocked ?? (last && needsPerson(last.state) ? last.name : null)
         return name ? msg('error.agent_blocked', { name }) : known || last ? null : msg('draft.unsure', { where: raw('') })
       },
+      working: async (terminalId) => {
+        // Orca's list, or for an agent outside the focused workspace what its last event said.
+        await agentState(orca, terminalId)
+        return agentStates.get(terminalId)?.state === 'working'
+      },
       enhance: async (prompt, terminalId, signal) => {
         const started = Date.now()
         const result = await enhance(focused ? withFocus(orca, focused) : orca, { prompt, terminalId, ...(workspace ? { workspaceId: workspace.id } : {}) }, signal, undefined, RUN_LIMITS.totalMs)
