@@ -4,7 +4,7 @@
 import { plugin, read, set } from 'orca'
 import { assert, mockHost, mountWorker, test, type MockRequests } from 'orca/testing'
 import { attach, changeUiLanguage, clearResult, enhanceNow, enhanceOrSend, pickLevel, pickTarget, pressClearHistory, refineResult, refreshTargets, removeEntry, reuse, runNoticeAction, send, toggleItem } from './panel/actions.ts'
-import { busy, chatOnly, chats, confirmClearHistory, contextShown, draft, excluded, files, filteredHistory, history, historyByProject, historyOpen, historyScope, lastRun, level, notice, put, result, resultFor, tab, target, targets, type AttachedFile, type Target } from './panel/state.ts'
+import { busy, chatOnly, chats, confirmClearHistory, contextShown, draft, excluded, files, filteredHistory, history, historyByProject, historyOpen, historyScope, lastRun, level, notice, put, result, resultFor, style, tab, target, targets, type AttachedFile, type Target } from './panel/state.ts'
 import { mountPanel } from './panel/testing.ts'
 import { contextUnread, enterKey, listedContext, targetLabel, type EnterPress } from './panel/view.ts'
 import { msg, withMessage } from './messages.ts'
@@ -687,6 +687,26 @@ test('a history entry is not opened over a run: its answer and its context list 
   runs[1]()
   await away
   assert.deepEqual([read(draft), read(result)], ['from the history', 'Better: from the history'])
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('Undo of an opened history entry brings back the style that was picked before it, and leaves it alone after Clear', async () => {
+  const { view } = await shop()
+  set(style, 'detailed')
+  put(draft, 'my own request')
+  reuse(entry('h1', 'first entry', 'Shop'))
+  reuse({ ...entry('h2', 'second entry', 'Shop'), style: 'concise' })
+  assert.equal(read(style), 'concise')
+  await pressUndo()
+  assert.deepEqual([read(draft), read(style)], ['my own request', 'detailed'])
+  put(result, 'edited by hand')
+  clearResult()
+  set(style, 'concise')
+  await pressUndo()
+  assert.deepEqual([read(result), read(style)], ['edited by hand', 'concise'])
+  set(style, null)
+  put(result, '')
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })
