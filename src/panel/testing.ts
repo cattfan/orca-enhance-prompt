@@ -1,6 +1,7 @@
 // testing.ts: the panel for tests. Its state, actions and wiring (state.ts, actions.ts, view.ts,
 // setup.ts) run on Orca's panel runtime with nothing drawn: a test calls the actions and reads the
 // atoms, which is the code the web panel (web/src) runs under its buttons. Orca never loads this file.
+import { after } from 'node:test'
 import { mount, type MockHost, type MountOptions, type TestPanel } from 'orca/testing'
 import { closePanel, wirePanel } from './setup.ts'
 
@@ -61,6 +62,9 @@ export async function mountPanel(host: MockHost, options: Omit<MountOptions, 'ho
     },
     { host, ...options }
   )
+  // A test that fails before it closes its panel would leave a run's clock going, and the suite would
+  // wait for it until it is stopped from outside instead of saying what failed.
+  after(() => view.unmount())
   await view.settled()
   return view
 }
