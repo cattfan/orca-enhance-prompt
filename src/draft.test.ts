@@ -917,3 +917,29 @@ test('what the first word of an input is, by its shape alone: a command, or a fi
     assert.deepEqual(commandInInput(`/review ${request}`), { command: '/review', request: true }, request)
   }
 })
+
+test('a long run is announced once its prompt is in the input, and not when a press stopped it after the model had answered', async () => {
+  const { now } = Date
+  try {
+    for (const stops of [false, true]) {
+      let clock = 0
+      let answer: string | null = null
+      Date.now = () => now() + clock
+      const long = await setup({ settings: { notifyWhenDone: true }, answer: async () => ((clock = 9000), ENHANCED) })
+      const { of } = SCREENS
+      SCREENS.of = async (id) => {
+        // The first look since the model answered.
+        if (stops && answer === null) answer = await ((answer = ''), long.press())
+        return of(id)
+      }
+      await long.press()
+      await until(() => (stops ? !!answer : long.box.text === ENHANCED), 'typed or stopped')
+      await idle(long)
+      if (stops) assert.equal(answer, 'Stopped: your text stays as you typed it.')
+      assert.deepEqual([long.told(), long.box.text], stops ? [[], 'login page is broken'] : [['Enhanced prompt ready (gpt-4.1-mini, 9 s)'], ENHANCED])
+      await long.worker.deactivate()
+    }
+  } finally {
+    Date.now = now
+  }
+})
