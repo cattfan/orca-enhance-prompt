@@ -66,6 +66,7 @@ let models = {
     { id: 'claude-code', label: 'Claude Code (subscription)', provider: 'cli', baseUrl: '', model: '' }
   ],
   fromEnv: false,
+  envKeys: ['OPENAI_API_KEY'],
   hookProfileId: null,
   selectorProfileId: null
 }

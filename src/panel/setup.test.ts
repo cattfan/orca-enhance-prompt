@@ -4,7 +4,7 @@ import { read, settings } from 'orca'
 import { assert, mockHost, test, type MockRequests } from 'orca/testing'
 import { PRESETS } from '../presets.ts'
 import { beginRun, cancel, enhanceNow } from './actions.ts'
-import { consents, defaults, draft, notice, privacy, put, result, rulesState, run, targets } from './state.ts'
+import { consents, defaults, draft, models, notice, privacy, put, result, rulesState, run, targets } from './state.ts'
 import { mountPanel } from './testing.ts'
 
 const base: MockRequests = {
@@ -60,6 +60,16 @@ test("a setting changed outside the panel (Orca's Settings) is followed at once"
   await view.settled()
   assert.equal(read(defaults).style, 'bugfix')
   assert.equal(read(privacy).allowTerminalSend, false)
+  await view.unmount()
+})
+
+test('turning environment keys on or off asks for the models again: which key each has depends on it', async () => {
+  const requests: MockRequests = { ...base, 'models.get': async () => ({ ...(base['models.get'] as object), envKeys: (await settings.get('allowEnvKeys')) === false ? [] : ['OPENAI_API_KEY'] }) as never }
+  const view = await mountPanel(mockHost({ requests, settings: { allowEnvKeys: false } }))
+  assert.deepEqual(read(models)?.envKeys, [])
+  await settings.set('allowEnvKeys', true)
+  await view.settled()
+  assert.deepEqual(read(models)?.envKeys, ['OPENAI_API_KEY'])
   await view.unmount()
 })
 

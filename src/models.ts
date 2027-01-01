@@ -1,7 +1,7 @@
 // Model profiles in storage, their keys in secrets, and the fallback chain.
 import type { OrcaWorkerApi } from 'orca/worker'
 import { runCli, type CliKind } from './cli.ts'
-import { complete, isLocalUrl, isTransient, LlmError, messageOf } from './llm.ts'
+import { asksForKey, complete, isTransient, LlmError, messageOf } from './llm.ts'
 import { english, msg, type Message } from './messages.ts'
 import { imageSupport, type ImageData } from './images.ts'
 import {
@@ -45,6 +45,12 @@ async function envKeysAllowed(orca: OrcaWorkerApi): Promise<boolean> {
   return (await orca.settings.get('allowEnvKeys').catch(() => true)) !== false
 }
 
+/** The presets' environment variables that are set, by name: none when the person keeps them out of it. */
+export async function envKeyNames(orca: OrcaWorkerApi): Promise<string[]> {
+  if (!(await envKeysAllowed(orca))) return []
+  return PRESETS.map((preset) => preset.env).filter((env) => env && process.env[env])
+}
+
 export async function loadModels(orca: OrcaWorkerApi): Promise<ModelsConfig & { fromEnv: boolean }> {
   const config = parseModelsConfig(await orca.storage.get(MODELS_KEY))
   if (config.profiles.length > 0 || !(await envKeysAllowed(orca))) {
@@ -58,8 +64,7 @@ export async function saveModels(orca: OrcaWorkerApi, config: ModelsConfig): Pro
 }
 
 export function needsKey(profile: ModelProfile): boolean {
-  if (profile.provider === 'cli') return false
-  return !(profile.provider === 'openai' && isLocalUrl(effectiveBaseUrl(profile)))
+  return profile.provider !== 'cli' && asksForKey(profile.provider, effectiveBaseUrl(profile))
 }
 
 export function effectiveBaseUrl(profile: ModelProfile): string {
