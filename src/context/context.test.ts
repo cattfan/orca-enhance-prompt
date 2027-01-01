@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, test } from 'orca/testing'
-import { compilePatterns, isExcluded, isSensitive, readText, treeSummary, walkFiles } from './files.ts'
+import { compileExcludes, compilePatterns, isExcluded, isSensitive, readText, treeSummary, walkFiles } from './files.ts'
 import { isIgnored, parseIgnore } from './gitignore.ts'
 import { cachedStatic, fitBudget, staticParts, type ContextItem } from './index.ts'
 import { readmeDigest } from './instructions.ts'
@@ -94,6 +94,43 @@ test('sensitive files and exclude patterns', () => {
   assert.ok(isExcluded('yarn.lock', patterns))
   assert.ok(isExcluded('src/api/types.gen.ts', patterns))
   assert.ok(!isExcluded('src/distance.ts', patterns))
+})
+
+test('an exclude pattern written the way a .gitignore or Windows writes it holds the files back: a slash at the start, "./", backslashes, braces', () => {
+  const held = (pattern: string) => ['internal/notes.md', 'packages/a/internal/notes.md', 'internal.md', 'src/app.ts'].filter((path) => isExcluded(path, compileExcludes(pattern)))
+  const anywhere = ['internal/notes.md', 'packages/a/internal/notes.md']
+  const atRoot = ['internal/notes.md']
+  // A slash at the start says "from the project's root".
+  assert.deepEqual(held('/internal/'), atRoot)
+  assert.deepEqual(held('/internal'), atRoot)
+  assert.deepEqual(held('/internal/notes.md'), atRoot)
+  assert.deepEqual(held('\\internal\\'), atRoot)
+  // "./" is dropped, and a backslash is a slash.
+  for (const pattern of ['./internal/', '.\\internal\\', 'internal\\']) assert.deepEqual(held(pattern), anywhere, pattern)
+  for (const pattern of ['internal\\notes.md', './internal/notes.md', 'internal\\*.md']) assert.deepEqual(held(pattern), atRoot, pattern)
+  assert.deepEqual(held('{internal,private}/'), anywhere)
+  assert.deepEqual(held('*.{md,txt}'), ['internal/notes.md', 'packages/a/internal/notes.md', 'internal.md'])
+  // What worked before means what it did; a line with nothing but slashes and dots names nothing.
+  assert.deepEqual(held('internal/'), anywhere)
+  assert.deepEqual(held('internal/notes.md'), atRoot)
+  assert.deepEqual(held('notes.md'), anywhere)
+  for (const pattern of ['/', './', '\\', '.\\', '//']) assert.deepEqual(held(pattern), [], pattern)
+  // The default's folder names still stop at the agent folders, and with a slash in front they are the root's own.
+  assert.ok(!isExcluded('.claude/skills/build/SKILL.md', compileExcludes('build\\')) && isExcluded('apps/web/build/index.js', compileExcludes('build\\')))
+  assert.ok(isExcluded('build/index.js', compileExcludes('/build/')) && !isExcluded('apps/web/build/index.js', compileExcludes('/build/')))
+})
+
+test('braces in a pattern stand for each of their alternatives; a name that only holds braces is that name, and a pattern of endless alternatives costs nothing', () => {
+  const matches = (pattern: string, paths: string[]) => paths.filter((path) => isExcluded(path, compilePatterns(pattern)))
+  const files = ['src/a.ts', 'src/ui/b.tsx', 'src/c.css', 'web/d.ts', 'lib/e.ts']
+  assert.deepEqual(matches('src/**/*.{ts,tsx}', files), ['src/a.ts', 'src/ui/b.tsx'])
+  assert.deepEqual(matches('{src,web}/**/*.ts', files), ['src/a.ts', 'web/d.ts'])
+  assert.deepEqual(matches('{src/{ui,api},lib}/**', files), ['src/ui/b.tsx', 'lib/e.ts'])
+  // One alternative is no choice: the braces are part of the name, and so is one that never closes.
+  assert.deepEqual(matches('app/{id}/page.ts', ['app/{id}/page.ts', 'app/id/page.ts']), ['app/{id}/page.ts'])
+  assert.deepEqual(matches('a{b,c.ts', ['a{b,c.ts', 'ab']), ['a{b,c.ts'])
+  assert.deepEqual(matches('{a,b}.ts', ['{a,b}.ts', 'a.ts']), ['{a,b}.ts', 'a.ts'])
+  assert.ok(compilePatterns('{a,b}'.repeat(40)).length < 1000)
 })
 
 test('files that hold credentials by convention are never read or searched: every spelling of .env, SSH keys, the sign-in files of tools', async () => {

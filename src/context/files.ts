@@ -98,15 +98,64 @@ export function compileExcludes(lines: string): RegExp[] {
   return compilePatterns(lines, true)
 }
 
-/** `*` matches within a segment, `**` across segments; a pattern without `/` matches any segment or the name. */
+/** The first `{a,b}` of a pattern and what it offers; null without one. `{id}` offers no choice: it is part of a name. */
+function braceChoice(pattern: string): { start: number; end: number; options: string[] } | null {
+  for (let start = pattern.indexOf('{'); start >= 0; start = pattern.indexOf('{', start + 1)) {
+    const options: string[] = []
+    let depth = 0
+    let from = start + 1
+    for (let at = start; at < pattern.length; at++) {
+      const char = pattern[at]
+      if (char === '{') depth++
+      else if (char === ',' && depth === 1) {
+        options.push(pattern.slice(from, at))
+        from = at + 1
+      } else if (char === '}' && --depth === 0) {
+        if (options.length > 0) return { start, end: at + 1, options: [...options, pattern.slice(from, at)] }
+        break
+      }
+    }
+  }
+  return null
+}
+
+/** Longer patterns, and those with more alternatives, are taken as they are written: a project's rule file is not ours to trust. */
+const MAX_BRACE_PATTERN = 1000
+const MAX_ALTERNATIVES = 500
+
+/** `src/*.{ts,tsx}` as `src/*.ts` and `src/*.tsx`. The pattern itself stays too, for a file that is called that. */
+function expandBraces(pattern: string): string[] {
+  if (pattern.length > MAX_BRACE_PATTERN) return [pattern]
+  const open = [pattern]
+  const done = [pattern]
+  while (open.length > 0) {
+    const next = open.pop()!
+    const choice = braceChoice(next)
+    if (choice) open.push(...choice.options.map((option) => next.slice(0, choice.start) + option.trim() + next.slice(choice.end)))
+    else if (next !== pattern) done.push(next)
+    if (open.length + done.length > MAX_ALTERNATIVES) return [pattern]
+  }
+  return done
+}
+
+/**
+ * `*` matches within a segment, `**` across segments; a pattern without `/` matches any segment or
+ * the name, and one that begins with `/` starts at the project's root, as in a .gitignore. `./` at
+ * the start says nothing, and a `\` (a path as Windows writes it) is a `/`.
+ */
 export function compilePatterns(lines: string, asExcludes = false): RegExp[] {
   return lines
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => line && !line.startsWith('#'))
-    .map((pattern) => {
+    .flatMap(expandBraces)
+    .flatMap((written) => {
+      const pattern = written.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '')
+      const fromRoot = pattern.startsWith('/')
       const dirOnly = pattern.endsWith('/')
-      const body = pattern.replace(/\/$/, '')
+      const body = pattern.replace(/^\/+|\/+$/g, '')
+      // Nothing but slashes: no path is called that.
+      if (!body) return []
       const escaped = body
         .replace(/[.+^${}()|[\]\\]/g, '\\$&')
         .replace(/\*\*\//g, '\u0001')
@@ -115,7 +164,7 @@ export function compilePatterns(lines: string, asExcludes = false): RegExp[] {
         .replace(/\?/g, '[^/]')
         .replace(/\u0001/g, '(?:.*/)?')
         .replace(/\u0000/g, '.*')
-      if (body.includes('/')) {
+      if (fromRoot || body.includes('/')) {
         return new RegExp(`^${escaped}${dirOnly ? '/' : '(/|$)'}`, 'i')
       }
       if (asExcludes && dirOnly && OUTPUT_FOLDERS.has(body.toLowerCase())) {
