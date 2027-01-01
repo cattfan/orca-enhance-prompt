@@ -31,7 +31,7 @@ This part does not depend on your prompt, so it is cached per workspace and refr
 
 ### Deep
 
-- **Git**: `git status`, the last 6 commits, and the uncommitted diff (trimmed).
+- **Git**: `git status`, the last 6 commits, and the uncommitted diff (trimmed). In a workspace that is a folder of a larger repository, the status and the diff are those of that folder.
 - **Relevant code**: keywords, identifiers, paths and dotted names such as `agent.prompt.before` are taken from your request. They are searched with `git grep` and weighted by how rare each one is in the repo, so a specific name beats a common word like "timeout". In a very large repository a search that is not through after 8 seconds is stopped, and a line in the context list says that files may be missing. File names that match count too, and so do files you changed. A file that defines the name (a function, a class, a type) ranks above one that only mentions it. Of each of the best files the prompt gets the lines that say most about your request, numbered, each under the function or class it is in, then an outline of the file's other functions and classes; a short file is quoted whole. The tests that belong to a file are named with it.
 - **The package's own commands**: in a repository of several packages, the stack and commands of the packages the first three files are in (two packages at most), beside those of the root.
 

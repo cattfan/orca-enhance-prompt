@@ -585,6 +585,46 @@ test('the diff holds a path back in a workspace that is a folder of a larger rep
   }
 })
 
+test('in a workspace that is a folder of a larger repository the git status names that folder\'s files alone, each by its path in it', async () => {
+  const { changedPaths, gitStatus } = await import('./git.ts')
+  const { root, run, put, done } = await diffRepo('status-folder-', { 'my app/docs/internal/merger.md': 'one\n', 'my app/src/cart.ts': 'one\n', 'my app/src/old name.ts': 'a text to follow\n', 'my app/gone.ts': 'one\n', 'other/payroll.ts': 'one\n' })
+  const folder = join(root, 'my app')
+  try {
+    for (const path of ['my app/docs/internal/merger.md', 'my app/src/cart.ts', 'other/payroll.ts', 'my app/src/a new one.ts', 'other/new.ts']) put(path, 'two\n')
+    run('mv', 'my app/src/old name.ts', 'my app/src/name.ts')
+    rmSync(join(folder, 'gone.ts'))
+    const status = await gitStatus(folder)
+    assert.deepEqual([...(status?.changed ?? [])].sort(), [' D gone.ts', ' M docs/internal/merger.md', ' M src/cart.ts', '?? src/a new one.ts', 'R  src/old name.ts -> src/name.ts'])
+    assert.deepEqual(changedPaths(status?.changed ?? []).sort(), ['docs/internal/merger.md', 'gone.ts', 'src/a new one.ts', 'src/cart.ts', 'src/name.ts'])
+    // At the repository's root nothing is different.
+    assert.ok((await gitStatus(root))?.changed.includes(' M other/payroll.ts'))
+    // A folder git knows nothing of yet.
+    put('fresh/a.ts', 'one\n')
+    assert.deepEqual((await gitStatus(join(root, 'fresh')))?.changed, ['?? ./'])
+  } finally {
+    done()
+  }
+})
+
+test('a file in a merge conflict is in the git status by its path in the workspace too', async () => {
+  const { changedPaths, gitStatus } = await import('./git.ts')
+  const { root, run, put, done } = await diffRepo('status-conflict-', { 'app/src/cart.ts': 'one\n' })
+  try {
+    run('checkout', '-q', '-b', 'side')
+    put('app/src/cart.ts', 'side\n')
+    run('commit', '-qam', 'side')
+    run('checkout', '-q', '-')
+    put('app/src/cart.ts', 'main\n')
+    run('commit', '-qam', 'main')
+    assert.throws(() => run('merge', '-q', 'side'))
+    const status = await gitStatus(join(root, 'app'))
+    assert.deepEqual(status?.changed, ['UU src/cart.ts'])
+    assert.deepEqual(changedPaths(status?.changed ?? []), ['src/cart.ts'])
+  } finally {
+    done()
+  }
+})
+
 test('git diff leaves out the changed lines of an MCP configuration or an agent tool\'s settings, also when git tracks the file', async () => {
   const { execFileSync } = await import('node:child_process')
   const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import('node:fs')

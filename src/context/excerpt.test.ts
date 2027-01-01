@@ -251,6 +251,30 @@ test('Deep adds the commands of the package a relevant file is in and names its 
   await held.deactivate()
 })
 
+test('in a workspace that is a folder of a larger repository, no file outside it and none a pattern holds back is named; a changed file ranks higher and brings its rules', async () => {
+  const at = project({
+    'app/docs/internal/merger-with-acme.md': 'one\n',
+    'app/src/login-a.ts': 'export const a = 1\n',
+    'app/src/login-b.ts': 'export const b = 1\n',
+    'app/.claude/rules/b.md': '---\npaths: src/login-b.ts\n---\nRule for b.\n',
+    'other/payroll-2027.ts': 'one\n'
+  })
+  for (const args of [['add', '-A'], ['commit', '-q', '-m', 'init']]) execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd: at, stdio: 'ignore' })
+  for (const path of ['app/docs/internal/merger-with-acme.md', 'other/payroll-2027.ts']) writeFileSync(join(at, path), 'two\n')
+  writeFileSync(join(at, 'app/src/login-b.ts'), 'export const b = 2\n')
+  const on = await worker(join(at, 'app'), { excludePatterns: 'docs/internal/' })
+  try {
+    const preview = (await on.request('context.preview', { prompt: 'fix the login', level: 'deep', text: true })) as { context: { id: string }[]; text?: string }
+    assert.match(String(preview.text), /^ M src\/login-b\.ts$/m)
+    assert.ok(!/merger|payroll/.test(String(preview.text)), preview.text)
+    const ids = preview.context.map((entry) => entry.id)
+    assert.deepEqual(ids.filter((id) => id.startsWith('file:')), ['file:src/login-b.ts', 'file:src/login-a.ts'])
+    assert.ok(ids.includes('rules:.claude/rules/b.md'), ids.join(', '))
+  } finally {
+    await on.deactivate()
+  }
+})
+
 test('at Max the files the model chose come before those the search found', async () => {
   const at = project({ 'src/a/login.ts': 'export function login() {}\n', 'src/b/session.ts': 'export const ttl = 1\n' })
   const realFetch = globalThis.fetch
