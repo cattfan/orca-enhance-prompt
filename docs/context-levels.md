@@ -50,7 +50,7 @@ Write the names you know, in backticks if you like (`` `validateSession` ``, `sr
 
 - Opening **Options** gathers everything for the current level without calling a model, and lists it below the options. Picking another level there reads the list again, for that level.
 - After each enhance, that list shows each item used, with its size. Untick an item and it is left out of the next enhance.
-- Items are kept in priority order (rules, stack, files, git, terminal, tree) and trimmed to fit a budget per level, so a huge README cannot crowd out your code. The item that crosses the budget is cut at its end and marked as trimmed; terminal output (yours and other agents') is cut at its start instead, so its newest lines stay.
+- Items are kept in priority order (rules, stack, files, git, terminal, tree) and trimmed to fit a budget per level, so a huge README cannot crowd out your code. The item that crosses the budget is cut at its end and marked as trimmed; terminal output (yours and other agents') is cut at its start instead, so its newest lines stay. At Max the files and git leave room for the last 4,000 characters of the target terminal's output, so a project with much to show does not push out what the agent just printed.
 
 ## Never sent
 
