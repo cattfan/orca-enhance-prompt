@@ -1,10 +1,11 @@
 // "Send right after enhancing" (a switch of the panel's own, off until confirmed) and saving as a
 // file, with nothing drawn (src/panel/testing.ts). The one-step send types a prompt nobody has read
 // into an agent, so what matters most here is every case in which it must not.
+import { after } from 'node:test'
 import { Button, read, set } from 'orca'
 import { assert, mockHost, mount, test, type MockHost } from 'orca/testing'
-import { attach, cancel, clearData, enhanceAndSend, enhanceNow, enhanceOrSend, exportHistory, refreshTargets, runNoticeAction, savePrompt, send, sendsAfterEnhance, setSendAfterEnhance } from './panel/actions.ts'
-import { busy, draft, files, historyFilter, notice, put, result, run, runWaits, sendAfterEnhance, target, type AttachedFile, type Target } from './panel/state.ts'
+import { attach, cancel, clearData, enhanceAndSend, enhanceNow, enhanceOrSend, exportHistory, previewContext, refreshTargets, runNoticeAction, savePrompt, send, sendsAfterEnhance, setSendAfterEnhance } from './panel/actions.ts'
+import { busy, contextShown, draft, files, historyFilter, lastRun, notice, parked, put, result, run, runWaits, sendAfterEnhance, target, uploads, type AttachedFile, type Target } from './panel/state.ts'
 import { closePanel, wirePanel } from './panel/setup.ts'
 import { dictionaries } from './i18n.ts'
 import { mountPanel } from './panel/testing.ts'
@@ -787,5 +788,87 @@ test('the one-step send waits for a file still being attached, and a second Ctrl
   assert.deepEqual(view.errors, [])
   put(files, [])
   set(sendAfterEnhance, false)
+  await view.unmount()
+})
+
+test('"Delete everything" stops what is still going first: the answer of a run, a context list and a file on its way are not saved after it', async () => {
+  const order: string[] = []
+  const shop = { targets: [agent('done')], workspace: 'main', project: 'Shop', workspaceId: 'w1' }
+  let place = shop
+  let respond: (() => void) | null = null
+  let listed: (() => void) | null = null
+  const item = { id: 'file:secret-plan.ts', kind: 'file', label: 'secret-plan.ts', chars: 10 }
+  const host = mockHost({
+    requests: {
+      'models.get': models,
+      'targets.list': () => place,
+      'prompt.enhance': (input) => new Promise((resolve) => (respond = () => resolve({ ...answer(`Better: ${input.prompt}`), context: [item] }))),
+      'context.preview': () => new Promise((resolve) => (listed = () => resolve({ context: [item], notes: [], chars: 10 }))),
+      'data.clear': () => {
+        order.push('clear')
+        return { ok: true }
+      },
+      'data.summary': { history: 0, profiles: 0, keys: 0, catalogs: 0 }
+    }
+  })
+  const view = await mountPanel(host)
+  const abort = AbortController.prototype.abort
+  after(() => (AbortController.prototype.abort = abort))
+  const saved = () => JSON.stringify(view.persisted.plugin)
+  const nothingLeft = (when: string) => {
+    assert.deepEqual([read(result), read(lastRun), read(contextShown), read(files), read(parked)], ['', null, [], [], {}], when)
+    assert.ok(!/fix the login page|secret-plan/.test(saved()), `${when}: ${saved()}`)
+    assert.equal(read(busy), null, when)
+    assert.equal(read(run), null, when)
+  }
+
+  // A run of the project in view, and one of a project that is no longer in view.
+  for (const moved of [false, true]) {
+    place = shop
+    await refreshTargets()
+    respond = null
+    put(draft, 'fix the login page')
+    const running = enhanceNow()
+    await until(() => respond !== null)
+    if (moved) {
+      place = { targets: [agent('done', 't2')], workspace: 'main', project: 'Billing', workspaceId: 'w2' }
+      await refreshTargets()
+    }
+    // The worker is told to stop before it is told to delete.
+    order.length = 0
+    AbortController.prototype.abort = function (reason?: unknown) {
+      order.push('stop')
+      abort.call(this, reason)
+    }
+    await clearData('all')
+    AbortController.prototype.abort = abort
+    assert.equal(order[0], 'stop', `the run was still going when the data was deleted: ${order.join(', ')}`)
+    respond!()
+    await running
+    nothingLeft(moved ? 'a run of another project' : 'a run')
+  }
+
+  put(draft, 'fix the login page')
+  const reading = previewContext()
+  await until(() => listed !== null)
+  await clearData('all')
+  listed!()
+  await reading
+  nothingLeft('a context list')
+
+  let finish: (file: AttachedFile) => void = () => undefined
+  let signal: AbortSignal | undefined
+  const attaching = attach([
+    { name: 'plan.png', upload: (stop) => new Promise((resolve) => ((signal = stop), (finish = resolve))) },
+    { name: 'next.png', upload: () => Promise.reject(new Error('a file after the wipe was still uploaded')) }
+  ])
+  await clearData('all')
+  assert.equal(signal?.aborted, true, 'the upload goes on writing to the disk')
+  set(notice, null)
+  finish({ path: '/tmp/attachments/att-9/plan.png', name: 'plan.png', bytes: 10, type: 'image/png' })
+  await attaching
+  nothingLeft('a file on its way')
+  assert.deepEqual([read(uploads), read(notice)], [[], null])
+  assert.deepEqual(view.errors, [])
   await view.unmount()
 })

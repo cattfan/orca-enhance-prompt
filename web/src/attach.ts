@@ -49,7 +49,7 @@ function nameOf(file: File): string {
   return `pasted-${stamp}.${extension}`
 }
 
-async function uploadOne(file: File, name: string): Promise<AttachedFile> {
+async function uploadOne(file: File, name: string, signal: AbortSignal): Promise<AttachedFile> {
   const bytes = new Uint8Array(await file.arrayBuffer())
   const id = newId()
   const total = Math.max(1, Math.ceil(bytes.length / CHUNK))
@@ -57,7 +57,7 @@ async function uploadOne(file: File, name: string): Promise<AttachedFile> {
   for (let index = 0; index < total; index += 1) {
     const data = toBase64(bytes.subarray(index * CHUNK, (index + 1) * CHUNK))
     // The first piece says the whole size, so the worker can refuse a file that is too large at once.
-    answer = await plugin.request('attachments.put', { id, name, index, total, data, ...(index === 0 ? { size: bytes.length } : {}) }, { timeoutMs: 60_000 })
+    answer = await plugin.request('attachments.put', { id, name, index, total, data, ...(index === 0 ? { size: bytes.length } : {}) }, { timeoutMs: 60_000, signal })
   }
   const done = answer as { path: string; bytes: number }
   // A text file's length: it is a row of the context list from now on (view.ts, listedContext).
@@ -82,8 +82,8 @@ export async function attachFiles(list: readonly File[]): Promise<void> {
       const name = nameOf(file)
       return {
         name,
-        upload: async () => {
-          const attached = await uploadOne(file, name)
+        upload: async (signal) => {
+          const attached = await uploadOne(file, name, signal)
           if (file.type.startsWith('image/')) previews.set(attached.path, URL.createObjectURL(file))
           return attached
         }
