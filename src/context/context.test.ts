@@ -397,9 +397,11 @@ test('a path under "Always include files" is held back by a pattern however it i
   try {
     mkdirSync(join(root, 'docs'))
     writeFileSync(join(root, 'docs/plan.md'), 'The plan.\n')
-    for (const path of ['docs/plan.md', './docs/plan.md', 'docs\\plan.md']) {
-      const parts = await staticParts(root, [path], true, false, undefined, undefined, '/docs/')
-      assert.ok(!parts.items.some((item) => item.content.includes('The plan.')), path)
+    for (const path of ['docs/plan.md', './docs/plan.md', 'docs\\plan.md', 'docs//plan.md', 'docs/./plan.md', '.\\docs\\.\\plan.md']) {
+      for (const pattern of ['/docs/', 'docs/plan.md']) {
+        const parts = await staticParts(root, [path], true, false, undefined, undefined, pattern)
+        assert.ok(!parts.items.some((item) => item.content.includes('The plan.')), `${path} ${pattern}`)
+      }
     }
   } finally {
     rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
