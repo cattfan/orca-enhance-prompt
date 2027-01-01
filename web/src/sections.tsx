@@ -275,7 +275,9 @@ function ProfileForm() {
   const view = read(models)
   // Set up on a CLI found at the bottom of the tab opens this form higher up: bring it into view.
   const box = useRef<HTMLDivElement>(null)
-  useEffect(() => box.current?.scrollIntoView({ block: 'nearest' }), [])
+  useEffect(() => {
+    box.current?.scrollIntoView({ block: 'nearest' })
+  }, [])
   if (!current || !view) return null
   const cli = current.provider === 'cli'
   const editing = Boolean(current.id)
