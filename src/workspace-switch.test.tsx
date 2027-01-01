@@ -782,6 +782,24 @@ test('a draft written while Orca could not name the project is there again once 
   await view.unmount()
 })
 
+test('a project Orca cannot tell apart gets its file also when the upload ends after the person came back to it', async () => {
+  const main = (terminalId: string) => ({ targets: [{ terminalId, label: 'Claude', agent: 'claude' }], workspace: 'main' })
+  let place = main('t-first')
+  const view = await mountPanel(twoProjects({ 'targets.list': () => place }).host)
+  // Nothing but the file on its way: nothing is parked that would say where it belongs.
+  const shot = slowFile('shot.png')
+  const attaching = attach([shot.item])
+  for (const terminalId of ['t-second', 't-first']) {
+    place = main(terminalId)
+    await refreshTargets()
+  }
+  shot.finish()
+  await attaching
+  assert.deepEqual(read(files), [shot.file], 'the file is not in the project in view')
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
 const listItem = (id: string) => ({ id, kind: 'file', label: id, chars: 10 })
 
 test('a context list read for one project is not shown or saved under another: the one in view is read instead', async () => {
