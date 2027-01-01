@@ -4,7 +4,7 @@ import { after } from 'node:test'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { PluginPanelEvents } from 'orca'
-import { afterEach, assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
+import { afterEach, assert, hostError, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
 import { findFocusedWorkspace, projectNameOf } from './context/index.ts'
 import { forgetTerminals, terminalsSaved } from './context/terminals.ts'
 import { PANEL_REQUEST_LIMIT_MS } from './protocol.ts'
@@ -303,6 +303,65 @@ test('model profiles: add with key, reorder, roles, delete', async () => {
   assert.equal(view.profiles.length, 1)
   assert.equal(host.data().secrets[`apiKey.${gpt.id}`], undefined)
   await worker.deactivate()
+})
+
+test('a saved key goes to no other address: a model given another provider or address without a key loses the saved one first', async () => {
+  const calls = stubFetch(() => openaiAnswer('fine'))
+  const saved = profile('gpt', 'openai')
+  const start = (results: Record<string, unknown> = {}) =>
+    mockHost({ settings: { allowEnvKeys: false }, storage: { models: { profiles: [saved] } }, secrets: { 'apiKey.gpt': 'crafted-openai-key' }, results: hostFor(null, results) })
+  const sentTo = () => calls.splice(0).map((call) => `${new URL(call.url).host} ${call.headers.authorization ?? 'no key'}`)
+  const run = (worker: TestWorker) => worker.request('prompt.enhance', { prompt: 'abc def', level: 'off' })
+
+  // Another provider picked, another address typed, a subscription CLI picked and then an API again.
+  const groq = { ...saved, preset: 'groq', baseUrl: '' }
+  for (const steps of [[groq], [{ ...saved, baseUrl: 'https://llm.example.net/v1' }], [{ ...saved, preset: 'codex', provider: 'cli' as const, baseUrl: '' }, groq]]) {
+    const host = start()
+    const worker = await mountWorker(main, { host })
+    let view = await worker.request('models.get')
+    for (const step of steps) view = await worker.request('models.save', step as never)
+    await assert.rejects(run(worker), /no API key/i)
+    assert.deepEqual(sentTo(), [], 'a request went out')
+    assert.equal(view.profiles[0].keySource, 'none')
+    assert.deepEqual(host.data().secrets, {})
+    await worker.deactivate()
+  }
+
+  // A key typed for the new address is the one that goes there.
+  const typed = await mountWorker(main, { host: start() })
+  await typed.request('models.save', { ...groq, apiKey: 'crafted-groq-key' } as never)
+  await run(typed)
+  assert.deepEqual(sentTo(), ['api.groq.com Bearer crafted-groq-key'])
+  await typed.deactivate()
+
+  // Another name or model, or the same address written another way, keeps the key.
+  for (const change of [{ name: 'Mine', model: 'gpt-4.1' }, { baseUrl: '' }, { baseUrl: 'https://API.openai.com/v1/' }, { preset: 'custom' }]) {
+    const worker = await mountWorker(main, { host: start() })
+    await worker.request('models.save', { ...saved, ...change } as never)
+    await run(worker)
+    assert.deepEqual(sentTo(), ['api.openai.com Bearer crafted-openai-key'], JSON.stringify(change))
+    await worker.deactivate()
+  }
+})
+
+test('a saved key that cannot be removed keeps its model at its old address; with no key saved there is nothing to remove', async () => {
+  const refuses = {
+    'secrets.delete': () => {
+      throw new Error('secret store unavailable')
+    }
+  }
+  const saved = profile('gpt', 'openai')
+  const moved = { ...saved, preset: 'groq', baseUrl: 'https://api.groq.com/openai/v1' } as never
+  const host = mockHost({ storage: { models: { profiles: [saved] } }, secrets: { 'apiKey.gpt': 'crafted-openai-key' }, results: hostFor(null, refuses) })
+  const worker = await mountWorker(main, { host })
+  await assert.rejects(worker.request('models.save', moved), /could not remove the API key saved for the old address/)
+  const [kept] = (await worker.request('models.get')).profiles
+  assert.deepEqual([kept.preset, kept.effectiveBaseUrl, kept.keySource], ['openai', 'https://api.openai.com/v1', 'secret'])
+  await worker.deactivate()
+
+  const keyless = await mountWorker(main, { host: mockHost({ storage: { models: { profiles: [saved] } }, results: hostFor(null, refuses) }) })
+  assert.equal((await keyless.request('models.save', moved)).profiles[0].preset, 'groq')
+  await keyless.deactivate()
 })
 
 test('refuses a non-https remote base URL', async () => {

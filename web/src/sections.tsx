@@ -5,6 +5,7 @@ import { read, set, update } from 'orca'
 import { ArrowDownIcon, ArrowUpIcon, ChevronRightIcon, RotateCcwIcon, CheckIcon, CopyIcon, DownloadIcon, EllipsisVerticalIcon, ExternalLinkIcon, PencilIcon, PlugZapIcon, PlusIcon, RefreshCwIcon, Settings2Icon, Trash2Icon } from 'lucide-react'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { currentLanguage, t } from '../../src/i18n.ts'
+import { keepsSavedKey } from '../../src/llm.ts'
 import { presetById, type ProfileView } from '../../src/presets.ts'
 import type { HookRecord } from '../../src/protocol.ts'
 import { isStyle, STYLE_LABELS } from '../../src/prompts.ts'
@@ -268,7 +269,10 @@ function ProfileForm() {
   const cli = current.provider === 'cli'
   const editing = Boolean(current.id)
   const preset = presetById(current.preset)
-  const keyHint = editing ? t('Leave empty to keep the saved key') : preset.env ? t('Or set {env}', { env: preset.env }) : t('Not needed for local servers')
+  // A saved key stays with the address it was saved for (the worker removes it on save).
+  const saved = view.profiles.find((profile) => profile.id === current.id)
+  const moved = saved !== undefined && !keepsSavedKey(saved.effectiveBaseUrl, current.baseUrl.trim() || preset.baseUrl)
+  const keyHint = editing && !moved ? t('Leave empty to keep the saved key') : preset.env ? t('Or set {env}', { env: preset.env }) : t('Not needed for local servers')
   const httpNote = cli ? null : plainHttpNote(current.baseUrl || preset.baseUrl)
   const invalid = !current.name.trim() || (cli ? current.preset === 'custom-cli' && !current.command?.trim() : !(current.baseUrl.trim() || preset.baseUrl) || Boolean(httpNote?.refused))
   return (
@@ -320,6 +324,7 @@ function ProfileForm() {
         <>
           <Field label={t('API key')}>
             <Input className="h-8" type="password" placeholder={keyHint} value={current.apiKey} onChange={(event) => patchForm({ apiKey: event.target.value })} />
+            {moved && saved.keySource === 'secret' ? <span className="text-warning-foreground text-xs">{t('The saved key belongs to the old address: saving removes it. Type the key for this one, if it needs one.')}</span> : null}
           </Field>
           <Field label={t('Max tokens')}>
             <Pick

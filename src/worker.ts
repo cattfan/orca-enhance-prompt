@@ -41,7 +41,7 @@ import { CONSENTS_KEY, NEEDS_CONSENT, parseConsents, parseOtherAgentsLimits, par
 import { createProgress, planSteps, type StepReporter } from './progress.ts'
 import { MODELS_KEY } from './presets.ts'
 import { BRAND, BRAND_SHORT } from './brand.ts'
-import { LlmError, messageOf, sameEndpoint } from './llm.ts'
+import { keepsSavedKey, LlmError, messageOf, sameEndpoint } from './llm.ts'
 import { english, msg, raw, render, withMessage, type Message } from './messages.ts'
 
 const AUTO_MODES = ['off', 'rules', 'ai'] as const
@@ -575,6 +575,19 @@ async function modelsView(orca: OrcaWorkerApi): Promise<ModelsView> {
 async function editableModels(orca: OrcaWorkerApi): Promise<ModelsConfig> {
   const { fromEnv: _fromEnv, ...config } = await loadModels(orca)
   return config
+}
+
+/** Removes the key saved for a model, if there is one; throws when it is still there afterwards. */
+async function removeSavedKey(orca: OrcaWorkerApi, id: string): Promise<void> {
+  // A key that cannot be read may be there all the same.
+  const key = await orca.secrets.get(secretName(id)).catch(() => 'unreadable')
+  if (key === null) return
+  try {
+    await orca.secrets.delete(secretName(id))
+  } catch (error) {
+    orca.log(`models.save: the old key was not removed: ${(error as Error).message}`)
+    throw hostError(msg('error.key_not_removed'), 'action_failed')
+  }
 }
 
 /** Prompt-independent context for the hook: whatever the cache holds for the focused workspace. */
@@ -1144,7 +1157,11 @@ function registerModelHandlers(orca: OrcaWorkerApi): void {
     const profile = normalizeProfile({ ...input, id })
     if (!profile) throw hostError(msg('error.invalid_profile'), 'invalid_params')
     // The key first: where this machine has no OS key store Orca refuses it, and a model saved
-    // without its key would look ready and fail on its first run.
+    // without its key would look ready and fail on its first run. A key saved for another address
+    // goes before the model moves, and a model whose key cannot be removed stays where it is.
+    if (!input.apiKey?.trim() && existing >= 0 && !keepsSavedKey(effectiveBaseUrl(config.profiles[existing]), effectiveBaseUrl(profile))) {
+      await removeSavedKey(orca, id)
+    }
     if (input.apiKey?.trim()) {
       try {
         await orca.secrets.set(secretName(id), input.apiKey.trim())

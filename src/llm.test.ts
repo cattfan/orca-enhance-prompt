@@ -2,7 +2,7 @@
 import { afterEach, assert, mockHost, mountWorker, test } from 'orca/testing'
 import { parseHistory } from './history.ts'
 import { isOwnNetworkHost, isThisMachineHost } from './addresses.ts'
-import { complete, LlmError, tokenLimitField, type LlmConfig } from './llm.ts'
+import { complete, keepsSavedKey, LlmError, tokenLimitField, type LlmConfig } from './llm.ts'
 import { needsKey } from './models.ts'
 import { plainHttpNote } from './panel/view.ts'
 import { DEFAULT_MAX_TOKENS, normalizeProfile } from './presets.ts'
@@ -101,6 +101,14 @@ test('plain http goes to this machine and to the person\'s own network, never fu
   assert.deepEqual(plainHttpNote('http://example.com/v1'), { text: 'The API base URL must use https (http is allowed only for this machine and your own network).', refused: true })
   assert.deepEqual(plainHttpNote(' http://192.168.1.50:11434/v1 '), { text: 'Plain http: what goes to this address (the prompt, its context, a key) crosses your network unencrypted.', refused: false })
   for (const quiet of ['http://localhost:11434/v1', 'http://127.0.0.1:1234/v1', 'https://api.openai.com/v1', 'https://192.168.1.50/v1', '', 'http://']) assert.equal(plainHttpNote(quiet), null, quiet)
+})
+
+test('a saved key stays with its address, however that is written, and with no other one', () => {
+  for (const same of ['https://api.openai.com/v1', 'https://API.openai.com/v1/', 'https://api.openai.com:443/v1']) assert.ok(keepsSavedKey('https://api.openai.com/v1', same), same)
+  for (const other of ['https://api.groq.com/openai/v1', 'https://api.openai.com.example.net/v1', 'https://api.openai.com:8443/v1', 'https://api.openai.com/v2', 'not an address', '']) assert.ok(!keepsSavedKey('https://api.openai.com/v1', other), other)
+  // An address that is none yet (half typed, left empty) has not moved while it stays as it was.
+  assert.ok(keepsSavedKey('', ''))
+  assert.ok(!keepsSavedKey('', 'https://api.openai.com/v1'))
 })
 
 test('an answer cut off at the token limit is an error naming the model and the limit, never a half-written prompt', async () => {
