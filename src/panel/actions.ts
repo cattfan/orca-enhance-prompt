@@ -89,10 +89,12 @@ const parkKey = (key: string, terminalIds: string[]) => (key.startsWith('name:')
 
 /** The key of what is parked for the project now listed with these terminals; null when nothing parked can be told to be its own. */
 function parkedKey(key: string, terminalIds: string[]): string | null {
-  if (!key.startsWith('name:') || terminalIds.length === 0) return key
-  const own = (entry: string) => entry.startsWith(`${key}\n`) && entry.split('\n').slice(1).some((id) => terminalIds.includes(id))
+  const named = key.startsWith('name:')
+  if (terminalIds.length === 0 || (!named && read(parked)[key])) return key
+  // A project Orca can tell now may have been left while it could not: it was parked under its name then.
+  const own = (entry: string) => entry.startsWith(named ? `${key}\n` : 'name:') && entry.split('\n').slice(1).some((id) => terminalIds.includes(id))
   // Also a composer with nothing in it but what is still on its way to it (an attached file).
-  return [...Object.keys(read(parked)), ...[...homes].map((home) => home.key ?? '')].find(own) ?? null
+  return [...Object.keys(read(parked)), ...[...homes].map((home) => home.key ?? '')].find(own) ?? (named ? null : key)
 }
 
 /**
