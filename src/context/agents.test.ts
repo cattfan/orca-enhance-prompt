@@ -173,6 +173,66 @@ test('a secret is masked in the shapes source code gives it; names and addresses
   assert.equal(redactCode(file).split('\n')[5], 'line 6')
 })
 
+test('in source code and JSON the password of a connection string is masked, and only the password; a placeholder stays', () => {
+  const value = ['S3cret', 'Pass99'].join('')
+  const masked = [
+    // An address with a sign-in part, in code, in JSON, in a comment.
+    `export const url = process.env.DB ?? 'postgres://app:${value}@db.internal:5432/shop'`,
+    `  "DATABASE_URL": "postgres://app:${value}@db:5432/shop",`,
+    `const cache = new Redis("redis://:${value}@cache:6379")`,
+    `// mongodb+srv://app:${value}@cluster0.mongodb.net/shop`,
+    `+const url = \`amqp://\${user}:${value}@\${host}\``,
+    // An @ in the password: what stands before the last one is all of it.
+    `const url = 'mysql://app:p@${value}@db/shop'`,
+    // A row of pairs: ADO.NET, ODBC and Azure, then libpq.
+    `    "Default": "Server=db;Database=shop;User Id=app;Password=${value};Encrypt=true"`,
+    `var text = "Password=${value};Server=db";`,
+    `<add name="Default" connectionString="Data Source=db;Uid=app;Pwd=${value}" />`,
+    `  "Default": "Server=db;Password=\\"${value};x\\";Encrypt=true"`,
+    `"DefaultEndpointsProtocol=https;AccountName=shop;AccountKey=${value}/+==;EndpointSuffix=core.windows.net"`,
+    `db, err := sql.Open("postgres", "host=db port=5432 user=app password=${value} dbname=shop sslmode=disable")`,
+    // A parameter of an address: JDBC.
+    `String url = "jdbc:postgresql://db/shop?user=app&password=${value}&ssl=true";`,
+    `String url = "jdbc:sqlserver://db:1433;databaseName=shop;user=app;password=${value};";`
+  ]
+  for (const line of masked) {
+    const out = redactCode(line)
+    assert.ok(!out.includes(value), `not masked: ${line}`)
+    assert.equal(out.split('[redacted]').length, 2, out)
+    // What stands on both sides of the password is as it was.
+    const [before, behind] = out.split('[redacted]')
+    assert.ok(line.startsWith(before) && line.endsWith(behind) && before.length + behind.length > line.length - value.length - 8, out)
+  }
+  const kept = [
+    'const url = `postgres://${user}:${password}@${host}:${port}/${name}`',
+    'const url = `postgres://app:${encodeURIComponent(process.env.DB_PASSWORD)}@db/shop`',
+    'url = f"postgres://{user}:{password}@{host}/{name}"',
+    'url = "postgres://%s:%s@%s/%s" % (user, password, host, name)',
+    'url = "postgres://%(user)s:%(password)s@db/shop"',
+    '$url = "mysql://$user:$password@$host/shop";',
+    'url = "postgres://app:#{password}@db/shop"',
+    '// postgres://<user>:<password>@<host>/<name>',
+    'const url = "postgres://app:"+password+"@db/shop"',
+    "const url = 'postgres://' + user + ':' + password + '@' + host",
+    'const origin = "http://localhost:3000"; send("me@example.com")',
+    "import { x } from 'https://deno.land/std@0.200.0/http/mod.ts'",
+    'git clone ssh://git@github.com:22/acme/shop.git',
+    'var text = "Server=db;User Id=app;Password=" + password + ";";',
+    'var text = $"Server=db;User Id=app;Password={password};Encrypt=true";',
+    '"Default": "Server=db;User Id=app;Password=${DB_PASSWORD};"',
+    'dsn := fmt.Sprintf("host=%s user=%s password=%s dbname=%s", host, user, password, name)',
+    'String url = "jdbc:postgresql://db/shop?user=" + user + "&password=" + password;',
+    'body: "password=" + encodeURIComponent(password), type: "password=text"',
+    'this.user=user;this.password=readPassword();',
+    'var a="b";password=readPassword();user="c";'
+  ]
+  for (const line of kept) assert.equal(redactCode(line), line)
+  // One long line with nothing to find is read once, not again from each of its quotes.
+  const started = Date.now()
+  redactCode('"a=b;c",http://x/?a&'.repeat(10_000))
+  assert.ok(Date.now() - started < 1500, `took ${Date.now() - started} ms`)
+})
+
 test('in source code a secret given to its name by a call or as a fallback is masked; an ordinary second argument stays', () => {
   const value = ['Sup3rS3cret', 'Pw12abc'].join('')
   const masked = [
