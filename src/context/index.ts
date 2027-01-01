@@ -6,6 +6,7 @@
 //             commands of the packages they are in
 //   max       + AI-picked files from the tree, recent output of the agent terminal, and (Privacy
 //             "Read other agents' sessions", off by default) the other agents and their sessions
+import { posix } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { LlmError, messageOf } from '../llm.ts'
 import { english, msg, raw, type Message } from '../messages.ts'
@@ -364,9 +365,10 @@ export async function staticParts(
   onProgress(0.5)
   const files = listed.filter((file) => !isSensitive(file) && !isAgentConfig(file) && !isPersonalNotes(file) && allowed(file))
   const known = [...new Set([...listed, ...agentListed])].filter((file) => !isSensitive(file) && allowed(file))
-  // A file the person lists under "Always include files" is held back by a pattern like any other.
+  // A file the person lists under "Always include files" is held back by a pattern like any other,
+  // however its path is written (`docs//plan.md`, `.\docs\plan.md`).
   const [rulesResult, capabilities, stack] = await Promise.all([
-    readProjectRules(root, known, extraFiles.filter((file) => allowed(file.replace(/\\/g, '/').replace(/^(?:\.\/)+/, ''))), 9000),
+    readProjectRules(root, known, extraFiles.filter((file) => allowed(posix.normalize(file.replace(/\\/g, '/')))), 9000),
     discoverCapabilities(root, known),
     detectStack(root, known, listed)
   ])
