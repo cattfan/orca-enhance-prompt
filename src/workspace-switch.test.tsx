@@ -764,6 +764,24 @@ test('a newer list of terminals that Orca did not answer does not hide the older
   await view.unmount()
 })
 
+test('a draft written while Orca could not name the project is there again once it can, and in no other project', async () => {
+  const main = (terminalId: string, workspaceId?: string) => ({ targets: [{ terminalId, label: 'Claude', agent: 'claude' }], workspace: 'main', ...(workspaceId ? { workspaceId } : {}) })
+  let place = main('t-first')
+  const view = await mountPanel(twoProjects({ 'targets.list': () => place }).host)
+  const visit = async (next: typeof place) => {
+    place = next
+    await refreshTargets()
+    return read(draft)
+  }
+  put(draft, 'a task for the first main')
+  assert.equal(await visit(main('t-second', 'ws-second')), '')
+  assert.equal(await visit(main('t-first', 'ws-first')), 'a task for the first main', 'the draft is lost: nothing looks for it under the name')
+  assert.equal(await visit(main('t-second', 'ws-second')), '')
+  assert.equal(await visit(main('t-first', 'ws-first')), 'a task for the first main')
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
 const listItem = (id: string) => ({ id, kind: 'file', label: id, chars: 10 })
 
 test('a context list read for one project is not shown or saved under another: the one in view is read instead', async () => {
