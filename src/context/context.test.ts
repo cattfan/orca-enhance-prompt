@@ -47,7 +47,7 @@ test('a request in Vietnamese is read by its words: no keyword is the ASCII piec
   const weighted = weightedKeywords(requests[0])
   assert.deepEqual(scoreFiles(files, weighted, new Map(), new Set(), false), [])
   const { execFileSync } = await import('node:child_process')
-  const { gitGrepCount } = await import('./git.ts')
+  const { gitSearch } = await import('./git.ts')
   const root = mkdtempSync(join(tmpdir(), 'vi-words-'))
   const run = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: root })
   try {
@@ -58,10 +58,10 @@ test('a request in Vietnamese is read by its words: no keyword is the ASCII piec
     run('init', '-q')
     run('add', '-A')
     run('commit', '-q', '-m', 'init')
-    assert.deepEqual([...(await gitGrepCount(root, 'toán')).keys()], ['src/checkout/payment.ts'])
+    assert.deepEqual([...(await gitSearch(root, ['toán'], 20)).counts[0].keys()], ['src/checkout/payment.ts'])
     // As the gather does it: the words of four letters or more are searched in the content, then the files are scored.
     const searched = weighted.filter((entry) => entry.word.length >= 4)
-    const perWord = await Promise.all(searched.map((entry) => gitGrepCount(root, entry.word)))
+    const perWord = (await gitSearch(root, searched.map((entry) => entry.word), 20)).counts
     const content = contentScores(perWord, files.length, searched.map((entry) => entry.weight))
     assert.deepEqual(scoreFiles(files, weighted, content, new Set(), false).map((entry) => entry.path), ['src/checkout/payment.ts'])
   } finally {
@@ -135,7 +135,7 @@ test('braces in a pattern stand for each of their alternatives; a name that only
 
 test('files that hold credentials by convention are never read or searched: every spelling of .env, SSH keys, the sign-in files of tools', async () => {
   const { execFileSync } = await import('node:child_process')
-  const { gitDiff, gitGrepCount } = await import('./git.ts')
+  const { gitDiff, gitSearch } = await import('./git.ts')
   const secret = [
     // What docs/privacy.md promises: ".env*" and SSH keys.
     '.env', '.envrc', '.env-production', '.env_local', 'apps/api/.ENV.Local', 'id_rsa', 'id_dsa', 'id_ecdsa.pub', 'deploy/.ssh/config',
@@ -159,7 +159,7 @@ test('files that hold credentials by convention are never read or searched: ever
     // git is told the same names: its content search (which ranks the files to quote) leaves them out.
     const run = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: root })
     run('init', '-q')
-    const found = [...(await gitGrepCount(root, 'findmehere')).keys()].sort()
+    const found = [...(await gitSearch(root, ['findmehere'], 20)).counts[0].keys()].sort()
     assert.deepEqual(found, [...ordinary].sort())
     // A secret file under a new, ordinary name is still that file: the diff shows neither side.
     run('add', '-A')
@@ -609,7 +609,7 @@ test('git diff leaves out the changed lines of an MCP configuration or an agent 
 
 test('a changed file whose name only holds the letters "lock" is in the diff and in the content search; lockfiles are in neither', async () => {
   const { execFileSync } = await import('node:child_process')
-  const { gitDiff, gitGrepCount } = await import('./git.ts')
+  const { gitDiff, gitSearch } = await import('./git.ts')
   const source = ['src/clock.ts', 'src/blocklist.ts', 'src/unlock.ts', 'src/blocks/hero.ts', 'docs/locking.md']
   const lockfiles = [
     ...['package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lockb', 'Cargo.lock', 'go.sum'],
@@ -630,7 +630,7 @@ test('a changed file whose name only holds the letters "lock" is in the diff and
     run('commit', '-q', '-m', 'init')
     writeAll('two')
     const diff = await gitDiff(root, 20_000)
-    const found = await gitGrepCount(root, 'tickClock')
+    const found = (await gitSearch(root, ['tickclock'], 20)).counts[0]
     const inDiff = (path: string) => (diff?.stat ?? '').includes(path) && (diff?.diff ?? '').includes(`+++ b/${path}`)
     assert.deepEqual(source.filter((path) => !inDiff(path) || !found.has(path)), [], diff?.stat)
     assert.deepEqual(lockfiles.filter((path) => (diff?.stat ?? '').includes(path) || found.has(path)), [], diff?.stat)

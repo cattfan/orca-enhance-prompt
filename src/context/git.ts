@@ -1,15 +1,18 @@
 // Read-only git helpers. Fixed argument arrays, no shell; every call has a timeout and size cap.
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { killTree } from '../cli.ts'
 import { isAgentConfig, isSensitive, SENSITIVE_FOLDERS, SENSITIVE_NAMES } from './files.ts'
 import { redactFile } from './secrets.ts'
 
+// core.fsmonitor=false: a repository's own config cannot make a read run a program.
+const ALWAYS = ['-c', 'core.quotepath=off', '-c', 'color.ui=never', '-c', 'core.fsmonitor=false']
+const options = (cwd: string) => ({ cwd, windowsHide: true, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' } })
+
 export function git(
   cwd: string,
   args: string[],
-  options: { timeoutMs?: number; maxBytes?: number; signal?: AbortSignal } = {}
+  { timeoutMs = 4000, maxBytes = 2_000_000, signal }: { timeoutMs?: number; maxBytes?: number; signal?: AbortSignal } = {}
 ): Promise<string | null> {
-  const { signal } = options
   if (signal?.aborted) return Promise.resolve(null)
   return new Promise<string | null>((resolve) => {
     // Cancel: stop git (and anything it started) at once, the same way a CLI model is stopped.
@@ -19,23 +22,15 @@ export function git(
     }
     const child = execFile(
       'git',
-      // core.fsmonitor=false: a repository's own config cannot make a read run a program.
-      ['-c', 'core.quotepath=off', '-c', 'color.ui=never', '-c', 'core.fsmonitor=false', ...args],
-      {
-        cwd,
-        timeout: options.timeoutMs ?? 4000,
-        maxBuffer: options.maxBytes ?? 2_000_000,
-        windowsHide: true,
-        encoding: 'utf8',
-        env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' }
-      },
+      [...ALWAYS, ...args],
+      { ...options(cwd), timeout: timeoutMs, maxBuffer: maxBytes, encoding: 'utf8' },
       (error, stdout) => {
         signal?.removeEventListener('abort', onAbort)
         if (signal?.aborted) {
           resolve(null)
           return
         }
-        // git grep exits 1 when nothing matched; a too-large output still has a useful prefix.
+        // A too-large output still has a useful prefix.
         if (error && !stdout) {
           resolve(null)
           return
@@ -216,49 +211,136 @@ export async function gitFiles(root: string, signal?: AbortSignal): Promise<stri
   return out === null ? null : [...new Set(out.split('\n'))].filter(Boolean).slice(0, 50_000)
 }
 
-/** Per file, how many lines contain `word` (case-insensitive, fixed string). */
-export async function gitGrepCount(root: string, word: string, signal?: AbortSignal): Promise<Map<string, number>> {
-  const counts = new Map<string, number>()
-  const out = await git(root, ['grep', '-c', '-I', '-i', '-F', '--untracked', '--exclude-standard', '-e', word, '--', ...SAFE_PATHSPECS], {
-    maxBytes: 4_000_000,
-    timeoutMs: 5000,
-    signal
-  })
-  for (const line of (out ?? '').split('\n')) {
-    const match = /^(.+):(\d+)$/.exec(line)
-    if (match) counts.set(match[1], Number(match[2]))
-  }
-  return counts
-}
-
 /** The words that begin a declaration, in the languages people mostly write. */
 const DECLARES = '(function|class|interface|type|enum|const|let|def|fn|func|fun|struct|trait|impl|module|namespace|object|record|protocol)'
+/** What a line declares: the name after the last of such words (`enum class LoginState`, `let mut login_count`; in Go a method has its receiver in between). */
+const DECLARED = new RegExp(`(?:^|\\W)${DECLARES}\\s+(?:(?:${DECLARES.slice(1, -1)}|mut)\\s+)*(?:\\([^)]*\\)\\s*)?([\\w$]+)`, 'gi')
 
 /**
- * Per word, how many lines of each file declare a name that holds it (`export function loginForm` for
- * "login"), in one search for all of them. Only words that can be part of a name are looked for.
+ * A search by content whatever the person's git settings say of its output: the path, a NUL, the
+ * line. Without colour, line numbers, columns or paths from the repository's root.
  */
-export async function gitGrepDeclared(root: string, words: readonly string[], signal?: AbortSignal): Promise<Map<string, number>[]> {
+const GREP = ['-c', 'grep.lineNumber=false', '-c', 'grep.column=false', '-c', 'grep.fullName=false', 'grep', '-z', '-I', '-i', '--no-color', '--untracked', '--exclude-standard']
+
+/** How long a search may take, and after how many characters of lines a word that is everywhere is searched no further. Tests set them. */
+export const SEARCH_LIMITS = { ms: 8000, chars: 4_000_000 }
+
+export type Search = {
+  /** Per word, how many lines of each file hold it (whatever the letters' case). */
+  counts: Map<string, number>[]
+  /** Per word, how many lines of each file declare a name that holds it (`export function loginForm` for "login"). */
+  declared: Map<string, number>[]
+  /** The time was over before git had read every file: files are missing. */
+  cut: boolean
+}
+
+/**
+ * Searches the project for all words at once. One `git grep` for each word, side by side, took so
+ * long in a repository of 30,000 files that every one was stopped halfway.
+ *
+ * git prints every line that holds a word, which is a lot for a word that is in every file. Once
+ * that much has come (`SEARCH_LIMITS.chars`), a word found in more than `commonAbove` files is not
+ * asked for again: the ranking takes no account of it (`contentScores`). The search then starts
+ * anew, for that word only with the lines that declare a name with it; and when those are too
+ * many as well, without it.
+ */
+export async function gitSearch(root: string, words: readonly string[], commonAbove: number, signal?: AbortSignal): Promise<Search> {
   const counts = words.map(() => new Map<string, number>())
-  const names = words.filter((word) => /^\w+$/.test(word))
-  if (names.length === 0) return counts
-  // (A method in Go has its receiver between the word and the name.)
-  const pattern = `(^|[^[:alnum:]_])${DECLARES}[[:space:]]+(mut[[:space:]]+)?(\\([^)]*\\)[[:space:]]*)?[[:alnum:]_$]*(${names.join('|')})`
-  const out = await git(root, ['grep', '-n', '-I', '-i', '-E', '--untracked', '--exclude-standard', '-e', pattern, '--', ...SAFE_PATHSPECS], {
-    maxBytes: 4_000_000,
-    timeoutMs: 5000,
-    signal
-  })
-  // (The name is after the last of such words: `enum class LoginState`, `let mut login_count`.)
-  const declared = new RegExp(`(?:^|\\W)${DECLARES}\\s+(?:(?:${DECLARES.slice(1, -1)}|mut)\\s+)*(?:\\([^)]*\\)\\s*)?([\\w$]+)`, 'gi')
-  // (The lines of a file with Windows line ends come with their carriage return.)
-  for (const line of (out ?? '').split(/\r?\n/)) {
-    const match = /^(.+?):\d+:(.*)$/.exec(line)
-    if (!match) continue
-    const found = [...match[2].slice(0, 400).matchAll(declared)].map((entry) => entry[2].toLowerCase())
-    words.forEach((word, index) => {
-      if (found.some((name) => name.includes(word))) counts[index].set(match[1], (counts[index].get(match[1]) ?? 0) + 1)
+  const declared = words.map(() => new Map<string, number>())
+  /** What is still asked for, per word: every line with it, the lines that declare a name with it, nothing. */
+  const asked = words.map((): 'lines' | 'names' | 'nothing' => 'lines')
+  // A text in backticks may have several lines: each line of it is looked for. (A pasted blob that
+  // reads as one endless word is in no file, and would not fit on git's command line.)
+  const pieces = words.map((word) => word.split('\n').map((piece) => piece.trim()).filter((piece) => piece && piece.length <= 500))
+  const deadline = Date.now() + SEARCH_LIMITS.ms
+  const add = (to: Map<string, number>, path: string) => to.set(path, (to.get(path) ?? 0) + 1)
+  for (;;) {
+    words.forEach((_, index) => {
+      if (asked[index] === 'lines') counts[index] = new Map()
+      if (asked[index] !== 'nothing') declared[index] = new Map()
     })
+    const lines = pieces.filter((_, index) => asked[index] === 'lines').flat()
+    const names = words.filter((word, index) => asked[index] === 'names' && /^\w+$/.test(word))
+    const patterns =
+      names.length === 0
+        ? ['-F', ...lines.flatMap((piece) => ['-e', piece])]
+        : ['-E', ...[...lines.map((piece) => piece.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), `(^|[^[:alnum:]_])${DECLARES}[[:space:]]+(mut[[:space:]]+)?(\\([^)]*\\)[[:space:]]*)?[[:alnum:]_$]*(${names.join('|')})`].flatMap((pattern) => ['-e', pattern])]
+    if (patterns.length === 1) return { counts, declared, cut: false }
+    let chars = 0
+    let check = SEARCH_LIMITS.chars
+    const end = await gitLines(root, [...GREP, ...patterns, '--', ...SAFE_PATHSPECS], deadline - Date.now(), signal, (line) => {
+      const at = line.indexOf('\0')
+      if (at < 0) return true
+      const path = line.slice(0, at)
+      const text = line.slice(at + 1)
+      const lower = text.toLowerCase()
+      let found: string[] | null = null
+      words.forEach((word, index) => {
+        if (asked[index] === 'nothing' || !pieces[index].some((piece) => lower.includes(piece))) return
+        if (asked[index] === 'lines') add(counts[index], path)
+        found ??= [...text.slice(0, 400).matchAll(DECLARED)].map((entry) => entry[2].toLowerCase())
+        if (found.some((name) => name.includes(word))) add(declared[index], path)
+      })
+      chars += line.length
+      if (chars < check) return true
+      // (Now and then, not at each line: words that are everywhere then go together, in one new start.)
+      check += SEARCH_LIMITS.chars
+      let fewer = false
+      words.forEach((_, index) => {
+        if (asked[index] === 'nothing' || (asked[index] === 'lines' ? counts : declared)[index].size <= commonAbove) return
+        asked[index] = declared[index].size > commonAbove ? 'nothing' : 'names'
+        fewer = true
+      })
+      return !fewer
+    })
+    if (end !== 'stopped') return { counts, declared, cut: end === 'cut' }
   }
-  return counts
+}
+
+/**
+ * Hands over what git prints line by line, so that a long output is never held as a whole. It ends
+ * when git does (`done`), when `onLine` answers false (`stopped`), or when the time is over or the
+ * run is cancelled (`cut`); git is stopped then.
+ */
+function gitLines(cwd: string, args: string[], timeoutMs: number, signal: AbortSignal | undefined, onLine: (line: string) => boolean): Promise<'done' | 'stopped' | 'cut'> {
+  if (signal?.aborted || timeoutMs <= 0) return Promise.resolve('cut')
+  return new Promise((resolve) => {
+    const child = spawn('git', [...ALWAYS, ...args], { ...options(cwd), stdio: ['ignore', 'pipe', 'ignore'] })
+    let rest = ''
+    let over = false
+    const finish = (end: 'done' | 'stopped' | 'cut') => {
+      if (over) return
+      over = true
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
+      if (end !== 'done') {
+        child.stdout.destroy()
+        killTree(child)
+      }
+      resolve(end)
+    }
+    const onAbort = () => finish('cut')
+    const timer = setTimeout(onAbort, timeoutMs)
+    signal?.addEventListener('abort', onAbort, { once: true })
+    child.stdout.setEncoding('utf8')
+    child.stdout.on('data', (chunk: string) => {
+      if (over) return
+      // (A very long line comes in many pieces: they are put together once, at its end.)
+      if (!chunk.includes('\n')) {
+        rest += chunk
+        return
+      }
+      const lines = (rest + chunk).split('\n')
+      rest = lines.pop() ?? ''
+      for (const line of lines) {
+        if (!onLine(line)) {
+          finish('stopped')
+          return
+        }
+      }
+    })
+    // No git, or one that refuses: nothing was found, as with a repository it cannot read.
+    child.on('error', () => finish('done'))
+    child.on('close', () => finish('done'))
+  })
 }

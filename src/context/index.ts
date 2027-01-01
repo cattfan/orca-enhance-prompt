@@ -25,10 +25,10 @@ import {
   type ScopedRule
 } from './ecosystem.ts'
 import { compileExcludes, isAgentConfig, isBinaryPath, isExcluded, isPersonalNotes, isSensitive, readText, treeSummary, walkAgentDirs, walkFiles } from './files.ts'
-import { changedPaths, gitDiff, gitFiles, gitGrepCount, gitGrepDeclared, gitLog, gitStatus, isGitRepo, statusLinePaths } from './git.ts'
+import { changedPaths, gitDiff, gitFiles, gitLog, gitSearch, gitStatus, isGitRepo, statusLinePaths } from './git.ts'
 import { readProjectRules } from './instructions.ts'
 import { excerpt } from './excerpt.ts'
-import { contentScores, pickerList, scoreFiles, testsOf, weightedKeywords, type Keyword } from './relevance.ts'
+import { commonAbove, contentScores, pickerList, scoreFiles, testsOf, weightedKeywords, type Keyword } from './relevance.ts'
 import { detectStack, isPackageLock, packagesOf, packageStack } from './stack.ts'
 import { agentsSummary, MAX_SESSIONS, otherAgents, readSession, SESSION_LINES, type RunWorkspace } from './agents.ts'
 import { redactCode, redactFile, redactSecrets } from './secrets.ts'
@@ -613,15 +613,11 @@ async function dynamicParts(
   let words: Keyword[] = weightedKeywords(options.prompt)
   /** Each word searched for so far: the files it is in, and those that declare a name with it. */
   const searched: { weight: number; counts: Map<string, number>; declared: Map<string, number> }[] = []
-  const search = async (targets: Keyword[], onProgress: (fraction: number) => void = () => undefined) => {
+  const search = async (targets: Keyword[]) => {
     if (!parts.isGit || targets.length === 0) return
-    let finished = 0
-    const counted = <T>(read: Promise<T>): Promise<T> => read.then((value) => (onProgress(++finished / (targets.length + 1)), value))
-    const [declared, ...counts] = await Promise.all([
-      counted(gitGrepDeclared(root, targets.map((entry) => entry.word), signal)),
-      ...targets.map((entry) => counted(gitGrepCount(root, entry.word, signal)))
-    ])
+    const { counts, declared, cut } = await gitSearch(root, targets.map((entry) => entry.word), commonAbove(files.length), signal)
     targets.forEach((entry, index) => searched.push({ weight: entry.weight, counts: counts[index], declared: declared[index] }))
+    if (cut && !signal?.aborted && !notes.some((note) => note.code === 'note.search_cut')) notes.push(msg('note.search_cut'))
   }
   const mentionsTests = /\btest|spec|kiểm thử/i.test(options.prompt)
   const rank = () => {
@@ -632,8 +628,7 @@ async function dynamicParts(
   }
   type Picked = { path: string; why: Message }
   const best = (list: { path: string }[]): Picked[] => list.slice(0, RELEVANT_FILES[options.level]).map(({ path }) => ({ path, why: msg('why.keyword') }))
-  // Each word searched is a share of the step; ranking the files is the last tenth.
-  await search(words.filter((entry) => entry.word.length >= 4).slice(0, 8), (fraction) => step('search', 'running', undefined, fraction * 0.9))
+  await search(words.filter((entry) => entry.word.length >= 4).slice(0, 8))
   stopIfCancelled(signal)
   const scored = rank()
   let picked = best(scored)

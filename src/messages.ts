@@ -13,6 +13,7 @@ export const MESSAGES = {
   'note.terminal_off': 'Terminal output is off in Settings.',
   'note.not_git': 'Not a git repository: no git context.',
   'note.no_files': 'No files matched the prompt; the agent will be told to locate them.',
+  'note.search_cut': 'The code search took too long and was stopped: files that match may be missing.',
   'note.project_files_off': 'Project files are off in Settings: workspace and agent only.',
   'note.preview_no_picker': 'Preview skips the AI file picker.',
   'note.picker_skipped': 'AI file picker skipped: {reason}',
