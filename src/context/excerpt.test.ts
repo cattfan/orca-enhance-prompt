@@ -146,7 +146,7 @@ test('a word that is in every file is searched no further once its lines are too
 
 test("the search reads git's answer whatever the person's settings make of it, and a text of several lines by its lines", async () => {
   const at = project({ 'app/src/cart.ts': 'addToCart(item)\nclearCart()\n', 'app/a.b+c.ts': 'x = a.b+c\nx = aXbc\n' })
-  for (const [key, value] of [['color.grep', 'always'], ['color.ui', 'always'], ['grep.lineNumber', 'true'], ['grep.column', 'true'], ['grep.fullName', 'true'], ['grep.patternType', 'perl']]) execFileSync('git', ['config', key, value], { cwd: at })
+  for (const [key, value] of [['color.grep', 'always'], ['color.ui', 'always'], ['grep.lineNumber', 'true'], ['grep.column', 'true'], ['grep.fullName', 'true'], ['grep.patternType', 'perl'], ['submodule.recurse', 'true']]) execFileSync('git', ['config', key, value], { cwd: at })
   const { counts } = await gitSearch(join(at, 'app'), ['addtocart', 'addtocart(item)\nclearcart()', 'a.b+c'], 20)
   assert.deepEqual(counts.map((entry) => [...entry]), [[['src/cart.ts', 1]], [['src/cart.ts', 2]], [['a.b+c.ts', 1]]])
   // A word too long for a command line (a pasted blob) takes no other word with it.

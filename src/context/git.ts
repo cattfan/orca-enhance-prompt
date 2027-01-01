@@ -244,9 +244,10 @@ const DECLARED = new RegExp(`(?:^|\\W)${DECLARES}\\s+(?:(?:${DECLARES.slice(1, -
 
 /**
  * A search by content whatever the person's git settings say of its output: the path, a NUL, the
- * line. Without colour, line numbers, columns or paths from the repository's root.
+ * line. Without colour, line numbers, columns or paths from the repository's root, and not in the
+ * submodules, which git refuses to search together with the files it does not track.
  */
-const GREP = ['-c', 'grep.lineNumber=false', '-c', 'grep.column=false', '-c', 'grep.fullName=false', 'grep', '-z', '-I', '-i', '--no-color', '--untracked', '--exclude-standard']
+const GREP = ['-c', 'submodule.recurse=false', '-c', 'grep.lineNumber=false', '-c', 'grep.column=false', '-c', 'grep.fullName=false', 'grep', '-z', '-I', '-i', '--no-color', '--untracked', '--exclude-standard']
 
 /** How long a search may take, and after how many characters of lines a word that is everywhere is searched no further. Tests set them. */
 export const SEARCH_LIMITS = { ms: 8000, chars: 4_000_000 }
