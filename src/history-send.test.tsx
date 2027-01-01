@@ -3,8 +3,8 @@
 // answer, and the history by project.
 import { plugin, read, set } from 'orca'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
-import { attach, changeUiLanguage, clearResult, enhanceNow, enhanceOrSend, pickTarget, pressClearHistory, refineResult, refreshTargets, removeEntry, reuse, runNoticeAction, send, toggleItem } from './panel/actions.ts'
-import { busy, chatOnly, chats, confirmClearHistory, contextShown, draft, excluded, files, filteredHistory, history, historyByProject, historyOpen, historyScope, lastRun, notice, put, result, resultFor, tab, target, targets, type AttachedFile, type Target } from './panel/state.ts'
+import { attach, changeUiLanguage, clearResult, enhanceNow, enhanceOrSend, pickLevel, pickTarget, pressClearHistory, refineResult, refreshTargets, removeEntry, reuse, runNoticeAction, send, toggleItem } from './panel/actions.ts'
+import { busy, chatOnly, chats, confirmClearHistory, contextShown, draft, excluded, files, filteredHistory, history, historyByProject, historyOpen, historyScope, lastRun, level, notice, put, result, resultFor, tab, target, targets, type AttachedFile, type Target } from './panel/state.ts'
 import { mountPanel } from './panel/testing.ts'
 import { contextUnread, enterKey, listedContext, targetLabel, type EnterPress } from './panel/view.ts'
 import { msg, withMessage } from './messages.ts'
@@ -492,7 +492,7 @@ test('"Clear history" asks for a second press wherever it is: in the History tab
 
 /** A panel in project Shop that records what each run was asked with. */
 async function shop(options: Parameters<typeof mountPanel>[1] = {}) {
-  const inputs: { prompt: string; exclude?: string[]; files?: string[] }[] = []
+  const inputs: { prompt: string; exclude?: string[]; files?: string[]; level?: string }[] = []
   const sent: string[] = []
   const host = mockHost({
     requests: {
@@ -553,6 +553,24 @@ test('a file still being attached when a history entry is opened belongs to the 
   assert.equal(inputs.length, 0, 'the run of the prompt that was put away still started')
   await pressUndo()
   assert.deepEqual([read(draft), read(files)], ['my own request', [shot]])
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('what is unticked while a run waits for a file, and a lower context level picked then, count for that run', async () => {
+  const { view, inputs } = await shop()
+  const before = read(level)
+  let finish: (file: AttachedFile) => void = () => undefined
+  const attaching = attach([{ name: 'shot.png', upload: () => new Promise((resolve) => (finish = resolve)) }])
+  put(draft, 'my own request')
+  put(contextShown, [tree])
+  const running = enhanceNow()
+  toggleItem('tree', false)
+  await pickLevel('off')
+  finish(shot)
+  await Promise.all([attaching, running])
+  assert.deepEqual([inputs[0].exclude, inputs[0].level], [['tree'], 'off'], 'the run sent what was held back while it waited')
+  set(level, before)
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })

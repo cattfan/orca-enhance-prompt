@@ -562,7 +562,7 @@ async function runEnhance(sendTo?: string): Promise<Enhanced | null> {
   try {
     // The picked model while it is still switched on; one switched off since shows as Auto, and is Auto.
     const choice = pickedProfileId()
-    // As they are at the press: the person may be in another project once the files are there.
+    // As they are at the press; what is held back is read when the run begins (below).
     const asked = {
       prompt,
       runId,
@@ -572,13 +572,11 @@ async function runEnhance(sendTo?: string): Promise<Enhanced | null> {
       ...(read(structureChoice) ? { structureId: read(structureChoice) } : {}),
       // The command picked in the panel, while the prompt still begins with it (view.ts: pickedLead).
       ...(pickedLead(prompt) ? { picked: pickedLead(prompt) as string } : {}),
-      level: read(effectiveLevel),
       terminalId: read(target),
       profileId: choice,
       ...(choice && read(modelChoice) ? { model: read(modelChoice) } : {}),
       // Leave the key out (not undefined): request inputs must be plain JSON.
-      ...(read(outputChoice) === 'default' ? {} : { language: read(outputChoice) }),
-      exclude: read(excluded)
+      ...(read(outputChoice) === 'default' ? {} : { language: read(outputChoice) })
     }
     // Orca removed the project while its file was on its way: there is nothing left to write for.
     const removed = () => origin.key !== null && removedWorkspaces.has(origin.key)
@@ -604,7 +602,9 @@ async function runEnhance(sendTo?: string): Promise<Enhanced | null> {
     wentUnread = null
     set(feedbackShown, false)
     const attached = read(files)
-    const input = { ...asked, ...(attached.length > 0 ? { files: attached.map((file) => file.path) } : {}), ...knownWorkspaceId(origin.key) }
+    // Also what was unticked, and the level picked, while the run waited for its files.
+    const held = { level: read(effectiveLevel), exclude: read(excluded) }
+    const input = { ...asked, ...held, ...(attached.length > 0 ? { files: attached.map((file) => file.path) } : {}), ...knownWorkspaceId(origin.key) }
     const waiting = { timeoutMs: PANEL_REQUEST_LIMIT_MS, signal: controller.signal }
     let answer = await plugin.request('prompt.enhance', input, waiting)
     // Still going when the request had to answer: wait for it again, until it is done or cancelled.
