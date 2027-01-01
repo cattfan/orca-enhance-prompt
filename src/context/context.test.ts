@@ -435,6 +435,57 @@ test('a diff finds the name of a file that git writes in quotes', async () => {
   assert.match(redactDiff(diff), /^\+DB_PASSWORD: \[redacted\]$/m)
 })
 
+test('hundreds of changed files that a pattern holds back do not end the run or take the diff with them, and none of them slips into it', async () => {
+  const { git, gitDiff } = await import('./git.ts')
+  // Long names: together they are more than one command line takes on Windows (32,767 characters).
+  const name = (folder: string, index: number) => `${folder}/${String(index).padStart(4, '0')}-${'x'.repeat(110)}.ts`
+  const held = Array.from({ length: 330 }, (_, index) => name('internal', index))
+  const open = Array.from({ length: 330 }, (_, index) => name('src', index))
+  const { root, put, done } = await diffRepo('diff-many-', Object.fromEntries([...held, ...open, 'zebra.ts'].map((path) => [path, 'one\n'])))
+  try {
+    const allow = (path: string) => !path.startsWith('internal/')
+    for (const count of [290, 330]) {
+      for (const path of held.slice(0, count)) put(path, 'HELD-BACK\n')
+      put('zebra.ts', 'VISIBLE\n')
+      const result = await gitDiff(root, 20_000, allow)
+      assert.match(result?.diff ?? '', /^\+VISIBLE$/m, `${count} files`)
+      assert.match(result?.stat ?? '', / 1 file changed/)
+      assert.ok(!/HELD-BACK|internal/.test(`${result?.stat}\n${result?.diff}`), `${count} files`)
+    }
+    // As many that may be shown: the first of them are, and how many more there are is said.
+    for (const path of open) put(path, 'VISIBLE\n')
+    const result = await gitDiff(root, 20_000, allow)
+    const shown = Number(/ (\d+) files changed/.exec(result?.stat ?? '')?.[1])
+    assert.ok(shown > 100 && shown < 331, result?.stat.slice(-300))
+    assert.ok(result?.stat.endsWith(`\n…(${331 - shown} more changed files)`), result?.stat.slice(-300))
+    assert.ok(!/HELD-BACK|internal/.test(`${result?.stat}\n${result?.diff}`))
+    // With nothing to show there is no diff, not the diff of everything.
+    assert.equal(await gitDiff(root, 20_000, () => false), null)
+    // Whatever else git is asked with a line too long for the system is a read that failed, not an end of the run.
+    assert.equal(await git(root, ['status', 'x'.repeat(200_000)]), null)
+  } finally {
+    done()
+  }
+})
+
+test('the diff holds a path back in a workspace that is a folder of a larger repository too, and where a file gave its name to a folder', async () => {
+  const { gitDiff } = await import('./git.ts')
+  const { root, run, put, done } = await diffRepo('diff-folder-', { 'app/internal/pricing.ts': 'one\n', 'app/src/cart.ts': 'one\n', 'app/notes': 'one\n', 'other/b.ts': 'one\n' })
+  try {
+    for (const path of ['app/internal/pricing.ts', 'other/b.ts']) put(path, 'HELD-BACK\n')
+    put('app/src/cart.ts', 'VISIBLE\n')
+    rmSync(join(root, 'app/notes'))
+    put('app/notes/internal.md', 'HELD-BACK\n')
+    run('add', '-A')
+    const patterns = compileExcludes('/internal/\ninternal.md')
+    const result = await gitDiff(join(root, 'app'), 20_000, (path) => !isExcluded(path, patterns))
+    assert.match(result?.diff ?? '', /^diff --git a\/src\/cart\.ts b\/src\/cart\.ts$/m)
+    assert.ok(!/HELD-BACK|internal|other/.test(`${result?.stat}\n${result?.diff}`), result?.diff)
+  } finally {
+    done()
+  }
+})
+
 test('git diff leaves out the changed lines of an MCP configuration or an agent tool\'s settings, also when git tracks the file', async () => {
   const { execFileSync } = await import('node:child_process')
   const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import('node:fs')

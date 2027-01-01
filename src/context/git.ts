@@ -11,7 +11,7 @@ export function git(
 ): Promise<string | null> {
   const { signal } = options
   if (signal?.aborted) return Promise.resolve(null)
-  return new Promise((resolve) => {
+  return new Promise<string | null>((resolve) => {
     // Cancel: stop git (and anything it started) at once, the same way a CLI model is stopped.
     const onAbort = () => {
       killTree(child)
@@ -44,7 +44,8 @@ export function git(
       }
     )
     signal?.addEventListener('abort', onAbort, { once: true })
-  })
+    // Node throws at once for a command the system refuses (a line too long): that read failed, no more.
+  }).catch(() => null)
 }
 
 export async function isGitRepo(root: string, signal?: AbortSignal): Promise<boolean> {
@@ -58,7 +59,7 @@ export async function isGitRepo(root: string, signal?: AbortSignal): Promise<boo
  */
 const LOCKFILES = ['*.lock', '*.lockb', '*.lockfile', '*-lock.json', '*-lock.yaml', '*-lock.yml', '*.lock.json', '*.lock.hcl', 'npm-shrinkwrap.json', 'go.sum']
 
-/** Pathspecs that keep secrets and noise out of diffs and greps. The secret names are `isSensitive`'s own list. */
+/** Pathspecs that keep secrets and noise out of diffs and greps: the project's folder, then what is left out. The secret names are `isSensitive`'s own list. */
 export const SAFE_PATHSPECS = [
   '.',
   ...SENSITIVE_NAMES.map((name) => `:(exclude,glob,icase)**/${name}`),
@@ -103,11 +104,12 @@ export async function gitLog(root: string, count: number, signal?: AbortSignal):
  * given here, and no colour stands in front of it; no program of theirs writes the lines
  * (`textconv` may show what a file keeps encrypted); a submodule is one line, not its files; and
  * renames are looked for up to git's usual limit, or the new name of a secret file is a new file.
+ * Paths are relative to the workspace, which may be a folder of the repository, as everywhere else.
  */
-const DIFF = ['diff', 'HEAD', '-M', '-l1000', '--no-color', '--no-ext-diff', '--no-textconv', '--submodule=short', '--src-prefix=a/', '--dst-prefix=b/']
+const DIFF = ['diff', 'HEAD', '-M', '-l1000', '--relative', '--no-color', '--no-ext-diff', '--no-textconv', '--submodule=short', '--src-prefix=a/', '--dst-prefix=b/']
 
-/** Most files a diff may leave out by name; past this the diff is skipped rather than risk a leak. */
-const MAX_DIFF_EXCLUSIONS = 300
+/** Room for the paths of a diff on git's command line: Windows takes 32,767 characters in all. */
+const MAX_DIFF_PATHS = 20_000
 
 /**
  * Paths of every changed file (both sides of a rename or copy), from `git diff HEAD --name-status -z`.
@@ -128,9 +130,10 @@ export function parseNameStatus(out: string): string[][] {
 /**
  * Uncommitted changes, without any file that may hold secrets (`isSensitive`) or that `allow` refuses
  * (the person's exclude patterns). A rename or copy is left out whole when either side is refused,
- * so renaming `secrets.json` to `data.json` does not show its content. In the files that are shown,
- * a value that is certainly a credential is masked, and in a file that is not program code a value
- * under a name that says it holds a secret as well (`redactDiff`); the code around it stays.
+ * so renaming `secrets.json` to `data.json` does not show its content. git is given the files it may
+ * show, never those it may not: a list that does not fit shows less, not more. In the files that are
+ * shown, a value that is certainly a credential is masked, and in a file that is not program code a
+ * value under a name that says it holds a secret as well (`redactDiff`); the code around it stays.
  */
 export async function gitDiff(
   root: string,
@@ -143,21 +146,37 @@ export async function gitDiff(
   // be shown. `isSensitive` decides below, on both sides of a rename.
   const names = await git(root, [...DIFF, '--name-status', '-z', '--', '.'], { signal })
   if (names === null) return null
+  const changes = parseNameStatus(names)
+  // What is refused, and the folders above it: git takes a name for all that is below it too, so a
+  // file that gave its name to a folder would bring the folder's files along.
   const refused = new Set<string>()
-  for (const paths of parseNameStatus(names)) {
+  for (const paths of changes) {
     // An MCP configuration or an agent tool's settings file holds tokens by design: its changed
     // lines are not shown either, also when git tracks the file.
-    if (paths.some((path) => isSensitive(path) || isAgentConfig(path) || !allow(path))) paths.forEach((path) => refused.add(path))
+    if (!paths.some((path) => isSensitive(path) || isAgentConfig(path) || !allow(path))) continue
+    for (const path of paths) for (let end = path.length; end > 0; end = path.lastIndexOf('/', end - 1)) refused.add(path.slice(0, end))
   }
-  if (refused.size > MAX_DIFF_EXCLUSIONS) return null
-  const pathspecs = [...SAFE_PATHSPECS, ...[...refused].map((path) => `:(exclude,literal)${path}`)]
+  const open = changes.filter((paths) => !paths.some((path) => refused.has(path)))
+  const pathspecs: string[] = []
+  let shown = 0
+  for (let room = MAX_DIFF_PATHS; shown < open.length; shown++) {
+    const added = open[shown].map((path) => `:(literal)${path}`)
+    // (Each with its blank and, for a name with a blank in it, its quotes.)
+    room -= added.reduce((sum, spec) => sum + spec.length + 3, 0)
+    if (room < 0) break
+    pathspecs.push(...added)
+  }
+  // With no path named, git would show every file.
+  if (shown === 0) return null
+  pathspecs.push(...SAFE_PATHSPECS.slice(1))
   const stat = await git(root, [...DIFF, '--stat=100', '--', ...pathspecs], { signal })
   if (stat === null || !stat.trim()) {
     return null
   }
   const diff = (await git(root, [...DIFF, '-U2', '--', ...pathspecs], { maxBytes: 4_000_000, signal })) ?? ''
+  const more = shown < open.length ? `\n…(${open.length - shown} more changed files)` : ''
   // A key pasted into a source file is in the diff too: masked where it is certainly one.
-  return { stat: stat.trim(), diff: diff.length > maxChars ? `${maskedStart(diff, maxChars)}\n…(diff truncated)` : redactDiff(diff) }
+  return { stat: stat.trim() + more, diff: diff.length > maxChars ? `${maskedStart(diff, maxChars)}\n…(diff truncated)` : redactDiff(diff) }
 }
 
 /**
