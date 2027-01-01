@@ -711,6 +711,52 @@ test('Undo of an opened history entry brings back the style that was picked befo
   await view.unmount()
 })
 
+test('Undo after an answer arrived loses neither: what it replaces is offered back', async () => {
+  const { view } = await shop()
+  // Clear, and the next answer is there before Undo is pressed.
+  put(draft, 'fix the login page')
+  put(result, 'edited by hand')
+  clearResult()
+  let undo = read(notice)?.action
+  await enhanceNow()
+  await runNoticeAction(undo!.run)
+  assert.equal(read(result), 'edited by hand')
+  assert.equal(read(notice)?.text, 'Brought back. What had come since was replaced.')
+  await pressUndo()
+  assert.deepEqual([read(result), read(resultFor), read(lastRun)?.model], ['Better: fix the login page', 'fix the login page', 'm'], 'the answer is lost')
+  await pressUndo()
+  assert.equal(read(result), 'edited by hand')
+  // Refine.
+  refineResult()
+  undo = read(notice)?.action
+  await enhanceNow()
+  await runNoticeAction(undo!.run)
+  assert.deepEqual([read(draft), read(result)], ['fix the login page', 'edited by hand'])
+  await pressUndo()
+  assert.deepEqual([read(draft), read(result)], ['edited by hand', 'Better: edited by hand'])
+  // A history entry, changed and enhanced, with a file.
+  put(draft, 'my own request')
+  put(result, '')
+  reuse(entry('h1', 'from the history', 'Shop'))
+  undo = read(notice)?.action
+  put(draft, 'from the history, on phones')
+  put(files, [shot])
+  await enhanceNow()
+  await runNoticeAction(undo!.run)
+  assert.deepEqual([read(draft), read(result), read(files)], ['my own request', '', []])
+  await pressUndo()
+  assert.deepEqual([read(draft), read(result), read(files)], ['from the history, on phones', 'Better: from the history, on phones', [shot]])
+  // Nothing came since: Undo is all there is to say.
+  put(files, [])
+  clearResult()
+  const said = read(notice)
+  await pressUndo()
+  assert.equal(read(notice), said)
+  put(result, '')
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
 test('Clear and Refine offer Undo: the result, and the request Refine replaced, come back as they were', async () => {
   const { view, sent } = await shop()
   put(draft, 'fix the login page')
