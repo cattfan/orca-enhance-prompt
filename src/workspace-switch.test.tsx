@@ -1,8 +1,8 @@
 // An enhanced prompt belongs to the project (workspace) it was written in: switching projects while
 // it is being written, or after, never puts it in front of another project's agent.
-import { read } from 'orca'
+import { read, set } from 'orca'
 import { assert, mockHost, test, type MockRequests, type TestPanel } from 'orca/testing'
-import { attach, copyContext, enhanceNow, enhanceOrSend, pickWorkspace, previewContext, refreshTargets, send, toggleItem } from './panel/actions.ts'
+import { attach, cancel, copyContext, enhanceNow, enhanceOrSend, pickWorkspace, previewContext, refreshTargets, send, toggleItem } from './panel/actions.ts'
 import { busy, contextShown, draft, excluded, files, lastRun, notice, parked, put, result, run, target, workspaceChoices, workspaceKey, type AttachedFile } from './panel/state.ts'
 import { mountPanel } from './panel/testing.ts'
 import { PRESETS, type ProfileView } from './presets.ts'
@@ -612,7 +612,7 @@ test('a file attached in one project stays in it when another is in focus before
   await view.unmount()
 })
 
-test('a run asked for while its file was being attached starts for its own project, with the file, also when another project is in focus by then', async () => {
+test('a run that waited for its file is not written in another project: nothing is asked, the prompt and the file stay in their own, and the notice says so', async () => {
   const w = twoProjects()
   const view = await mountPanel(w.host)
   put(draft, 'fix the header as in the picture')
@@ -624,13 +624,88 @@ test('a run asked for while its file was being attached starts for its own proje
   await w.focus(B)
   shot.finish()
   await attaching
+  await wait()
+  // The worker reads the project in focus, so this run would be written from B's rules and files.
+  assert.equal(w.runs.length, 0, "A's prompt was asked for while B is in focus")
+  await running
+  assert.deepEqual(read(notice), { tone: 'warning', text: 'Not enhanced: another project was in focus when the attached files were ready. The prompt and its files are kept for app-a: go back to that project and press Enter.' })
+  assert.deepEqual([read(draft), read(result), read(files), read(busy), read(run)], ['', '', [], null, null], "B's composer took something of A's")
+  // Back in A, Enter goes on with both.
+  await w.focus(A)
+  assert.deepEqual([read(draft), read(files)], ['fix the header as in the picture', [shot.file]])
+  const again = enhanceNow()
   await until(() => w.runs.length === 1)
   assert.deepEqual([w.runs[0].prompt, w.runs[0].files, w.runs[0].workspaceId], ['fix the header as in the picture', [shot.file.path], A.id])
   w.runs[0].resolve('Enhanced for A')
-  await running
-  assert.deepEqual([read(draft), read(result), read(files)], ['', '', []], "B's composer took something of A's")
-  await w.focus(A)
-  assert.deepEqual([read(result), read(files)], ['Enhanced for A', [shot.file]])
+  await again
+  assert.equal(read(result), 'Enhanced for A')
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('a run that waited for its file asks Orca which project is in focus before it starts: one the panel has not heard of yet, and one Orca does not name, stop it', async () => {
+  let listed: 'at once' | 'later' | 'never' = 'at once'
+  const lists: (() => void)[] = []
+  let focused = A
+  const w = twoProjects({
+    'targets.list': () => {
+      if (listed === 'never') throw new Error('no answer')
+      const here = w.place(focused)
+      return listed === 'later' ? new Promise((resolve) => lists.push(() => resolve(here))) : here
+    }
+  })
+  const view = await mountPanel(w.host)
+  put(draft, 'fix the header as in the picture')
+  const waits = async (meanwhile: () => void) => {
+    const shot = slowFile('shot.png')
+    const attaching = attach([shot.item])
+    const running = enhanceNow()
+    meanwhile()
+    shot.finish()
+    await attaching
+    await wait()
+    // In an object: a run that should not have started never ends here, and would be awaited with it.
+    return { running }
+  }
+  // Still in the project it was asked for in.
+  const stayed = await waits(() => undefined)
+  assert.equal(w.runs.length, 1)
+  w.runs[0].resolve('Enhanced for A')
+  await stayed.running
+
+  // The person is in B, and the panel has not heard of it: only the list says so.
+  const unheard = await waits(() => (focused = B))
+  assert.equal(w.runs.length, 1, 'it started while Orca had B in focus')
+  await unheard.running
+  assert.equal(read(workspaceKey), B.id)
+  assert.match(read(notice)?.text ?? '', /^Not enhanced: another project was in focus .* kept for app-a/)
+
+  // Orca does not answer: the project in focus is not known.
+  focused = A
+  await refreshTargets()
+  const unknown = await waits(() => (listed = 'never'))
+  assert.equal(w.runs.length, 1, 'it started while nobody knew which project is in focus')
+  await unknown.running
+  assert.equal(read(notice)?.text, 'Not enhanced: Orca could not tell which project this is. Press Enter to try again.')
+  assert.equal(read(draft), 'fix the header as in the picture')
+
+  // Orca removed the project while its file was on its way, and its list still names it.
+  listed = 'at once'
+  await refreshTargets()
+  set(notice, null)
+  const removed = await waits(() => void view.emit('workspace.removed', { workspaceId: A.id, kind: 'folder', path: '/repo/a' }))
+  assert.equal(w.runs.length, 1, 'it started for a project that was removed')
+  await removed.running
+
+  // Cancelled while Orca is asked: nothing starts, and nothing more is said.
+  await refreshTargets()
+  set(notice, null)
+  const cancelled = await waits(() => (listed = 'later'))
+  assert.equal(lists.length, 1)
+  cancel()
+  lists[0]()
+  await cancelled.running
+  assert.deepEqual([w.runs.length, read(notice), read(busy)], [1, null, null])
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })
