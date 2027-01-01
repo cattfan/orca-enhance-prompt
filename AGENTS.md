@@ -365,3 +365,17 @@ npm run web:build     # then orca plugin dev load . to see it in Orca
 ```
 
 Its strings go through `t()`; translations live in `src/i18n-dict.ts`.
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs are GitHub issues on `cattfan/orca-enhance-prompt`, through the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` and `docs/adr/` at the root, written when there is something to record. See `docs/agents/domain.md`.
