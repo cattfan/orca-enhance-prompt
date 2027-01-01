@@ -310,27 +310,29 @@ export function pickTarget(terminalId: string): void {
 let listsAsked = 0
 let listAnswered = 0
 /** The list asked for last: what it says counts (newestTargets). */
-let newestList: Promise<void> = Promise.resolve()
+let newestList: Promise<boolean> = Promise.resolve(true)
 
 /**
  * Reads the terminals of the project in focus. Two lists asked for in a row (Orca's events come close
  * together) can be answered in the other order: an answer older than the one shown is dropped, or
- * the panel would go back to a project the person has left.
+ * the panel would go back to a project the person has left. False: Orca did not answer.
  */
-export function refreshTargets(): Promise<void> {
+export function refreshTargets(): Promise<boolean> {
   newestList = readTargets((listsAsked += 1))
   return newestList
 }
 
-/** Waits until the list asked for last is in, also one asked for while this waits. */
-async function newestTargets(): Promise<void> {
-  for (let list: Promise<void> | null = null; list !== newestList; ) {
+/** Waits until the list asked for last is in, also one asked for while this waits. False: Orca did not answer that one. */
+async function newestTargets(): Promise<boolean> {
+  let known = true
+  for (let list: Promise<boolean> | null = null; list !== newestList; ) {
     list = newestList
-    await list
+    known = await list
   }
+  return known
 }
 
-async function readTargets(asked: number): Promise<void> {
+async function readTargets(asked: number): Promise<boolean> {
   const overtaken = () => {
     if (asked < listAnswered) return true
     listAnswered = asked
@@ -338,7 +340,7 @@ async function readTargets(asked: number): Promise<void> {
   }
   try {
     const { targets: list, chats: chatList, workspace, project, workspaceId, workspacePath, choices } = await plugin.request('targets.list', { known: read(terminalWorkspaces) })
-    if (overtaken()) return
+    if (overtaken()) return true
     set(workspaceChoices, choices ?? [])
     // Once known, the workspace of these terminals stays known (the next lookup needs no guess).
     if (workspaceId) learnTerminals(list.map((item) => item.terminalId), workspaceId)
@@ -364,10 +366,12 @@ async function readTargets(asked: number): Promise<void> {
       pickedShell = null
     }
     void refreshCapabilities()
+    return true
   } catch {
-    if (overtaken()) return
+    if (overtaken()) return false
     set(targets, [])
     set(chats, [])
+    return false
   }
 }
 
@@ -542,7 +546,8 @@ type Enhanced = { prompt: string; enhanced: string }
 /**
  * One enhance run. Answers with what it put into the composer on screen, or null when nothing is
  * there to act on: it failed or was cancelled, or its project is no longer the one in focus. Asked
- * for while a file of the prompt is on its way, it begins once the file is there.
+ * for while a file of the prompt is on its way, it begins once the file is there, and only while
+ * that project is still the one in focus: the worker writes for the project in focus.
  */
 async function runEnhance(sendTo?: string): Promise<Enhanced | null> {
   const prompt = read(draft).trim()
@@ -575,15 +580,30 @@ async function runEnhance(sendTo?: string): Promise<Enhanced | null> {
       ...(read(outputChoice) === 'default' ? {} : { language: read(outputChoice) }),
       exclude: read(excluded)
     }
-    if (uploadsTo(origin.key).length > 0 && !(await filesReady(origin, controller.signal))) return null
     // Orca removed the project while its file was on its way: there is nothing left to write for.
-    if (origin.key !== null && removedWorkspaces.has(origin.key)) return null
+    const removed = () => origin.key !== null && removedWorkspaces.has(origin.key)
+    let known = true
+    if (uploadsTo(origin.key).length > 0) {
+      if (!(await filesReady(origin, controller.signal)) || removed()) return null
+      // The press was a while ago: Orca is asked again which project is in focus.
+      await refreshTargets()
+      known = await newestTargets()
+      if (controller.signal.aborted) return null
+    }
+    if (removed()) return null
+    if (!isHere(origin) || !known) {
+      const text = isHere(origin)
+        ? t('Not enhanced: Orca could not tell which project this is. Press Enter to try again.')
+        : t('Not enhanced: another project was in focus when the attached files were ready. The prompt and its files are kept for {name}: go back to that project and press Enter.', { name: origin.name ?? '?' })
+      set(notice, { tone: 'warning', text })
+      return null
+    }
     beginRun(runId, origin, sendTo)
     set(notice, null)
     set(sendNote, null)
     wentUnread = null
     set(feedbackShown, false)
-    const attached = (isHere(origin) ? read(files) : read(parked)[origin.key ?? '']?.files) ?? []
+    const attached = read(files)
     const input = { ...asked, ...(attached.length > 0 ? { files: attached.map((file) => file.path) } : {}), ...knownWorkspaceId(origin.key) }
     const waiting = { timeoutMs: PANEL_REQUEST_LIMIT_MS, signal: controller.signal }
     let answer = await plugin.request('prompt.enhance', input, waiting)

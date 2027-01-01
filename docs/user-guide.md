@@ -216,6 +216,8 @@ already have.
   shows that it waits; a second press takes the run back. If the file cannot be attached, nothing
   runs, and a note says why.
 - A file belongs to the project you attached it in, also when you go to another one before it is ready.
+  A run that waits for it starts only if you are back by then. Otherwise nothing runs: the prompt and
+  its file wait in their own project, and a note names it. Go back there and press Enter.
 
 What happens to them:
 

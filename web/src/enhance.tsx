@@ -849,7 +849,7 @@ function RunCard() {
     return (
       <div className="text-muted-foreground flex items-center gap-2 text-sm">
         <Spinner />
-        <span className="min-w-0">{waits.key === read(workspaceKey) ? t('Starts when the attached files are ready…') : t('Writing the prompt for {name}…', { name: waits.name ?? '?' })}</span>
+        <span className="min-w-0">{waits.key === read(workspaceKey) ? t('Starts when the attached files are ready…') : t('Waiting for the attached files of {name}…', { name: waits.name ?? '?' })}</span>
       </div>
     )
   }
