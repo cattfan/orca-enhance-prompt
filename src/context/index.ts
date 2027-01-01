@@ -297,8 +297,8 @@ export async function focusedProject(orca: OrcaWorkerApi, hint?: string | readon
 
 export type StaticParts = {
   at: number
-  /** How it was read: whether git might run, and the "Exclude patterns", which no path in it matches. */
-  readWith: { git: boolean; patterns: string }
+  /** How it was read: whether git might run, the "Exclude patterns", which no path in it matches, and the files the person always includes. */
+  readWith: { git: boolean; patterns: string; always: string }
   files: string[]
   /** Lock files, also those the patterns hold back: only asked whether they are there (`detectStack`). */
   locks: string[]
@@ -341,7 +341,10 @@ export async function staticParts(
 ): Promise<StaticParts> {
   const sameRead = (entry: StaticParts) => entry.readWith.git === allowGit && entry.readWith.patterns === excludePatterns
   const hit = staticCache.get(root)?.find(sameRead)
-  if (hit && !fresh && Date.now() - hit.at < STATIC_TTL_MS) return hit
+  // A read made with another "Always include files" list is no answer. It is replaced, not kept
+  // beside the new one: what was taken off the list must not come back with it.
+  const always = extraFiles.join('\n')
+  if (hit && hit.readWith.always === always && !fresh && Date.now() - hit.at < STATIC_TTL_MS) return hit
   const patterns = compileExcludes(excludePatterns)
   const allowed = (file: string) => !isExcluded(file, patterns)
   const isGit = allowGit && (await isGitRepo(root, signal))
@@ -379,7 +382,7 @@ export async function staticParts(
   stopIfCancelled(signal)
   const parts: StaticParts = {
     at: Date.now(),
-    readWith: { git: allowGit, patterns: excludePatterns },
+    readWith: { git: allowGit, patterns: excludePatterns, always },
     files,
     locks: listed.filter(isPackageLock),
     isGit,

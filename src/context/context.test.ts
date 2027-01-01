@@ -343,6 +343,25 @@ test('without git a big folder does not hide the rest of the project: what is ne
   }
 })
 
+test('a file newly listed under "Always include files" is in the very next read, and one taken off the list is gone from it', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'extra-files-'))
+  const labels = (parts: { items: ContextItem[] } | null) => parts?.items.map((item) => item.label) ?? []
+  try {
+    mkdirSync(join(root, 'docs'))
+    writeFileSync(join(root, 'docs/plan.md'), 'The plan.\n')
+    assert.ok(!labels(await staticParts(root, [], false, false)).includes('docs/plan.md'))
+    assert.deepEqual(labels(await staticParts(root, ['docs/plan.md'], false, false)).filter((label) => label === 'docs/plan.md'), ['docs/plan.md'])
+    assert.ok(!labels(await staticParts(root, [], false, false)).includes('docs/plan.md'))
+    // What auto-enhance takes is that last read, not one made with the list as it was.
+    assert.ok(!labels(cachedStatic(root)).includes('docs/plan.md'))
+    // With nothing changed, the project is not read again.
+    const parts = await staticParts(root, [], false, false)
+    assert.equal(await staticParts(root, [], false, false), parts)
+  } finally {
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  }
+})
+
 test('git diff leaves out secret files, renames of them and excluded paths', async () => {
   const { execFileSync } = await import('node:child_process')
   const { mkdtempSync, mkdirSync, rmSync, writeFileSync, unlinkSync } = await import('node:fs')
