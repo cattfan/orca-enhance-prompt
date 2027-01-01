@@ -970,3 +970,21 @@ test('"Delete everything" while a press still reads the screen: that press asks 
     else process.env.OPENAI_API_KEY = key
   }
 })
+
+test('a switch turned off during the last look before the input is changed stops the typing as well', async () => {
+  for (const [key, says] of [['allowTerminalSend', /^Sending to terminals is off in Settings\.$/], ['allowTerminalRead', /^Terminal output is off in Settings\.$/]] as const) {
+    let answered = false
+    const late = await setup({ answer: async () => ((answered = true), ENHANCED) })
+    const { of } = SCREENS
+    SCREENS.of = async (id) => {
+      if (answered) await late.set(key, false)
+      return of(id)
+    }
+    await late.press()
+    await until(() => late.told().length === 1, 'told')
+    assert.match(late.told()[0], says)
+    await idle(late)
+    assert.deepEqual([late.box.typed, late.box.text], ['', 'login page is broken'], key)
+    await late.worker.deactivate()
+  }
+})
