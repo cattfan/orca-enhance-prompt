@@ -157,6 +157,8 @@ function isPartOf(box: InputBox, text: string): boolean {
   return true
 }
 const isAllOf = (box: InputBox, text: string) => (box.partial ? isPartOf(box, text) : letters(box.text) === letters(text))
+/** The same for a text that is still being typed in, or was left halfway: it stands there from its beginning on. */
+const isStartOf = (box: InputBox, text: string) => (box.partial ? isPartOf(box, text) : letters(text).startsWith(letters(box.text)))
 
 class Problem extends Error {
   readonly text: Message
@@ -168,6 +170,9 @@ class Problem extends Error {
     this.typed = typed
   }
 }
+
+/** After these the input is the person's again: they typed there, or sent what was in it. Nothing is typed back. */
+const THEIRS: ReadonlySet<string> = new Set(['draft.changed', 'draft.not_seen'])
 
 /** On a busy machine one look takes many seconds: the looks end after this long, whatever their number. */
 const LOOKS_MS = 45_000
@@ -355,13 +360,14 @@ async function rewrite(orca: OrcaWorkerApi, work: DraftWork, terminalId: string,
   try {
     filled = await replace(orca, work, terminalId, now, result.prompt, work.singleLine, box.text, where)
   } catch (error) {
-    // The new text did not go in, or only a part of it: the person's own goes back, unless they have
-    // typed something else there meanwhile, or may have sent the new one (an empty box that had taken
+    // The new text did not go in, or only the beginning of it: the person's own goes back, unless they
+    // have typed something else there meanwhile, or may have sent the new one (an empty box that had taken
     // some of it: the old request would stand before their next message). Where that fails too, it is owed.
+    const theirs = error instanceof Problem && THEIRS.has(error.text.code)
     const left = await boxNow(terminalId)
     const maybeSent = left !== null && !(error instanceof Problem && !error.typed) && isEmptyOf(left, result.prompt)
     if (left && isAllOf(left, box.text) && left.text !== '') owed.delete(terminalId)
-    else if (left && !maybeSent && isPartOf(left, result.prompt)) await putBack(orca, work, terminalId, left, box.text, result.prompt).catch(() => undefined)
+    else if (left && !theirs && !maybeSent && isStartOf(left, result.prompt)) await putBack(orca, work, terminalId, left, box.text, result.prompt).catch(() => undefined)
     throw error
   }
   owed.delete(terminalId)

@@ -614,6 +614,32 @@ test('an input that could not be looked at after the prompt was typed is not sai
   }
 })
 
+test('a word typed right after the prompt was sent is not replaced by the old request', async () => {
+  let typed = false
+  const sent = await setup({
+    type: (box, keys) => {
+      sent.take(keys)
+      if (!keys.includes('Steps:')) return true
+      typed = true
+      box.text = ''
+      return true
+    },
+    results: {
+      // Asked once every look found the input empty: the next message is begun then, in a word the prompt has too.
+      'agents.list': () => {
+        if (typed) sent.box.text = 'run'
+        return { agents: [{ terminalId: 't1', agent: 'codex', title: 'Codex', state: 'done', stateStartedAt: 0 }] }
+      }
+    }
+  })
+  await sent.press()
+  await until(() => sent.told().length === 1, 'told')
+  assert.match(sent.told()[0], /^The new text was typed, but the agent's input is empty now/)
+  await idle(sent)
+  assert.equal(sent.box.text, 'run')
+  await sent.worker.deactivate()
+})
+
 test('a long prompt sent to Codex before all of it was in: the rest is not typed into the empty input', async () => {
   const LONG = Array.from({ length: 60 }, (_, index) => `- step ${index}: check the width of the form at 360 px`).join('\n')
   const early = await setup({ answer: async () => LONG })
