@@ -95,9 +95,10 @@ The test suite usually finishes in seconds, but some tests start real processes 
   switch turned off while the run goes stops the send as well. What is sent is the run's own
   answer, never what the result box holds. A prompt that went out this way is not typed again by
   the same key: while the result and its request are unchanged and the same terminal is picked,
-  Ctrl+Enter (`enhanceOrSend`) answers with the notice "This prompt already went to …" and its
-  button "Send again" (`send.again`); the Send button stays a plain send, and a new run forgets
-  it. A new way to send unread text goes through `heldBack`,
+  also after going to another project and back (`wentUnread` keeps it by terminal, and that
+  terminal is picked again), Ctrl+Enter (`enhanceOrSend`) answers with the notice "This prompt
+  already went to …" and its button "Send again" (`send.again`); the Send button stays a plain
+  send, and a new run in that project forgets it. A new way to send unread text goes through `heldBack`,
   and a new condition gets a case in `src/send-after.test.tsx`. The switch is the panel's own
   (`sendAfterEnhance`, a `persist: 'plugin'` atom drawn from `SEND_AFTER_ROW`), because a new
   setting in the manifest asks every user to approve again.

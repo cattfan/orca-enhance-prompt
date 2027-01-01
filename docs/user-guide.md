@@ -152,9 +152,9 @@ box, a note says why (**Not sent by itself. …**), and you send it yourself. Th
 the result card, with the time, after the note has gone. It needs **Send to terminals** to be on.
 
 Once a prompt has gone out this way, **Ctrl+Enter** does not type it into the same terminal a
-second time: a note says **This prompt already went to …** and offers **Send again**. The **Send**
-button sends it again without asking, and so does Ctrl+Enter once you edit the request or the
-result, or enhance again.
+second time, also after you went to another project and came back: a note says **This prompt already
+went to …** and offers **Send again**. The **Send** button sends it again without asking, and so
+does Ctrl+Enter once you edit the request or the result, or enhance again.
 
 ![The second button next to Enhance, and a prompt that was enhanced but held back: the agent is waiting for an answer](assets/guide/5-in-one-go.png)
 
