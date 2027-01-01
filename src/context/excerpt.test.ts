@@ -9,8 +9,8 @@ import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import * as main from '../worker.ts'
 import { pickerAnswer } from '../worker.ts'
 import { excerpt } from './excerpt.ts'
-import { gitGrepDeclared } from './git.ts'
-import { byFolder, pickerList, scoreFiles, testsOf, weightedKeywords } from './relevance.ts'
+import { gitSearch, SEARCH_LIMITS } from './git.ts'
+import { byFolder, contentScores, pickerList, scoreFiles, testsOf, weightedKeywords } from './relevance.ts'
 import { packagesOf, packageStack } from './stack.ts'
 
 const root = mkdtempSync(join(tmpdir(), 'excerpt-'))
@@ -83,17 +83,75 @@ function project(files: Record<string, string>): string {
 test('the file that declares a name ranks above those that only mention it', async () => {
   const mention = 'checkout()\ncheckout()\ncheckout()\n'
   const at = project({ 'a/uses.ts': mention, 'b/more.ts': mention, 'c/flow.ts': 'export async function startCheckout() {}\r\n', 'd/server.go': 'func (s *Server) Checkout() {}\n', 'e/other.ts': 'x\n' })
-  const [counts, none] = await gitGrepDeclared(at, ['checkout', 'a.b'])
+  const [counts, none] = (await gitSearch(at, ['checkout', 'a.b'], 20)).declared
   assert.deepEqual([...counts].sort(), [['c/flow.ts', 1], ['d/server.go', 1]])
   assert.equal(none.size, 0)
   // A name after two such words, or after `mut`.
   const more = project({ 'a.kt': 'enum class LoginState { A }\n', 'b.ts': 'export const enum LoginKind { A }\n', 'c.rs': 'pub const fn login_limit() {}\n', 'd.rs': 'let mut login_count = 0;\n', 'e.cs': 'record struct LoginInfo;\n', 'f.ts': 'login()\n' })
-  const [logins] = await gitGrepDeclared(more, ['login'])
+  const [logins] = (await gitSearch(more, ['login'], 20)).declared
   assert.deepEqual([...logins.keys()].sort(), ['a.kt', 'b.ts', 'c.rs', 'd.rs', 'e.cs'])
   const files = ['a/uses.ts', 'b/more.ts', 'c/flow.ts', 'e/other.ts']
   const content = new Map([['a/uses.ts', 3], ['b/more.ts', 3], ['c/flow.ts', 1.5]])
   assert.equal(scoreFiles(files, weightedKeywords('checkout'), content, new Set(), false)[0].path, 'a/uses.ts')
   assert.equal(scoreFiles(files, weightedKeywords('checkout'), content, new Set(), false, new Map([['c/flow.ts', 4]]))[0].path, 'c/flow.ts')
+})
+
+test('a search that runs out of time says so: in its answer, and in a note beside the context', async () => {
+  const at = project({ 'src/refund.ts': 'export function refundLedger() {}\n' })
+  const ask = { prompt: 'refundLedger returns the wrong total', level: 'deep' }
+  const on = await worker(at)
+  const read = async () => (await on.request('context.preview', ask)) as { context: { id: string }[]; notes: { code: string }[] }
+  const limits = { ...SEARCH_LIMITS }
+  try {
+    assert.equal((await gitSearch(at, ['refundledger'], 20)).cut, false)
+    const whole = await read()
+    assert.ok(whole.context.some((entry) => entry.id === 'file:src/refund.ts'))
+    assert.ok(!whole.notes.some((note) => note.code === 'note.search_cut'))
+    SEARCH_LIMITS.ms = 1
+    assert.equal((await gitSearch(at, ['refundledger'], 20)).cut, true)
+    assert.equal((await read()).notes.filter((note) => note.code === 'note.search_cut').length, 1)
+  } finally {
+    Object.assign(SEARCH_LIMITS, limits)
+    await on.deactivate()
+  }
+})
+
+test('a word that is in every file is searched no further once its lines are too many, and the ranking stays what it was', async () => {
+  const files: Record<string, string> = {
+    'src/refund.ts': 'export function refundLedger(input) {\n  return input\n}\n',
+    'src/session.ts': 'export class Session {}\n',
+    'src/uses.ts': 'refundLedger(input)\nrefundLedger(input)\n'
+  }
+  // "session" is in every file and declared in one; "input" is declared in every file as well.
+  for (let index = 0; index < 60; index++) files[`src/part${index}.ts`] = 'const input = session(1)\n'.repeat(5)
+  const at = project(files)
+  const words = ['refundledger', 'session', 'input']
+  const score = ({ counts, declared }: Awaited<ReturnType<typeof gitSearch>>) => [contentScores(counts, 63), contentScores(declared, 63)].map((scores) => [...scores].sort())
+  const limits = { ...SEARCH_LIMITS }
+  try {
+    const whole = await gitSearch(at, words, 20)
+    assert.deepEqual([whole.counts[1].size, whole.declared[1].size, whole.declared[2].size], [61, 1, 60])
+    SEARCH_LIMITS.chars = 3000
+    const bounded = await gitSearch(at, words, 20)
+    // Fewer of its lines were read...
+    assert.ok(bounded.counts[1].size > 20 && bounded.counts[1].size < 61, String(bounded.counts[1].size))
+    assert.ok(bounded.declared[2].size > 20 && bounded.declared[2].size < 60, String(bounded.declared[2].size))
+    // ...and what the ranking goes by is the same: all of the rare word, and who declares the common one.
+    assert.deepEqual([bounded.cut, [...bounded.counts[0]].sort(), [...bounded.declared[1]]], [false, [['src/refund.ts', 1], ['src/uses.ts', 2]], [['src/session.ts', 1]]])
+    assert.deepEqual(score(bounded), score(whole))
+  } finally {
+    Object.assign(SEARCH_LIMITS, limits)
+  }
+})
+
+test("the search reads git's answer whatever the person's settings make of it, and a text of several lines by its lines", async () => {
+  const at = project({ 'app/src/cart.ts': 'addToCart(item)\nclearCart()\n', 'app/a.b+c.ts': 'x = a.b+c\nx = aXbc\n' })
+  for (const [key, value] of [['color.grep', 'always'], ['color.ui', 'always'], ['grep.lineNumber', 'true'], ['grep.column', 'true'], ['grep.fullName', 'true'], ['grep.patternType', 'perl']]) execFileSync('git', ['config', key, value], { cwd: at })
+  const { counts } = await gitSearch(join(at, 'app'), ['addtocart', 'addtocart(item)\nclearcart()', 'a.b+c'], 20)
+  assert.deepEqual(counts.map((entry) => [...entry]), [[['src/cart.ts', 1]], [['src/cart.ts', 2]], [['a.b+c.ts', 1]]])
+  // A word too long for a command line (a pasted blob) takes no other word with it.
+  const long = await gitSearch(at, ['addtocart', 'a/'.repeat(20_000)], 20)
+  assert.deepEqual(long.counts.map((entry) => entry.size), [1, 0])
 })
 
 test('the picker sees every part of a large project, the search\'s best first, within its size', () => {

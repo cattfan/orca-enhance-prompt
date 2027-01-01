@@ -83,10 +83,12 @@ const TEST_FILE = /(\.|_)(test|spec)\.|(^|\/)tests?\//i
 
 export type Scored = { path: string; score: number; hits: number[] }
 
+/** A keyword found in more files than this (20, or 5% of them) says nothing about which one is meant. */
+export const commonAbove = (totalFiles: number) => Math.max(20, totalFiles * 0.05)
+
 /**
  * Content score per file from per-keyword grep counts, weighted like IDF: a keyword found in few
- * files says much more than one found everywhere; a keyword found in more than 20 files and more
- * than 5% of them is ignored.
+ * files says much more than one found everywhere; one found in more than `commonAbove` is ignored.
  */
 export function contentScores(
   perWord: Map<string, number>[],
@@ -96,7 +98,7 @@ export function contentScores(
   const scores = new Map<string, number>()
   perWord.forEach((counts, index) => {
     const df = counts.size
-    if (df === 0 || df > Math.max(20, totalFiles * 0.05)) return
+    if (df === 0 || df > commonAbove(totalFiles)) return
     const idf = Math.log((totalFiles + 1) / (df + 1))
     const k = keywordFactor(weights[index] ?? 4)
     for (const [file, count] of counts) {
@@ -115,7 +117,7 @@ export function scoreFiles(
   content: Map<string, number>,
   changed: Set<string>,
   promptMentionsTests: boolean,
-  /** Content scores of the lines that declare a name with a keyword in it (`gitGrepDeclared`). */
+  /** Content scores of the lines that declare a name with a keyword in it (`gitSearch`). */
   declared: Map<string, number> = new Map()
 ): Scored[] {
   const keywords = keywordList.map((entry) => (typeof entry === 'string' ? { word: entry, weight: 4 } : entry))

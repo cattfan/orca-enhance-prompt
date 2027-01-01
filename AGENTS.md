@@ -151,6 +151,10 @@ The test suite usually finishes in seconds, but some tests start real processes 
   `isPersonalNotes`). A new read of a project file goes through it. The list of a project's files
   comes from git, or from `walkFiles`, which keeps out what the project's `.gitignore` files name
   (`src/context/gitignore.ts`); a new way of listing files does the same.
+- **All words of a request are searched with one `git grep`** (`gitSearch` in `src/context/git.ts`),
+  its lines counted per word as they come. One process for each word, side by side, ran out of time in
+  a repository of 30,000 files, and what it had found by then was taken for all there is. A search that
+  is cut says so (`cut`, `note.search_cut`), and so does any new read that can end early.
 - **Text for a model is masked first** (`src/context/secrets.ts`), by one of two functions. What
   was printed (terminal output, command lines) goes through `redactSecrets`, which goes by the
   name and may cut too much. Source code (the diff, a file's lines) goes through `redactCode`,
