@@ -886,6 +886,8 @@ type LiveRun = {
 }
 const liveRuns = new Map<string, LiveRun>()
 let unnamedRuns = 0
+/** How often "Delete everything" was pressed: an auto-enhance that began before the last time saves nothing. */
+let wipes = 0
 
 function startRun(orca: OrcaWorkerApi, input: EnhanceInput, panelId: string, budgetMs: number): LiveRun {
   const runId = typeof input.runId === 'string' ? input.runId.slice(0, 64) : ''
@@ -945,7 +947,8 @@ async function waitForRun(orca: OrcaWorkerApi, run: LiveRun, signal: AbortSignal
       })
     ])
     if (first === 'pending') return null
-    if (first === 'gone' || signal.aborted) {
+    // Stopped by someone else ("Delete everything"), a run that had its answer already is dropped as well.
+    if (first === 'gone' || signal.aborted || run.stop.signal.aborted) {
       run.stop.abort()
       endRun(run)
       throw hostError(msg('error.cancelled'), 'cancelled')
@@ -1392,6 +1395,13 @@ function registerDataHandlers(orca: OrcaWorkerApi): void {
   })
 
   orca.panels.handle('data.clear', async ({ what }) => {
+    if (what === 'all') {
+      // Every run stops before anything is deleted, so none saves its request in the emptied history.
+      // One that was saving it just now is ahead in the queue: what it wrote is deleted with the rest.
+      wipes += 1
+      for (const run of liveRuns.values()) run.stop.abort()
+      forgetDrafts()
+    }
     const keys = await orca.storage.keys()
     if (what === 'history' || what === 'all') {
       removedEntries.clear()
@@ -1412,7 +1422,6 @@ function registerDataHandlers(orca: OrcaWorkerApi): void {
       clearPersonalCache()
       forgetActivity()
       launchedPrompts.clear()
-      forgetDrafts()
       agentStates.clear()
       draftNote = null
       lastHook = null
@@ -1460,6 +1469,7 @@ function registerAutoEnhance(orca: OrcaWorkerApi): void {
 
   orca.hooks.on('agent.prompt.before', async (event, next) => {
     const started = Date.now()
+    const wipesBefore = wipes
     const settings = await readSettings(orca)
     const prompt = event.prompt
     if (settings.autoEnhanceMode === 'off' || prompt.trim().length < settings.autoEnhanceMinLength) return
@@ -1554,14 +1564,17 @@ function registerAutoEnhance(orca: OrcaWorkerApi): void {
         return
       }
       const model = result.attempts.find((attempt) => attempt.ok)?.model ?? result.profile.model
-      void addHistory(orca, settings, {
-        original: prompt,
-        enhanced,
-        style: settings.defaultStyle,
-        model,
-        source: 'hook',
-        ...(place?.where.project ? { project: place.where.project } : {})
-      }).catch(() => undefined)
+      // Orca's prompt goes out all the same after "Delete everything", but is not kept.
+      if (wipes === wipesBefore) {
+        void addHistory(orca, settings, {
+          original: prompt,
+          enhanced,
+          style: settings.defaultStyle,
+          model,
+          source: 'hook',
+          ...(place?.where.project ? { project: place.where.project } : {})
+        }).catch(() => undefined)
+      }
       orca.panels.post('hook.enhanced', { agent: event.agent, mode: 'ai', model })
       noteHook(orca, { outcome: 'rewritten', agent: event.agent, model })
       return next({ ...event, prompt: enhanced })
