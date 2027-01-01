@@ -375,7 +375,13 @@ export function matchingCapabilities(text: string, items: readonly ProjectCapabi
   })
   // Exact full trigger already typed with nothing else: still offer if others share the prefix, hide if it's the sole exact match.
   if (fits.length === 1 && fits[0].trigger.toLowerCase() === trimmed.toLowerCase()) return []
-  return fits.slice(0, max)
+  // Enter picks the first one: the command typed in full, then those that begin with what was typed,
+  // then the rest, each in the list's own order.
+  const rank = (item: ProjectCapability) => {
+    const name = item.name.toLowerCase()
+    return name === query ? 0 : name.startsWith(query) ? 1 : 2
+  }
+  return [...fits].sort((a, b) => rank(a) - rank(b)).slice(0, max)
 }
 
 /**
