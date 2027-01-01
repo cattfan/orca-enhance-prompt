@@ -13,7 +13,7 @@ import { NEEDS_CONSENT, parseOtherAgentsLimits, parsePrivacy } from '../privacy.
 import { stepPercent, totalPercent, type Step } from '../progress.ts'
 import { needsPerson, PANEL_REQUEST_LIMIT_MS, type ProfileInput } from '../protocol.ts'
 import { pathInWorkspaceId, pathKey } from '../workspaces.ts'
-import { capabilities, capabilitiesKnown, capabilitiesOpen, pickedTrigger, consents, feedbackAsk, feedbackOff, feedbackShown, files, ruleDraft, ruleEdit, ruleScope, structureDraft, type Form, terminalWorkspaces, workspaceChoices, tick, workspaceKey, projectName, parked, MAX_PARKED, type Slot, rulesState, structureChoice, workspaceName, tab, draft, result, style, level, profileChoice, modelChoice, outputChoice, excluded, target, historyRaw, confirmClearHistory, form, detected, catalogs, catalogLoading, customModel, type Run, run, dataSummary, privacy, confirmWipe, busy, notice, lastRun, contextShown, contextNotes, KEPT, mayKeep, put, forgetSaved, targets, chats, chatOnly, models, defaults, effectiveStyle, effectiveLevel, effectiveEnter, say, message, errorMessage, historyOpen, hookLast, resultFor, sendAfterEnhance, filteredHistory, personalSkillsEnabled, toolkits, composerTerminals, modelsBusy, confirmDelete, sendNote, runWaits, uploads, uploadsTo, type AttachedFile, type Home, type Notice, type NoticeAction, type Target } from './state.ts'
+import { capabilities, capabilitiesKnown, capabilitiesOpen, pickedTrigger, consents, feedbackAsk, feedbackOff, feedbackShown, files, ruleDraft, ruleEdit, ruleScope, structureDraft, type Form, terminalWorkspaces, workspaceChoices, tick, workspaceKey, projectName, parked, MAX_PARKED, type Slot, rulesState, structureChoice, workspaceName, tab, draft, result, style, level, modelChoice, outputChoice, excluded, target, historyRaw, confirmClearHistory, form, detected, catalogs, catalogLoading, customModel, type Run, run, dataSummary, privacy, confirmWipe, busy, notice, lastRun, contextShown, contextNotes, KEPT, mayKeep, put, forgetSaved, targets, chats, chatOnly, models, defaults, effectiveStyle, effectiveLevel, effectiveEnter, say, message, errorMessage, historyOpen, hookLast, resultFor, sendAfterEnhance, filteredHistory, personalSkillsEnabled, toolkits, composerTerminals, modelsBusy, confirmDelete, sendNote, runWaits, uploads, uploadsTo, type AttachedFile, type Home, type Notice, type NoticeAction, type Target } from './state.ts'
 
 let inFlight: AbortController | null = null
 /** The enhance-and-send in flight (enhanceAndSend), so that Cancel and a closing panel stop its send too. */
@@ -1245,7 +1245,7 @@ export async function saveForm(): Promise<void> {
   set(modelsBusy, 'save')
   try {
     const { apiKey, ...rest } = current
-    // Editing: an empty key field keeps the saved key.
+    // Editing: an empty key field keeps the saved key, as long as the model stays at the address it was saved for.
     const input: ProfileInput = { ...rest, ...(apiKey.trim() || !current.id ? { apiKey: apiKey.trim() } : {}) }
     set(models, await plugin.request('models.save', input))
     set(form, null)
