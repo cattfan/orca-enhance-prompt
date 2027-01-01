@@ -63,7 +63,8 @@ The test suite usually finishes in seconds, but some tests start real processes 
   the short names themselves are offered (`CLAUDE_SHORT_NAMES`), and that list is not kept.
   A read of the project also holds back what the person's exclude patterns name: `staticParts`
   takes the patterns (`compileExcludes` in `src/context/files.ts`) and `cachedStatic` is asked with
-  them, so nothing read under other patterns is handed out.
+  them and with the "Always include files" list, so nothing read under other patterns or another list
+  is handed out.
 - **Nothing is typed into an agent that is waiting for an answer** (Orca's states `blocked` and
   `waiting`): what is typed there could be taken as the answer, and Enter could approve what it
   asked. Orca says both states mean the agent needs a person, and which one appears depends on the
