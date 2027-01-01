@@ -103,7 +103,9 @@ The test suite usually finishes in seconds, but some tests start real processes 
 - **The shortcut changes an agent's input only when it is sure of it** (`draft.enhance`:
   `src/draft.ts` does the steps, `src/input-box.ts` reads the box and writes the keys, with no Orca
   in it). It needs "Read terminal output" and "Send to terminals", an agent that is not waiting for
-  the person, a box it recognises and can read whole. It looks at the screen after every step:
+  the person, a box it recognises and can read whole. Both switches are read again right before the
+  box is changed (`refused`): one can be turned off while the model works. It looks at the screen
+  after every step:
   before it empties the box (the text may have changed), before it types (the box must be empty) and
   after. Whatever is in doubt leaves the text alone and is said in a notification. What the person types
   meanwhile is never cleared: the box is compared with the text that should stand there (`isPartOf`),

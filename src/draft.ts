@@ -81,8 +81,8 @@ export const SCREENS = {
 
 /** What the worker does for the shortcut. */
 export type DraftWork = {
-  /** Why it may not be used now (a Privacy switch), or null. */
-  refused: Message | null
+  /** Why it may not be used now (a Privacy switch), or null. Asked again before the box is changed: a switch can be turned off meanwhile. */
+  refused: () => Promise<Message | null>
   place: Place
   singleLine: boolean
   /** Why nothing may be typed: the agent waits for an answer from the person, or Orca could not say. Null when it is at its prompt. */
@@ -215,7 +215,8 @@ async function replace(orca: OrcaWorkerApi, terminalId: string, box: InputBox, t
 /** One press of the shortcut. Answers at once what it does now; a rewrite goes on after the answer. */
 export async function pressDraft(orca: OrcaWorkerApi, work: DraftWork): Promise<Message> {
   const pressedAt = Date.now()
-  if (work.refused) return work.refused
+  const off = await work.refused()
+  if (off) return off
   if (work.place.terminals.length === 0) return msg('draft.no_terminal')
   const screen = await SCREENS.shown(work.place)
   if (!screen || !work.place.terminals.includes(screen.terminalId)) return msg('draft.no_screen')
@@ -235,8 +236,11 @@ export async function pressDraft(orca: OrcaWorkerApi, work: DraftWork): Promise<
   }
   const refuse = (text: Message) => (over(), text)
   const waits = await work.waiting(terminalId).catch(() => msg('draft.unsure', { where: raw('') }))
+  // The look at the screen can take long enough for a switch to be turned off.
+  const offNow = await work.refused().catch((error: unknown) => raw((error as Error).message))
   if (run.stop.signal.aborted) return refuse(msg('draft.stopped'))
-  if (waits) return refuse(waits)
+  const no = waits ?? offNow
+  if (no) return refuse(no)
   const box = readInputBox(screen)
   if (!box) return refuse(msg('draft.no_box'))
   const mine = typedIn.get(terminalId)
@@ -278,11 +282,19 @@ async function rewrite(orca: OrcaWorkerApi, work: DraftWork, terminalId: string,
   if ('note' in result) throw new Problem(result.note)
   if (!terminalSafe(result.prompt).trim()) throw new Problem(msg('hook.empty'))
   const where = result.kept ? msg('draft.in_history') : raw('')
+  // The switches may have been turned off while the model worked: before the screen is read again,
+  // and once more right before the box is changed.
+  const mayGoOn = async () => {
+    const off = await work.refused()
+    if (off) throw new Problem(off)
+  }
+  await mayGoOn()
   // Seconds have passed: the person may have typed on or sent it, or the agent may be asking something.
   const now = await boxNow(terminalId)
   if (!now || now.shown !== box.shown) throw new Problem(msg('draft.changed', { where }))
   const waits = await work.waiting(terminalId)
   if (waits) throw new Problem(waits.code === 'draft.unsure' ? msg('draft.unsure', { where }) : waits)
+  await mayGoOn()
   if (signal.aborted) return
   run.typing = true
   keep(owed, terminalId, box.text)

@@ -1622,13 +1622,16 @@ async function showDraft(orca: OrcaWorkerApi, note: typeof draftNote): Promise<v
 /** The shortcut that enhances the text typed in an agent's own input, in place (src/draft.ts). */
 function registerDraft(orca: OrcaWorkerApi): void {
   orca.commands.register('draft.enhance', async () => {
-    const { privacy, sendMode } = await readSettings(orca)
+    const { sendMode } = await readSettings(orca)
     const focused = await orca.host.call('workspace.readContext', {}).catch(() => null)
     const workspace = focused ? await findFocusedWorkspace(orca, focused) : null
     /** Announces a long run, once its prompt is in the input. */
     let announce = () => {}
     const answer = await pressDraft(orca, {
-      refused: !privacy.allowTerminalRead ? msg('note.terminal_off') : !privacy.allowTerminalSend ? msg('error.send_off') : null,
+      refused: async () => {
+        const { privacy } = await readSettings(orca)
+        return !privacy.allowTerminalRead ? msg('note.terminal_off') : !privacy.allowTerminalSend ? msg('error.send_off') : null
+      },
       place: {
         workspaceId: workspace?.id ?? null,
         path: workspace && isLocalWorkspace(workspace) ? workspace.path : null,
