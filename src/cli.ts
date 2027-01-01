@@ -370,6 +370,13 @@ export function readCommand(binary: string, args: string[], timeoutMs = 20_000, 
   })
 }
 
+/** What a CLI said on stderr after the prompt it was given, when it printed that there first: the prompt's words are no error. */
+function afterPrompt(said: string, input: string): string {
+  const end = input.trimEnd().slice(-200)
+  const at = said.lastIndexOf(end)
+  return (at < 0 ? said : said.slice(at + end.length)).trim()
+}
+
 /** A CLI that ended without an answer, from what it said last: a sign-in or a limit is told apart. */
 function exitError(kind: CliKind, code: number | null, said: string): LlmError {
   const detail = said.trim().split('\n').slice(-3).join(' ').slice(0, 300)
@@ -418,7 +425,8 @@ export async function runCli(
         if (out.length < 2_000_000) out += chunk
       })
       child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
-        if (err.length < 20_000) err += chunk
+        // The end is kept: Codex prints the whole prompt here before it says what went wrong.
+        err = (err + chunk).slice(-20_000)
       })
       // Cancel or timeout: stop the CLI and everything it started, and answer now (a grandchild
       // holding the pipes would otherwise delay 'close' until it finished on its own).
@@ -440,7 +448,7 @@ export async function runCli(
         } else {
           // Antigravity prints its events on stdout: the error is the one its result names.
           const agy = options.kind === 'antigravity' ? (agyResult(out)?.error ?? '') : ''
-          reject(exitError(options.kind, code, agy || err || out))
+          reject(exitError(options.kind, code, agy || afterPrompt(err, input) || out))
         }
       })
       child.stdin.on('error', () => undefined)
