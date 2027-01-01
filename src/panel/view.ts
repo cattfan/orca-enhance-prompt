@@ -1,7 +1,7 @@
 // view.ts: what the panel shows, as plain data (labels, options, progress text, the small decisions
 // about what to offer). The web panel (web/src) draws it; the tests check it.
 import { read, set } from 'orca'
-import { CONTEXT_LEVEL_LABELS, CONTEXT_LEVELS, isContextLevel, type ContextItemView, type ProfileView } from '../presets.ts'
+import { CONTEXT_LEVEL_LABELS, CONTEXT_LEVELS, isContextLevel, presetById, type ContextItemView, type ProfileView } from '../presets.ts'
 import { isStyle, splitLeadCommand, STYLE_LABELS, STYLES, type Style } from '../prompts.ts'
 import { t } from '../i18n.ts'
 import { BRAND } from '../brand.ts'
@@ -11,10 +11,11 @@ import type { HistoryEntry } from '../history.ts'
 import { allStructures, ruleApplies, scopeName, structureById, type Rule, type RulesConfig } from '../rules.ts'
 import { ESTIMATED_STEPS, stepPercent, type Step } from '../progress.ts'
 import type { PrivacyKey } from '../privacy.ts'
-import type { CapabilityKind, ProjectCapability } from '../protocol.ts'
+import type { CapabilityKind, ModelsView, ProjectCapability } from '../protocol.ts'
 import type { Message } from '../messages.ts'
 import { isOwnNetworkUrl, isThisMachineUrl } from '../addresses.ts'
-import { type Catalog, type FeedbackAsk, type LastRun, type Run, type Target, catalogs, contextShown, defaults, enabledProfiles, effectiveLevel, effectiveStyle, files, lastRun, modelChoice, models, outputChoice, pickedTrigger, profileChoice, projectName, result, rulesState, sendNote, structureChoice, say, workspaceChoices, workspaceName } from './state.ts'
+import { keepsSavedKey } from '../llm.ts'
+import { type Catalog, type FeedbackAsk, type Form, type LastRun, type Run, type Target, catalogs, contextShown, defaults, enabledProfiles, effectiveLevel, effectiveStyle, files, lastRun, modelChoice, models, outputChoice, pickedTrigger, profileChoice, projectName, result, rulesState, sendNote, structureChoice, say, workspaceChoices, workspaceName } from './state.ts'
 
 /**
  * The names of the panel's sections, on its header icons (the Enhance section shows the brand instead).
@@ -630,6 +631,24 @@ export function plainHttpNote(baseUrl: string): { text: string; refused: boolean
   if (url.protocol !== 'http:' || isThisMachineUrl(url.href)) return null
   if (!isOwnNetworkUrl(url.href)) return { text: t('The API base URL must use https (http is allowed only for this machine and your own network).'), refused: true }
   return { text: t('Plain http: what goes to this address (the prompt, its context, a key) crosses your network unencrypted.'), refused: false }
+}
+
+/**
+ * What the model form says in its key field while that is empty, and what it says about the model's key
+ * before it is saved. A saved key stays with the address it was saved for: the worker removes it on save.
+ */
+export function keyField(current: Form, view: ModelsView): { placeholder: string; notes: string[] } {
+  const preset = presetById(current.preset)
+  const saved = view.profiles.find((profile) => profile.id === current.id)
+  const moved = saved !== undefined && !keepsSavedKey(saved.effectiveBaseUrl, current.baseUrl.trim() || preset.baseUrl)
+  const notes: string[] = []
+  if (moved && saved.keySource === 'secret') {
+    notes.push(current.provider === 'cli' ? t('A CLI needs no key: saving removes the saved one.') : t('The saved key belongs to the old address: saving removes it. Type the key for this one, if it needs one.'))
+  }
+  return {
+    placeholder: current.id && !moved ? t('Leave empty to keep the saved key') : preset.env ? t('Or set {env}', { env: preset.env }) : t('Not needed for local servers'),
+    notes
+  }
 }
 
 /** "By style" plus every built-in and saved structure. */

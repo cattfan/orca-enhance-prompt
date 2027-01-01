@@ -7,8 +7,8 @@ import { parseHistory } from './history.ts'
 import { isOwnNetworkHost, isThisMachineHost } from './addresses.ts'
 import { complete, isTransient, keepsSavedKey, LlmError, tokenLimitField, type LlmConfig } from './llm.ts'
 import { needsKey } from './models.ts'
-import { plainHttpNote } from './panel/view.ts'
-import { DEFAULT_MAX_TOKENS, normalizeProfile } from './presets.ts'
+import { keyField, plainHttpNote } from './panel/view.ts'
+import { DEFAULT_MAX_TOKENS, normalizeProfile, presetById, PRESETS, type ProfileView } from './presets.ts'
 import * as main from './worker.ts'
 
 const realFetch = globalThis.fetch
@@ -112,6 +112,25 @@ test('a saved key stays with its address, however that is written, and with no o
   // An address that is none yet (half typed, left empty) has not moved while it stays as it was.
   assert.ok(keepsSavedKey('', ''))
   assert.ok(!keepsSavedKey('', 'https://api.openai.com/v1'))
+})
+
+/** The model form as it stands with this preset picked (and another address typed), and the models the worker told of. */
+const formOf = (preset: string, patch: { id?: string; baseUrl?: string; apiKey?: string } = {}) => {
+  const { provider, baseUrl } = presetById(preset)
+  return { name: 'Mine', preset, provider, baseUrl, model: 'm', maxTokens: 8000, enabled: true, command: '', args: '', apiKey: '', ...patch }
+}
+const modelsWith = (profiles: ProfileView[]) => ({ profiles, hookProfileId: null, selectorProfileId: null, fromEnv: false, presets: PRESETS })
+const savedOpenai = (keySource: ProfileView['keySource'], baseUrl = 'https://api.openai.com/v1'): ProfileView => ({ ...formOf('openai', { baseUrl }), id: 'gpt', keySource, envName: 'OPENAI_API_KEY', effectiveBaseUrl: baseUrl, effectiveModel: 'm' })
+
+test('the model form says that saving removes the saved key: at another address, and for a model that becomes a CLI', () => {
+  const view = modelsWith([savedOpenai('secret')])
+  const moved = 'The saved key belongs to the old address: saving removes it. Type the key for this one, if it needs one.'
+  assert.deepEqual(keyField(formOf('openai', { id: 'gpt' }), view), { placeholder: 'Leave empty to keep the saved key', notes: [] })
+  assert.deepEqual(keyField(formOf('groq', { id: 'gpt' }), view), { placeholder: 'Or set GROQ_API_KEY', notes: [moved] })
+  for (const cli of ['claude-code', 'custom-cli']) assert.deepEqual(keyField(formOf(cli, { id: 'gpt' }), view).notes, ['A CLI needs no key: saving removes the saved one.'], cli)
+  // With no saved key there is nothing to remove.
+  assert.deepEqual(keyField(formOf('claude-code', { id: 'gpt' }), modelsWith([savedOpenai('env')])).notes, [])
+  assert.deepEqual(keyField(formOf('claude-code'), view).notes, [])
 })
 
 test('an answer cut off at the token limit is an error naming the model and the limit, never a half-written prompt', async () => {
