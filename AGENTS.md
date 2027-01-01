@@ -122,8 +122,9 @@ The test suite usually finishes in seconds, but some tests start real processes 
   typed so far: a box that is empty or holds another text before all of it is in gets nothing more, and
   the person is told (`draft.cut`), since the agent may have been sent a part of the prompt.
   Nothing is typed back into a box the person emptied, sent or changed (`THEIRS`), or the old request
-  would stand before their next message; without a sign that it was sent their text stays `owed`. Only a
-  terminal that took nothing of the new text, or still shows its beginning, gets the old one back by itself.
+  would stand before their next message; without a sign that it was sent their text stays `owed`, and a
+  press on the empty box, or on just what the failed change typed there, brings it back. Only a terminal
+  that took nothing of the new text, or still shows its beginning, gets the old one back by itself.
   A run works for the project whose input was read, also when another one is in focus by the time the
   screen is read or the model answers: it gets Orca through `withFocus` (`src/worker.ts`), where the
   focus is the one of the press. Nothing in such a run may ask Orca itself for the focused workspace.

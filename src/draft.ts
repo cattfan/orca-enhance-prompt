@@ -125,8 +125,11 @@ type Run = { stop: AbortController; typing: boolean; pressedAt: number }
 const running = new Map<string, Run>()
 /** The last prompt typed into a terminal: what its box showed then, and the text it replaced. */
 const typedIn = new Map<string, { shown: string; original: string; enhanced: string }>()
-/** The person's text while its box is being changed. It stays here when that fails, for a press on the empty box to bring back. */
-const owed = new Map<string, string>()
+/**
+ * The person's text while its box is being changed, and the letters typed there in its place so far. It
+ * stays here when that fails: a press on the empty box, or on just what was typed, brings the text back.
+ */
+const owed = new Map<string, { text: string; typed: string }>()
 const KEPT = 20
 
 function keep<T>(map: Map<string, T>, terminalId: string, value: T): void {
@@ -254,6 +257,8 @@ async function replace(orca: OrcaWorkerApi, work: DraftWork, terminalId: string,
     if (!(await type(write))) throw new Problem(msg('draft.not_filled', { where }), index > 0)
     part = write.replace(/\x1b\[[\d;]*[~u]/g, '')
     soFar += part
+    const due = owed.get(terminalId)
+    if (due) due.typed = letters(soFar)
     // Codex folds what arrives while it is still reading (CODEX_WRITE): the next part waits for this one.
     if (box.kind !== 'codex' || index === writes.length - 1) continue
     // It is typed only onto exactly what was typed so far. Something else that stands still is not waited out.
@@ -315,9 +320,12 @@ export async function pressDraft(orca: OrcaWorkerApi, work: DraftWork): Promise<
   if (!box) return refuse(msg('draft.no_box'))
   const mine = typedIn.get(terminalId)
   const empty = box.text === '' && !box.partial
-  // On the prompt typed in here the press takes it back; on an empty box it brings the text a failed change left owing.
+  // On the prompt typed in here the press takes it back; on an empty box, or on what a failed change
+  // typed there (a half, or a prompt drawn too late), it brings the text that change left owing.
   const undo = mine !== undefined && box.shown !== '' && box.shown === mine.shown ? mine : null
-  const back = undo ? undo.original : empty ? owed.get(terminalId) : undefined
+  const due = owed.get(terminalId)
+  const failed = due !== undefined && due.typed !== '' && !box.partial && letters(box.text) === due.typed && due.typed !== letters(due.text)
+  const back = undo ? undo.original : empty || failed ? due?.text : undefined
   if (back === undefined && box.partial) return refuse(msg('draft.partial'))
   if (back === undefined && empty) return refuse(msg('draft.empty'))
 
@@ -339,7 +347,7 @@ export async function pressDraft(orca: OrcaWorkerApi, work: DraftWork): Promise<
 
 /** The person's own text goes in as they typed it, with its line breaks also when prompts are sent in a single line. */
 async function putBack(orca: OrcaWorkerApi, work: DraftWork, terminalId: string, box: InputBox, original: string, instead: string): Promise<void> {
-  keep(owed, terminalId, original)
+  keep(owed, terminalId, { text: original, typed: '' })
   await replace(orca, work, terminalId, box, original, false, instead)
   owed.delete(terminalId)
   typedIn.delete(terminalId)
@@ -367,7 +375,7 @@ async function rewrite(orca: OrcaWorkerApi, work: DraftWork, terminalId: string,
   await mayGoOn()
   if (signal.aborted) return
   run.typing = true
-  keep(owed, terminalId, box.text)
+  keep(owed, terminalId, { text: box.text, typed: '' })
   typedIn.delete(terminalId)
   let filled: InputBox | null
   try {
