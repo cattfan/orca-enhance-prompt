@@ -331,6 +331,18 @@ test('changes of the models made at the same moment all stay, also after one tha
   await worker.deactivate()
 })
 
+test('"Delete everything" deletes a model that was being saved as it was pressed', async () => {
+  const host = mockHost({
+    storage: { models: { profiles: [profile('a', 'openai')] } },
+    results: hostFor(null, { 'secrets.set': () => new Promise((resolve) => setTimeout(() => resolve({ ok: true }), 60)) })
+  })
+  const worker = await mountWorker(main, { host })
+  const added = { name: 'Keyed', preset: 'openai', provider: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4.1', maxTokens: 2000, enabled: true, apiKey: 'crafted-key' } as const
+  await Promise.all([worker.request('models.save', added), worker.request('data.clear', { what: 'all' })])
+  assert.deepEqual((await worker.request('models.get')).profiles, [])
+  await worker.deactivate()
+})
+
 test('a saved key goes to no other address: a model given another provider or address without a key loses the saved one first', async () => {
   const calls = stubFetch(() => openaiAnswer('fine'))
   const saved = profile('gpt', 'openai')

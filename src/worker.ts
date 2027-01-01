@@ -1411,9 +1411,12 @@ function registerDataHandlers(orca: OrcaWorkerApi): void {
       for (const key of keys.filter((entry) => entry.startsWith('catalog:'))) await orca.storage.delete(key)
     }
     if (what === 'all') {
-      const config = await loadModels(orca)
-      for (const profile of config.profiles) await orca.secrets.delete(secretName(profile.id)).catch(() => undefined)
-      await orca.storage.delete(MODELS_KEY)
+      // After a change of the models that is being saved, or that one would put them back.
+      await withModels(async () => {
+        const config = await loadModels(orca)
+        for (const profile of config.profiles) await orca.secrets.delete(secretName(profile.id)).catch(() => undefined)
+        await orca.storage.delete(MODELS_KEY)
+      })
       await orca.storage.delete(RULES_KEY)
       // Confirmations go too: a switch that needs one asks again; what Orca reported is forgotten.
       await orca.storage.delete(CONSENTS_KEY)
