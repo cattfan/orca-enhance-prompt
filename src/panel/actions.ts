@@ -1044,13 +1044,14 @@ export async function exportHistory(): Promise<void> {
  * history entry was opened in it, or before its result was cleared or moved up. Of this project's
  * composer only: a composer never moves to another project (switchWorkspace forgets them).
  */
-type Undo = { id: string; back: Partial<Slot>; resultFor: string | null }
+type Back = Partial<Slot> & { style?: string | null }
+type Undo = { id: string; back: Back; resultFor: string | null }
 const MAX_UNDOS = 5
 let undos: Undo[] = []
 /** The history entry in the composer as it was opened, and the Undo that holds the person's own text from before it (null: there was none). */
 let opened: { draft: string; result: string; undo: string | null } | null = null
 
-function keepForUndo(back: Partial<Slot>): string {
+function keepForUndo(back: Back): string {
   const id = newId('undo')
   undos = [...undos, { id, back, resultFor: read(resultFor) }].slice(-MAX_UNDOS)
   return id
@@ -1078,6 +1079,7 @@ function restoreComposer(id: string): void {
   put(excluded, slot.excluded)
   put(files, slot.files ?? [])
   set(resultFor, kept.resultFor)
+  if (kept.back.style !== undefined) set(style, kept.back.style)
   // Files that were on their way to this prompt when it was put away come to it again.
   set(uploads, read(uploads).map((entry) => (entry.undo === id ? { id: entry.id, name: entry.name, home: entry.home } : entry)))
 }
@@ -1115,7 +1117,7 @@ export function reuse(entry: HistoryEntry): void {
   // One entry opened after another: what is the person's own is what stood there before the first,
   // as long as they changed nothing of what was opened. An entry itself is in the history.
   const untouched = opened !== null && had.draft === opened.draft && had.result === opened.result && !attached
-  const undo = untouched ? opened!.undo : replaced ? keepForUndo(had) : null
+  const undo = untouched ? opened!.undo : replaced ? keepForUndo({ ...had, style: read(style) }) : null
   if (undo !== null && coming.length > 0) set(uploads, read(uploads).map((upload) => (coming.includes(upload) ? { ...upload, undo } : upload)))
   opened = { draft: entry.original, result: entry.enhanced, undo }
   put(draft, entry.original)
