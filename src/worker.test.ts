@@ -381,6 +381,29 @@ test('"Delete everything" waits only so long for a model that is being saved; th
   }
 })
 
+test('a model list on its way is not written back after "Delete everything"', async () => {
+  let answer = () => {}
+  globalThis.fetch = (() => new Promise((resolve) => (answer = () => resolve(new Response(JSON.stringify({ data: [{ id: 'm1' }] }), { status: 200 }))))) as typeof fetch
+  const host = mockHost({ results: hostFor(null) })
+  const worker = await mountWorker(main, { host })
+  const lists = () => Object.keys(host.data().storage).filter((key) => key.startsWith('catalog:'))
+  const ask = { preset: 'groq', refresh: true }
+  const list = worker.request('models.catalog', ask)
+  await pause(20)
+  await worker.request('data.clear', { what: 'all' })
+  answer()
+  // The panel that asked still gets its list.
+  assert.deepEqual((await list).models.map((model) => model.id), ['m1'])
+  assert.deepEqual(lists(), [])
+  // The next one is kept as before.
+  const next = worker.request('models.catalog', ask)
+  await pause(20)
+  answer()
+  await next
+  assert.equal(lists().length, 1)
+  await worker.deactivate()
+})
+
 test('a saved key goes to no other address: a model given another provider or address without a key loses the saved one first', async () => {
   const calls = stubFetch(() => openaiAnswer('fine'))
   const saved = profile('gpt', 'openai')
