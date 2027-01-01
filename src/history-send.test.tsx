@@ -2,7 +2,7 @@
 // a notice that carries a button (Undo, send anyway), Ctrl+Enter, an agent that is waiting for an
 // answer, and the history by project.
 import { plugin, read, set } from 'orca'
-import { assert, mockHost, mountWorker, test } from 'orca/testing'
+import { assert, mockHost, mountWorker, test, type MockRequests } from 'orca/testing'
 import { attach, changeUiLanguage, clearResult, enhanceNow, enhanceOrSend, pickLevel, pickTarget, pressClearHistory, refineResult, refreshTargets, removeEntry, reuse, runNoticeAction, send, toggleItem } from './panel/actions.ts'
 import { busy, chatOnly, chats, confirmClearHistory, contextShown, draft, excluded, files, filteredHistory, history, historyByProject, historyOpen, historyScope, lastRun, level, notice, put, result, resultFor, tab, target, targets, type AttachedFile, type Target } from './panel/state.ts'
 import { mountPanel } from './panel/testing.ts'
@@ -491,7 +491,7 @@ test('"Clear history" asks for a second press wherever it is: in the History tab
 })
 
 /** A panel in project Shop that records what each run was asked with. */
-async function shop(options: Parameters<typeof mountPanel>[1] = {}) {
+async function shop(options: Parameters<typeof mountPanel>[1] = {}, answers: Partial<MockRequests> = {}) {
   const inputs: { prompt: string; exclude?: string[]; files?: string[]; level?: string }[] = []
   const sent: string[] = []
   const host = mockHost({
@@ -505,7 +505,8 @@ async function shop(options: Parameters<typeof mountPanel>[1] = {}) {
       'prompt.send': (input) => {
         sent.push(input.text)
         return { accepted: true }
-      }
+      },
+      ...answers
     }
   })
   const view = await mountPanel(host, options)
@@ -647,6 +648,45 @@ test("two history entries opened one after the other: both Undo buttons give bac
   set(notice, null)
   reuse(entry('h2', 'second entry', 'Shop'))
   assert.equal(read(notice), null)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('a history entry is not opened over a run: its answer and its context list stay with the request they were made for', async () => {
+  const place = (workspaceId: string, terminalId: string) => ({ targets: [{ terminalId, label: 'Claude · done', agent: 'claude', title: 'Claude', state: 'done' }], workspace: 'main', project: workspaceId, workspaceId })
+  let here = place('w1', 't1')
+  const runs: (() => void)[] = []
+  const { view } = await shop({}, {
+    'targets.list': () => here,
+    'prompt.enhance': (input) => new Promise((resolve) => runs.push(() => resolve({ ...answer(`Better: ${input.prompt}`), context: [tree] })))
+  })
+  const begun = async (count: number) => {
+    for (let i = 0; i < 100 && runs.length < count; i++) await new Promise((resolve) => setTimeout(resolve, 5))
+    assert.equal(runs.length, count)
+  }
+  put(draft, 'my own request')
+  const running = enhanceNow()
+  await begun(1)
+  reuse(entry('h1', 'from the history', 'w1'))
+  assert.equal(read(notice)?.text, 'Something is still running here. Try again when it has finished.')
+  runs[0]()
+  await running
+  assert.deepEqual([read(draft), read(result), read(contextShown)], ['my own request', 'Better: my own request', [tree]], 'the answer stands under another request')
+  // Now it opens, with nothing of that run, and Undo brings the run's answer back.
+  reuse(entry('h1', 'from the history', 'w1'))
+  assert.deepEqual([read(draft), read(result), read(contextShown)], ['from the history', 'Better: from the history', []])
+  await pressUndo()
+  assert.deepEqual([read(draft), read(result)], ['my own request', 'Better: my own request'])
+  // A run of another project stands in nobody's way.
+  const away = enhanceNow()
+  await begun(2)
+  here = place('w2', 't2')
+  await refreshTargets()
+  reuse(entry('h1', 'from the history', 'w2'))
+  assert.equal(read(draft), 'from the history')
+  runs[1]()
+  await away
+  assert.deepEqual([read(draft), read(result)], ['from the history', 'Better: from the history'])
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })

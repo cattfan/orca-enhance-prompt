@@ -1095,8 +1095,12 @@ export function refineResult(): void {
  * Undo; an entry written in another project says so, since it is about to be sent in this one.
  */
 export function reuse(entry: HistoryEntry): void {
-  // A run that still waits for a file was asked for with the prompt that is put away now.
-  takeBack()
+  // A run that still waits for a file was asked for with the prompt that is put away now, and is
+  // taken back. One that is writing puts its answer and its list in this composer, for its own request.
+  if (!takeBack() && runOrigin !== null && isHere(runOrigin)) {
+    set(notice, { tone: 'warning', text: t('Something is still running here. Try again when it has finished.') })
+    return
+  }
   const had = snapshot()
   const coming = uploadsTo(read(workspaceKey))
   const attached = read(files).length > 0 || coming.length > 0

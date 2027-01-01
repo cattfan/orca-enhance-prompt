@@ -314,8 +314,8 @@ are found too, and set up as a Custom CLI. Models are tried top to bottom when o
   and the enhanced prompt.
   Opening an entry in the Enhance tab replaces what the composer held, the attached files and the
   unticked items with it, and offers **Undo**. Open several in a row and **Undo** still brings back your
-  own text, until you change what you opened. An entry written in another project says so before you
-  send it here.
+  own text, until you change what you opened. While a prompt is being written here, no entry opens: the
+  answer would land under it. An entry written in another project says so before you send it here.
 
   ![The History tab after an entry was removed: the note offers Undo, and Save as a file is under the list](assets/guide/13-undo.png)
 
