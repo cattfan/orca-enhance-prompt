@@ -319,6 +319,30 @@ test('in a merge conflict each file is listed once, not once for each side', asy
   }
 })
 
+test('without git a big folder does not hide the rest of the project: what is near the root comes first, and folders side by side take turns', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'walk-levels-'))
+  const put = (path: string) => {
+    mkdirSync(join(root, path, '..'), { recursive: true })
+    writeFileSync(join(root, path), 'x\n')
+  }
+  const near = ['README.md', 'package.json', 'src/app.ts', 'src/login.ts']
+  try {
+    for (const path of near) put(path)
+    for (let index = 0; index < 120; index++) put(`images/${index % 6}/p${index}.svg`)
+    const nested = await walkFiles(root, 40)
+    assert.equal(nested.length, 40)
+    assert.deepEqual(near.filter((path) => !nested.includes(path)), [])
+    // The same with the files right in the big folder, beside src/.
+    for (let index = 0; index < 120; index++) put(`assets/p${index}.svg`)
+    const flat = await walkFiles(root, 40)
+    assert.equal(flat.length, 40)
+    assert.deepEqual(near.filter((path) => !flat.includes(path)), [])
+    assert.equal((await walkFiles(root)).length, near.length + 240)
+  } finally {
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  }
+})
+
 test('git diff leaves out secret files, renames of them and excluded paths', async () => {
   const { execFileSync } = await import('node:child_process')
   const { mkdtempSync, mkdirSync, rmSync, writeFileSync, unlinkSync } = await import('node:fs')
