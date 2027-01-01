@@ -58,7 +58,7 @@ The result opens in the **Enhanced prompt** card. Edit it freely, then:
 
 Other actions:
 
-- **Copy**, **Refine** (arrow up) and **Clear**: the icons at the top of the card. Refine moves the result up into the prompt box, to enhance it again with another style or level.
+- **Copy**, **Refine** (arrow up) and **Clear**: the icons at the top of the card. Refine moves the result up into the prompt box, to enhance it again with another style or level. After Refine and Clear, **Undo** in the note brings back what was there.
 - **Context** (under Options): lists everything the model saw. Untick an item to leave it out next time.
 
 > [!TIP]

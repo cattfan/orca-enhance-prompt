@@ -3,7 +3,7 @@
 // answer, and the history by project.
 import { plugin, read, set } from 'orca'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
-import { changeUiLanguage, enhanceNow, enhanceOrSend, pickTarget, pressClearHistory, refreshTargets, removeEntry, reuse, runNoticeAction, send, toggleItem } from './panel/actions.ts'
+import { attach, changeUiLanguage, clearResult, enhanceNow, enhanceOrSend, pickTarget, pressClearHistory, refineResult, refreshTargets, removeEntry, reuse, runNoticeAction, send, toggleItem } from './panel/actions.ts'
 import { busy, chatOnly, chats, confirmClearHistory, contextShown, draft, excluded, files, filteredHistory, history, historyByProject, historyOpen, historyScope, lastRun, notice, put, result, resultFor, tab, target, targets, type AttachedFile, type Target } from './panel/state.ts'
 import { mountPanel } from './panel/testing.ts'
 import { enterKey, listedContext, targetLabel, type EnterPress } from './panel/view.ts'
@@ -310,7 +310,7 @@ test('opening a history entry replaces the composer, says so, and Undo brings th
   assert.equal(read(draft), 'from the history')
   const replaced = read(notice)
   assert.equal(replaced?.tone, 'neutral')
-  assert.deepEqual(replaced?.action?.run, { kind: 'composer.restore' })
+  assert.equal(replaced?.action?.run.kind, 'composer.restore')
   await runNoticeAction(replaced!.action!.run)
   assert.equal(read(draft), 'my unsent draft')
   assert.equal(read(result), 'Better: my unsent draft')
@@ -511,6 +511,12 @@ async function shop(options: Parameters<typeof mountPanel>[1] = {}) {
   const view = await mountPanel(host, options)
   return { view, inputs, sent }
 }
+/** Presses the button of the notice on screen. */
+async function pressUndo(): Promise<void> {
+  const action = read(notice)?.action
+  assert.ok(action, 'the notice offers no Undo')
+  await runNoticeAction(action.run)
+}
 const tree = { id: 'tree', kind: 'tree', label: 'Repository tree', chars: 800 }
 const shot: AttachedFile = { path: '/tmp/attachments/att-1/shot.png', name: 'shot.png', bytes: 10, type: 'image/png' }
 
@@ -532,6 +538,25 @@ test('a history entry opens without what was unticked and attached for the promp
   await view.unmount()
 })
 
+test('a file still being attached when a history entry is opened belongs to the prompt that was put away: Undo brings it back', async () => {
+  const { view, inputs } = await shop()
+  let finish: (file: AttachedFile) => void = () => undefined
+  const attaching = attach([{ name: 'shot.png', upload: () => new Promise((resolve) => (finish = resolve)) }])
+  put(draft, 'my own request')
+  // Enter was pressed for that prompt, and its run waits for the file.
+  const running = enhanceNow()
+  reuse(entry('h1', 'from the history', 'Shop'))
+  await running
+  finish(shot)
+  await attaching
+  assert.deepEqual(read(files), [], 'the file joined the prompt opened from the history')
+  assert.equal(inputs.length, 0, 'the run of the prompt that was put away still started')
+  await pressUndo()
+  assert.deepEqual([read(draft), read(files)], ['my own request', [shot]])
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
 test('an unticked item that no row shows, as 3.0.1 left behind, is not in force when the panel opens again; one with a row is', async () => {
   const log = { path: '/tmp/attachments/att-2/build.log', name: 'build.log', bytes: 30, type: 'text/plain', chars: 30 }
   const slot = { name: 'Other', draft: 'other request', result: '', lastRun: null, contextShown: [], contextNotes: [], excluded: ['git:diff'], at: 1 }
@@ -543,6 +568,91 @@ test('an unticked item that no row shows, as 3.0.1 left behind, is not in force 
   const kept = view.persisted.plugin as unknown as { excluded: string[]; parked: Record<string, { draft: string; excluded: string[] }> }
   assert.deepEqual(kept.excluded, ['tree', 'attach:att-2/build.log'])
   assert.deepEqual([kept.parked.w2.draft, kept.parked.w2.excluded], ['other request', []])
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test("two history entries opened one after the other: both Undo buttons give back the person's own text, until they change what was opened", async () => {
+  const { view } = await shop()
+  put(draft, 'my own request')
+  reuse(entry('h1', 'first entry', 'Shop'))
+  const first = read(notice)?.action
+  reuse(entry('h2', 'second entry', 'Shop'))
+  const second = read(notice)?.action
+  assert.ok(first && second)
+  await runNoticeAction(second.run)
+  assert.equal(read(draft), 'my own request', 'Undo gave back the first entry, and the typed text is lost')
+  // The same by the first notice's button, and through a third entry.
+  reuse(entry('h1', 'first entry', 'Shop'))
+  const again = read(notice)?.action
+  reuse(entry('h2', 'second entry', 'Shop'))
+  reuse(entry('h3', 'third entry', 'Shop'))
+  await runNoticeAction(again!.run)
+  assert.equal(read(draft), 'my own request')
+  // Their own text may be the entry's, word for word: with an item unticked, each opening offers an Undo that works.
+  for (let i = 0; i < 2; i++) {
+    put(draft, 'first entry')
+    put(result, 'Better: first entry')
+    put(contextShown, [{ id: 'tree', kind: 'tree', label: 'tree', chars: 10 }])
+    put(excluded, ['tree'])
+    reuse(entry('h1', 'first entry', 'Shop'))
+    await pressUndo()
+    assert.deepEqual(read(excluded), ['tree'])
+  }
+  put(contextShown, [])
+  put(excluded, [])
+  put(result, '')
+  // What was opened is changed: that is the person's text now.
+  reuse(entry('h1', 'first entry', 'Shop'))
+  put(draft, 'first entry, and my change')
+  reuse(entry('h2', 'second entry', 'Shop'))
+  await pressUndo()
+  assert.equal(read(draft), 'first entry, and my change')
+  // Nothing of their own stood there: going through the history takes nothing away, and says nothing.
+  put(draft, '')
+  put(result, '')
+  put(contextShown, [])
+  reuse(entry('h1', 'first entry', 'Shop'))
+  set(notice, null)
+  reuse(entry('h2', 'second entry', 'Shop'))
+  assert.equal(read(notice), null)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('Clear and Refine offer Undo: the result, and the request Refine replaced, come back as they were', async () => {
+  const { view, sent } = await shop()
+  put(draft, 'fix the login page')
+  await enhanceNow()
+  put(result, 'Better: fix the login page, with my edits')
+  const info = read(lastRun)
+  clearResult()
+  assert.equal(read(result), '')
+  // A file attached, or words typed, since then stay: Clear took the result alone.
+  put(files, [shot])
+  put(draft, 'fix the login page on phones')
+  await pressUndo()
+  assert.deepEqual([read(result), read(draft), read(files)], ['Better: fix the login page, with my edits', 'fix the login page on phones', [shot]])
+  put(draft, 'fix the login page')
+
+  refineResult()
+  assert.deepEqual([read(draft), read(result)], ['Better: fix the login page, with my edits', ''])
+  await pressUndo()
+  assert.deepEqual([read(draft), read(result)], ['fix the login page', 'Better: fix the login page, with my edits'])
+  assert.deepEqual(read(lastRun), info)
+  // It is the result of this request again: Ctrl+Enter sends it.
+  await enhanceOrSend()
+  assert.deepEqual(sent, ['Better: fix the login page, with my edits'])
+
+  // Undo pressed while a run is going cannot be done now; the button is offered again with the reason.
+  clearResult()
+  const undo = read(notice)?.action
+  set(busy, 'enhance')
+  await runNoticeAction(undo!.run)
+  assert.equal(read(result), '')
+  set(busy, null)
+  await pressUndo()
+  assert.equal(read(result), 'Better: fix the login page, with my edits')
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })

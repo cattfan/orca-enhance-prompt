@@ -83,6 +83,7 @@ import {
   launchAgent,
   openFile,
   cancel,
+  clearResult,
   closeFeedback,
   copy,
   copyContext,
@@ -94,6 +95,7 @@ import {
   pickTarget,
   pickWorkspace,
   previewContext,
+  refineResult,
   refreshTargets,
   removeFile,
   savePrompt,
@@ -1057,16 +1059,10 @@ function ResultCard({ output }: { output: string }) {
           <IconAction label={t('Save as a file')} onClick={() => void savePrompt(output)}>
             <DownloadIcon />
           </IconAction>
-          <IconAction
-            label={t('Refine: use the enhanced prompt as the new input')}
-            onClick={() => {
-              put(draft, output)
-              put(result, '')
-            }}
-          >
+          <IconAction label={t('Refine: use the enhanced prompt as the new input')} onClick={refineResult}>
             <ArrowUpToLineIcon />
           </IconAction>
-          <IconAction label={t('Clear')} onClick={() => put(result, '')}>
+          <IconAction label={t('Clear')} onClick={clearResult}>
             <Trash2Icon />
           </IconAction>
         </div>

@@ -50,7 +50,8 @@ something.
 ![Send pressed for an agent that needs you: the note says it is waiting for an answer and offers Type it without Enter](assets/guide/12-agent-waiting.png)
 
 The buttons above the result: copy, save as a file (Orca's save dialog asks where; the plugin never
-learns the place), move the result up into the prompt box to refine it, and clear.
+learns the place), move the result up into the prompt box to refine it, and clear. The last two offer
+**Undo** for a few seconds, which brings back what they replaced.
 
 ### Skills and commands
 
@@ -309,8 +310,9 @@ are found too, and set up as a Custom CLI. Models are tried top to bottom when o
   apply) as one Markdown file: each entry with its date, project, style and model, your request
   and the enhanced prompt.
   Opening an entry in the Enhance tab replaces what the composer held, the attached files and the
-  unticked items with it, and offers **Undo**; an entry written in another project says so before
-  you send it here.
+  unticked items with it, and offers **Undo**. Open several in a row and **Undo** still brings back your
+  own text, until you change what you opened. An entry written in another project says so before you
+  send it here.
 
   ![The History tab after an entry was removed: the note offers Undo, and Save as a file is under the list](assets/guide/13-undo.png)
 
