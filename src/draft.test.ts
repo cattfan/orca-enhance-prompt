@@ -57,11 +57,14 @@ async function setup({ text = 'login page is broken', settings = {}, state = 'do
       'notifications.show': { delivered: true }
     }
   })
-  const worker = await mountWorker(main, { host })
+  let orca: Parameters<typeof main.default>[0] | null = null
+  const worker = await mountWorker({ default: (api: Parameters<typeof main.default>[0]) => { orca = api; main.default(api) } }, { host })
+  /** As the person changes it in Settings. */
+  const set = (key: string, value: boolean) => orca!.settings.set(key, value)
   const bar = () => host.callsOf('statusBar.update').at(-1) as { text: string; tone: string; tooltip: string }
   const told = () => (host.callsOf('notifications.show') as { body: string }[]).map((call) => call.body)
   const history = () => (host.data().storage.history ?? []) as { original: string; enhanced: string }[]
-  return { worker, host, box, take, bar, told, history, press: () => worker.command('draft.enhance') as Promise<string> }
+  return { worker, host, set, box, take, bar, told, history, press: () => worker.command('draft.enhance') as Promise<string> }
 }
 
 /** Until it holds: a run goes on after the command has answered. */
@@ -161,6 +164,41 @@ test('nothing is read or typed when a switch is off, the agent waits for the per
     assert.equal(box.typed, '')
     assert.deepEqual(history(), [])
     await worker.deactivate()
+  }
+})
+
+test('a switch turned off while the model works, or while the screen is read, stops the typing; with terminal output off the screen is not read again', async () => {
+  for (const [key, says] of [['allowTerminalSend', /^Sending to terminals is off in Settings\.$/], ['allowTerminalRead', /^Terminal output is off in Settings\.$/]] as const) {
+    const model = held()
+    const { worker, set, box, press, told, history } = await setup({ answer: model.answer })
+    await press()
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    await set(key, false)
+    const { looks } = box
+    model.now()
+    await until(() => told().length === 1, 'the person is told')
+    assert.match(told()[0], says)
+    assert.deepEqual([box.typed, box.text], ['', 'login page is broken'])
+    assert.equal(box.looks, looks, key)
+    // The prompt that was written is not lost.
+    assert.equal(history().length, 1)
+    await worker.deactivate()
+
+    // The second press, which types as well: turned off while its look at the screen takes its time.
+    const back = await setup()
+    await back.press()
+    await until(() => back.box.text === ENHANCED, 'the prompt is in the input')
+    await idle(back)
+    const shown = SCREENS.shown
+    SCREENS.shown = async (place) => {
+      await back.set(key, false)
+      return shown(place)
+    }
+    const { typed } = back.box
+    assert.match(await back.press(), says)
+    await idle(back)
+    assert.deepEqual([back.box.typed, back.box.text], [typed, ENHANCED])
+    await back.worker.deactivate()
   }
 })
 
