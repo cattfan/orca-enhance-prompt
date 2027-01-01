@@ -10,7 +10,7 @@ import { open, readFile, stat } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CLI_BINARIES, isModelToken, readCommand, resolveBinary } from './cli.ts'
-import { endpointUrl } from './llm.ts'
+import { endpointUrl, fetchWithin, LlmError } from './llm.ts'
 import { english, msg, type Message } from './messages.ts'
 import type { Provider } from './presets.ts'
 
@@ -55,7 +55,7 @@ async function fetchJson(url: string, init: RequestInit, timeoutMs = 8000): Prom
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
-    const response = await fetch(url, { ...init, signal: controller.signal })
+    const response = await fetchWithin(new URL(url), { ...init, signal: controller.signal })
     if (!response.ok) throw new Error(`${response.status} ${response.statusText}`)
     return await response.json()
   } finally {
@@ -412,6 +412,6 @@ export async function apiCatalog(provider: Provider, baseUrl: string, apiKey: st
       .map((model) => ({ id: model.id, label: model.name && model.name !== model.id ? `${model.name} (${model.id})` : model.id }))
     return { models, source: 'GET /models', fetchedAt: Date.now() }
   } catch (error) {
-    return { models: [], source: 'GET /models', fetchedAt: Date.now(), error: (error as Error).message }
+    return { models: [], source: 'GET /models', fetchedAt: Date.now(), error: (error as Error).message, ...(error instanceof LlmError ? { errorText: error.text } : {}) }
   }
 }

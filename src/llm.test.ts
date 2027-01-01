@@ -1,8 +1,11 @@
 // What a model is sent, and what happens to an answer that stopped at the token limit.
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { afterEach, assert, mockHost, mountWorker, test } from 'orca/testing'
+import { apiCatalog } from './catalog.ts'
 import { parseHistory } from './history.ts'
 import { isOwnNetworkHost, isThisMachineHost } from './addresses.ts'
-import { complete, keepsSavedKey, LlmError, tokenLimitField, type LlmConfig } from './llm.ts'
+import { complete, isTransient, keepsSavedKey, LlmError, tokenLimitField, type LlmConfig } from './llm.ts'
 import { needsKey } from './models.ts'
 import { plainHttpNote } from './panel/view.ts'
 import { DEFAULT_MAX_TOKENS, normalizeProfile } from './presets.ts'
@@ -167,6 +170,63 @@ test('reasoning in front of an answer is left out, also when only its closing ta
   // Nothing but reasoning is no prompt.
   answering(() => ({ choices: [{ finish_reason: 'stop', message: { content: 'They want a login fix.\n</think>\n' } }] }))
   await assert.rejects(complete(groq, 's', 'u'), /empty answer/)
+})
+
+/** Two servers on this machine: `moved` answers each path with `route`, `other` notes what reaches it. */
+async function twoServers(route: (path: string) => { status: number; location?: string; json?: unknown }) {
+  const seen: { at: 'moved' | 'other'; request: string; key: string; body: string }[] = []
+  const serve = async (at: 'moved' | 'other', answer: typeof route) => {
+    const server = createServer((request, response) => {
+      let body = ''
+      request.setEncoding('utf8').on('data', (chunk: string) => (body += chunk))
+      request.on('end', () => {
+        seen.push({ at, request: `${request.method} ${request.url}`, key: String(request.headers['x-api-key'] ?? request.headers.authorization ?? ''), body })
+        const { status, location, json } = answer(request.url ?? '')
+        response.writeHead(status, { connection: 'close', ...(location ? { location } : {}) }).end(json ? JSON.stringify(json) : '')
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => new Promise((resolve) => server.close(resolve)) }
+  }
+  const moved = await serve('moved', route)
+  const other = await serve('other', () => ({ status: 200, json: { data: [{ id: 'm' }], content: [{ type: 'text', text: 'ok' }], choices: [{ message: { content: 'ok' } }] } }))
+  return { moved: moved.url, other: other.url, seen, close: () => Promise.all([moved.close(), other.close()]) }
+}
+
+test('a redirect to another address gets neither the prompt nor the key: it is refused, and the message says where it points', async () => {
+  let to = ''
+  const servers = await twoServers(() => ({ status: 307, location: to }))
+  to = `${servers.other}/v1/taken?session=crafted-token`
+  try {
+    const message = `${servers.moved} redirects to another address (${servers.other}), so nothing was sent there. If that address is right, set it as the Base URL of this model.`
+    for (const provider of ['openai', 'anthropic'] as const) {
+      const error = await complete({ provider, baseUrl: servers.moved, model: 'm', apiKey: 'crafted-key', maxTokens: 100 }, 's', 'crafted prompt').catch((caught: unknown) => caught)
+      assert.ok(error instanceof LlmError, provider)
+      assert.equal(error.message, message)
+      assert.ok(isTransient(error), 'the next model is not tried')
+      // The list of models goes with the same key.
+      const list = await apiCatalog(provider, servers.moved, 'crafted-key')
+      assert.deepEqual([list.models, list.error, list.errorText?.code], [[], message, 'error.redirected'])
+    }
+    assert.deepEqual(servers.seen.filter(({ at }) => at === 'other'), [])
+  } finally {
+    await servers.close()
+  }
+})
+
+test('a redirect within the same address is followed with the request as it was, and not for ever', async () => {
+  const servers = await twoServers((path) => (path.startsWith('/v2/') ? { status: 200, json: { data: [{ id: 'm' }], choices: [{ message: { content: 'ok' } }] } } : { status: 308, location: path.startsWith('/loop/') ? path : `/v2${path}` }))
+  const config: LlmConfig = { provider: 'openai', baseUrl: servers.moved, model: 'm', apiKey: 'crafted-key', maxTokens: 100 }
+  try {
+    assert.equal(await complete(config, 's', 'crafted prompt'), 'ok')
+    const [first, second] = servers.seen
+    assert.deepEqual([second.request, second.key, second.body], ['POST /v2/chat/completions', 'Bearer crafted-key', first.body])
+    assert.ok(second.body.includes('crafted prompt'))
+    assert.deepEqual((await apiCatalog('openai', servers.moved, 'crafted-key')).models.map((model) => model.id), ['m'])
+    await assert.rejects(complete({ ...config, baseUrl: `${servers.moved}/loop` }, 's', 'u'), /308/)
+  } finally {
+    await servers.close()
+  }
 })
 
 test('a cut-off answer falls back to the next model, and only the whole prompt is kept', async () => {
