@@ -13,7 +13,7 @@ import { NEEDS_CONSENT, parseOtherAgentsLimits, parsePrivacy } from '../privacy.
 import { stepPercent, totalPercent, type Step } from '../progress.ts'
 import { needsPerson, PANEL_REQUEST_LIMIT_MS, type ProfileInput } from '../protocol.ts'
 import { pathInWorkspaceId, pathKey } from '../workspaces.ts'
-import { capabilities, capabilitiesKnown, capabilitiesOpen, pickedTrigger, consents, feedbackAsk, feedbackOff, feedbackShown, files, ruleDraft, ruleEdit, ruleScope, structureDraft, type Form, terminalWorkspaces, workspaceChoices, tick, workspaceKey, projectName, parked, MAX_PARKED, type Slot, rulesState, structureChoice, workspaceName, tab, draft, result, style, level, profileChoice, modelChoice, outputChoice, excluded, target, historyRaw, confirmClearHistory, form, detected, catalogs, catalogLoading, customModel, type Run, run, dataSummary, privacy, confirmWipe, busy, notice, lastRun, contextShown, contextNotes, KEPT, mayKeep, put, forgetSaved, targets, chats, chatOnly, models, defaults, effectiveStyle, effectiveLevel, effectiveEnter, say, message, errorMessage, historyOpen, hookLast, resultFor, sendAfterEnhance, filteredHistory, personalSkillsEnabled, toolkits, composerTerminals, modelsBusy, confirmDelete, sendNote, type NoticeAction, type Target } from './state.ts'
+import { capabilities, capabilitiesKnown, capabilitiesOpen, pickedTrigger, consents, feedbackAsk, feedbackOff, feedbackShown, files, ruleDraft, ruleEdit, ruleScope, structureDraft, type Form, terminalWorkspaces, workspaceChoices, tick, workspaceKey, projectName, parked, MAX_PARKED, type Slot, rulesState, structureChoice, workspaceName, tab, draft, result, style, level, profileChoice, modelChoice, outputChoice, excluded, target, historyRaw, confirmClearHistory, form, detected, catalogs, catalogLoading, customModel, type Run, run, dataSummary, privacy, confirmWipe, busy, notice, lastRun, contextShown, contextNotes, KEPT, mayKeep, put, forgetSaved, targets, chats, chatOnly, models, defaults, effectiveStyle, effectiveLevel, effectiveEnter, say, message, errorMessage, historyOpen, hookLast, resultFor, sendAfterEnhance, filteredHistory, personalSkillsEnabled, toolkits, composerTerminals, modelsBusy, confirmDelete, sendNote, type Home, type Notice, type NoticeAction, type Target } from './state.ts'
 
 let inFlight: AbortController | null = null
 /** The enhance-and-send in flight (enhanceAndSend), so that Cancel and a closing panel stop its send too. */
@@ -25,13 +25,30 @@ let oneStep: { cancelled: boolean } | null = null
  */
 let wentUnread: { terminalId: string; text: string } | null = null
 /** The project of the run in flight; filled in if the panel learns its key only after the run started. */
-let runOrigin: { key: string | null; name: string | null } | null = null
+let runOrigin: Home | null = null
+/** The projects something was asked for in and is not answered yet: a run, a read of the context list. */
+const homes = new Set<Home>()
 /** Projects Orca has removed: an answer for one of them is dropped, never shown elsewhere. */
 const removedWorkspaces = new Set<string>()
 /** The key each project was shown under, by its folder (see workspaceRemoved). */
 const keyByFolder = new Map<string, string>()
 
 // ---------------------------------------------------------------- projects
+
+/**
+ * The project in view, held for what is asked for in it now: whatever comes back is put where this
+ * says (`isHere`), not where the person has gone meanwhile. Given back with `homes.delete`.
+ */
+function homeHere(): Home {
+  const home = { key: read(workspaceKey), name: projectTitle() }
+  homes.add(home)
+  return home
+}
+const isHere = (home: Home) => home.key === read(workspaceKey)
+/** A project's composer is known by another key from now on. */
+function moveHomes(from: string | null, to: string): void {
+  for (const home of homes) if (home.key === from) home.key = to
+}
 
 /** What the focused project is called in the panel's messages: its own name, else the workspace's. */
 const projectTitle = () => read(projectName) ?? read(workspaceName)
@@ -100,7 +117,7 @@ function switchWorkspace(key: string, name: string | null, terminalIds: string[]
     put(workspaceKey, key)
     set(workspaceName, name)
     set(composerTerminals, terminalIds)
-    if (runOrigin && runOrigin.key === null) runOrigin.key = key
+    moveHomes(null, key)
     return
   }
   // Orca could not tell which workspace this was (several share its name and branch), so the panel
@@ -113,17 +130,17 @@ function switchWorkspace(key: string, name: string | null, terminalIds: string[]
     put(workspaceKey, key)
     set(workspaceName, name)
     set(composerTerminals, terminalIds)
-    if (runOrigin && running) runOrigin.key = key
+    moveHomes(old, key)
     return
   }
   const away = parkKey(old, seen)
   park(away, snapshot())
   // A run still going answers to the composer that was just put away, under the key it has there.
-  if (runOrigin && running) runOrigin.key = away
+  moveHomes(old, away)
   const from = parkedKey(key, terminalIds)
   const incoming = from === null ? undefined : read(parked)[from]
   // Back in the project a run was started in: it answers in the composer again.
-  if (runOrigin && incoming && runOrigin.key === from) runOrigin.key = key
+  if (from !== null) moveHomes(from, key)
   put(draft, incoming?.draft ?? '')
   put(result, incoming?.result ?? '')
   put(lastRun, incoming?.lastRun ?? null)
@@ -409,7 +426,11 @@ export function useCapability(trigger: string): void {
   applyCapability(trigger)
 }
 
+/** How many lists were shown: one asked for before the last of them is old (previewContext). */
+let listsShown = 0
+
 export function showContext(items: ContextItemView[], notes: (Message | string)[]): void {
+  listsShown += 1
   const ex = new Set(read(excluded))
   const keptExcluded = read(contextShown).filter((item) => ex.has(item.id) && !items.some((i) => i.id === item.id))
   put(contextShown, [...items, ...keptExcluded])
@@ -417,6 +438,23 @@ export function showContext(items: ContextItemView[], notes: (Message | string)[
 }
 
 // ---------------------------------------------------------------- actions
+
+/**
+ * The read of the context list that has the composer (busy: preview), or null. A run or a send may
+ * start over it (takeComposer): it then goes on by itself, and no longer says when the composer is free.
+ */
+let reading: object | null = null
+
+/** Whether the composer is taken by a run or a send. A context list being read stands in nobody's way. */
+const inUse = () => read(busy) !== null && read(busy) !== 'preview'
+
+/** Takes the composer for a run or a send; false while another one has it. */
+function takeComposer(use: 'enhance' | 'send'): boolean {
+  if (inUse()) return false
+  reading = null
+  set(busy, use)
+  return true
+}
 
 export async function enhanceNow(): Promise<void> {
   await runEnhance()
@@ -432,14 +470,13 @@ type Enhanced = { prompt: string; enhanced: string }
 async function runEnhance(sendTo?: string): Promise<Enhanced | null> {
   const prompt = read(draft).trim()
   // One run at a time: not while the composer is in use, and never beside a run still in flight.
-  if (!prompt || read(busy) || inFlight) return null
+  if (!prompt || inFlight || !takeComposer('enhance')) return null
   let shown: Enhanced | null = null
   const controller = new AbortController()
   inFlight = controller
-  const origin = { key: read(workspaceKey), name: projectTitle() }
+  const origin = homeHere()
   runOrigin = origin
   const runId = beginRun(`${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`, origin, sendTo)
-  set(busy, 'enhance')
   set(notice, null)
   set(sendNote, null)
   wentUnread = null
@@ -471,7 +508,7 @@ async function runEnhance(sendTo?: string): Promise<Enhanced | null> {
     // Still going when the request had to answer: wait for it again, until it is done or cancelled.
     while (answer.pending) answer = await plugin.request('prompt.enhance', { prompt, runId, resume: true }, waiting)
     const ran = { model: answer.model, profileName: answer.profileName, ms: answer.ms, attempts: answer.attempts, notes: answer.notes }
-    if (origin.key === read(workspaceKey)) {
+    if (isHere(origin)) {
       put(result, answer.enhanced)
       // While the composer still holds this request, Ctrl+Enter sends the result (enhanceOrSend).
       set(resultFor, prompt)
@@ -495,6 +532,7 @@ async function runEnhance(sendTo?: string): Promise<Enhanced | null> {
   } finally {
     if (inFlight === controller) inFlight = null
     if (runOrigin === origin) runOrigin = null
+    homes.delete(origin)
     set(busy, null)
   }
   return shown
@@ -567,59 +605,72 @@ export function removeFile(path: string): void {
   put(excluded, read(excluded).filter((entry) => entry !== id))
 }
 
-export async function previewContext(): Promise<void> {
+/**
+ * Asks for the context of the project in view, at the level shown. `inView`: both are still the same
+ * once it is there. `newest`: no other list was shown meanwhile, that of a run for example.
+ */
+async function askContext(more: { files?: string[]; text?: true } = {}) {
+  const home = homeHere()
+  const asked = read(effectiveLevel)
+  const before = listsShown
+  const request = plugin.request(
+    'context.preview',
+    { prompt: read(draft), level: asked, terminalId: read(target), exclude: read(excluded), ...more, ...knownWorkspaceId() },
+    { timeoutMs: 60_000 }
+  )
+  const answer = await request.catch((error: unknown) => ({ error }))
+  homes.delete(home)
+  return { answer, inView: isHere(home) && asked === read(effectiveLevel), newest: before === listsShown }
+}
+
+/** `keep`: a notice that stays when the list is there (copyContext). */
+export async function previewContext(keep: Notice = null): Promise<void> {
   // Not under a run or a send: ending would clear the flag that says the composer is in use.
   if (read(busy)) return
+  const mine = {}
+  reading = mine
   set(busy, 'preview')
-  try {
-    // Read once more when the level was changed while it was being read: the list is for the level shown.
-    for (let asked: string | null = null; asked !== read(effectiveLevel); ) {
-      asked = read(effectiveLevel)
-      const answer = await plugin.request(
-        'context.preview',
-        { prompt: read(draft), level: asked, terminalId: read(target), exclude: read(excluded), ...knownWorkspaceId() },
-        { timeoutMs: 60_000 }
-      )
-      showContext(answer.context, answer.notes)
+  // Read once more when the project or the level changed while it was being read: the list is for what
+  // is shown. Not once a run or a send has the composer: a run brings its own list.
+  for (let done = false; !done && reading === mine; ) {
+    const { answer, inView, newest } = await askContext()
+    done = inView
+    if (!inView) continue
+    if ('error' in answer) {
+      if (reading === mine) set(notice, { tone: 'danger', text: message(answer.error) })
+      break
     }
-    set(notice, null)
-  } catch (error) {
-    set(notice, { tone: 'danger', text: message(error) })
-  } finally {
-    set(busy, null)
+    if (newest) showContext(answer.context, answer.notes)
+    if (reading === mine && read(notice) !== keep) set(notice, null)
   }
+  if (reading !== mine) return
+  reading = null
+  set(busy, null)
 }
 
 /**
  * "Copy what will be sent", beside the list's refresh: the context exactly as a run sends it to the
  * model (masked, cut to the level, only the ticked items, the attached texts in, every Privacy
  * switch kept), read by the Preview's own path and written by the worker as a run writes it, so the
- * person can read what masking left before it goes. The list then shows what was copied.
+ * person can read what masking left before it goes. The list then shows what was copied. Where the
+ * person went to another project meanwhile, the text is still the one they asked for, and the list is
+ * read again for the project in view.
  */
 export async function copyContext(): Promise<void> {
   if (read(busy)) return
+  const mine = {}
+  reading = mine
   set(busy, 'preview')
-  try {
-    const answer = await plugin.request(
-      'context.preview',
-      {
-        prompt: read(draft),
-        level: read(effectiveLevel),
-        terminalId: read(target),
-        exclude: read(excluded),
-        files: read(files).map((file) => file.path),
-        text: true,
-        ...knownWorkspaceId()
-      },
-      { timeoutMs: 60_000 }
-    )
-    showContext(answer.context, answer.notes)
+  const { answer, inView, newest } = await askContext({ files: read(files).map((file) => file.path), text: true })
+  if ('error' in answer) set(notice, { tone: 'danger', text: message(answer.error) })
+  else {
+    if (inView && newest) showContext(answer.context, answer.notes)
     await copy(answer.text ?? '')
-  } catch (error) {
-    set(notice, { tone: 'danger', text: message(error) })
-  } finally {
-    set(busy, null)
   }
+  if (reading !== mine) return
+  reading = null
+  set(busy, null)
+  if (!inView) await previewContext(read(notice))
 }
 
 /**
@@ -659,8 +710,7 @@ export async function send(text: string): Promise<void> {
  * typed into unasked (the worker refuses): the notice offers to type it without Enter (`force`).
  */
 async function sendTo(terminalId: string, text: string, force: boolean): Promise<void> {
-  if (read(busy)) return
-  set(busy, 'send')
+  if (!takeComposer('send')) return
   try {
     await typeInto(terminalId, text, force)
   } finally {
@@ -704,7 +754,7 @@ async function typeInto(terminalId: string, text: string, force: boolean): Promi
 export async function enhanceOrSend(): Promise<void> {
   const output = read(result)
   const current = output.trim() !== '' && read(resultFor) !== null && read(resultFor) === read(draft).trim()
-  if (!current || !(read(target) || chatOnly()) || read(busy) !== null) return enhanceAndSend()
+  if (!current || !(read(target) || chatOnly()) || inUse()) return enhanceAndSend()
   const went = wentUnread
   const item = went && went.text === output && went.terminalId === read(target) ? read(targets).find((entry) => entry.terminalId === went.terminalId) : undefined
   if (went && item) {
@@ -774,7 +824,7 @@ export async function enhanceAndSend(): Promise<void> {
   if (!sendsAfterEnhance()) return enhanceNow()
   // A second press while a run or a send is going (a key repeat is enough) starts nothing, and it
   // must leave `oneStep` alone: Cancel and a closing panel reach the run in flight through it.
-  if (read(busy) !== null) return
+  if (inUse()) return
   const start = { terminalId: read(target), key: read(workspaceKey) }
   const step = { cancelled: false }
   oneStep = step
@@ -826,7 +876,7 @@ export function setSendAfterEnhance(on: boolean): void {
 /** Runs what a notice's button stands for (state.ts: NoticeAction). */
 export async function runNoticeAction(action: NoticeAction): Promise<void> {
   // The composer is in use (a run, a send): what the button would do waits, and says so.
-  if (action.kind !== 'history.restore' && read(busy) !== null) {
+  if (action.kind !== 'history.restore' && inUse()) {
     set(notice, { tone: 'warning', text: t('Something is still running here. Try again when it has finished.') })
     return
   }

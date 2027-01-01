@@ -9,7 +9,7 @@ import { assert, mockHost, test } from 'orca/testing'
 import { loadFiles, putChunk, TEXT_MAX } from './attachments.ts'
 import { dictionaries, t } from './i18n.ts'
 import { attachmentItemId } from './image-limits.ts'
-import { addDetected, setUpDetected, applyCapability, applyPreset, clearCapability, closeFeedback, copyContext, enhanceNow, formCatalogInput, loadCatalog, openForm, patchForm, pickLevel, pickQuickMode, previewContext, refreshCapabilities, removeFile, saveForm, send, sendFeedback, setFeedbackNotes, setPersonalSkills, stopFeedback, testProfile, toggleItem, toggleProfile, useCapability } from './panel/actions.ts'
+import { addDetected, setUpDetected, applyCapability, applyPreset, clearCapability, closeFeedback, copyContext, enhanceNow, enhanceOrSend, formCatalogInput, loadCatalog, openForm, patchForm, pickLevel, pickQuickMode, previewContext, refreshCapabilities, removeFile, saveForm, send, sendFeedback, setFeedbackNotes, setPersonalSkills, stopFeedback, testProfile, toggleItem, toggleProfile, useCapability } from './panel/actions.ts'
 import { busy, capabilities, capabilitiesKnown, capabilitiesOpen, contextNotes, contextShown, draft, enabledProfiles, excluded, feedbackAsk, feedbackOff, feedbackShown, files, form, lastRun, notice, personalSkillsEnabled, pickedTrigger, put, result, structureChoice, style, tab, toolkits } from './panel/state.ts'
 import { mountPanel } from './panel/testing.ts'
 import { activeLead, addsInOnePress, activeLevelLabel, activeModeLabel, attachedTextChars, cliName, compactChars, currentModelValue, FEEDBACK_EVERY_DAYS, FEEDBACK_FIRST_RUNS, feedbackDue, filterCapabilities, isQuickModeActive, ISSUES_URL, KEY_LABEL, listedContext, matchingCapabilities, modelWarning, openablePath, optionsSummary, pickModel, QUICK_MODES, resultNotes, SECTION_LABELS, statusSummaryLabel, stripLeadTrigger, withTrigger, writtenBy } from './panel/view.ts'
@@ -1153,6 +1153,67 @@ test('"Copy what will be sent" asks the Preview for the text a run sends, with w
   await previewContext()
   assert.equal(asked.at(-1)?.text, undefined)
   assert.equal(copied.length, 1)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('Enter while the context list is being read starts the run, and the list read before it neither ends the run nor replaces its list', async () => {
+  const item = (id: string) => ({ id, kind: 'file', label: id, chars: 10 })
+  const lists: (() => void)[] = []
+  const runs: (() => void)[] = []
+  const sent: string[] = []
+  const host = mockHost({
+    requests: {
+      'models.get': modelsView([gpt]),
+      'targets.list': { targets: [{ terminalId: 't1', label: 'Claude · done', agent: 'claude', title: 'Claude', state: 'done' }], workspace: 'main', project: 'Shop', workspaceId: 'w1' },
+      'context.preview': () => new Promise((resolve) => lists.push(() => resolve({ context: [item('file:before.ts')], notes: [], chars: 10 }))),
+      'prompt.enhance': (input) =>
+        new Promise((resolve) => runs.push(() => resolve({ enhanced: `Better: ${input.prompt}`, model: 'm', profileName: 'OpenAI', ms: 5, attempts: [], context: [item('file:used.ts')], notes: [] }))),
+      'prompt.send': (input) => {
+        sent.push(input.text)
+        return { accepted: true }
+      }
+    }
+  })
+  const view = await mountPanel(host)
+  const until = async (check: () => boolean, what: string) => {
+    for (let i = 0; i < 100 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 5))
+    assert.ok(check(), what)
+  }
+  const shown = () => read(contextShown).map((entry) => entry.id)
+  put(draft, 'fix the login page')
+  // The list comes while the model writes: it is shown, and the run stays in charge of the composer.
+  let reading = previewContext()
+  await until(() => lists.length === 1, 'the list was not asked for')
+  let running = enhanceNow()
+  await until(() => runs.length === 1, 'Enter was ignored while the list was being read')
+  lists[0]()
+  await reading
+  assert.deepEqual([shown(), read(busy)], [['file:before.ts'], 'enhance'])
+  runs[0]()
+  await running
+  assert.deepEqual([shown(), read(busy)], [['file:used.ts'], null])
+
+  // The list comes after the run: what the run used stays.
+  put(draft, 'fix the signup page')
+  reading = previewContext()
+  await until(() => lists.length === 2, 'the list was not asked for again')
+  running = enhanceNow()
+  await until(() => runs.length === 2, 'Enter was ignored')
+  runs[1]()
+  await running
+  lists[1]()
+  await reading
+  assert.deepEqual([shown(), read(busy)], [['file:used.ts'], null], 'a list older than the run replaced the one the run used')
+
+  // Ctrl+Enter on a result that is there sends it, and does not write another one.
+  reading = previewContext()
+  await until(() => lists.length === 3, 'the list was not asked for a third time')
+  await enhanceOrSend()
+  assert.deepEqual([sent, runs.length], [['Better: fix the signup page'], 2])
+  lists[2]()
+  await reading
+  assert.equal(read(busy), null)
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })

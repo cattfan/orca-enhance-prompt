@@ -2,8 +2,8 @@
 // it is being written, or after, never puts it in front of another project's agent.
 import { read } from 'orca'
 import { assert, mockHost, test, type MockRequests, type TestPanel } from 'orca/testing'
-import { enhanceNow, enhanceOrSend, pickWorkspace, refreshTargets, send } from './panel/actions.ts'
-import { draft, lastRun, notice, parked, put, result, run, target, workspaceChoices, workspaceKey } from './panel/state.ts'
+import { copyContext, enhanceNow, enhanceOrSend, pickWorkspace, previewContext, refreshTargets, send } from './panel/actions.ts'
+import { busy, contextShown, draft, lastRun, notice, parked, put, result, run, target, workspaceChoices, workspaceKey } from './panel/state.ts'
 import { mountPanel } from './panel/testing.ts'
 import { PRESETS, type ProfileView } from './presets.ts'
 
@@ -574,6 +574,70 @@ function twoProjects(answers: Partial<MockRequests> = {}) {
   }
   return { host, runs, place, focus }
 }
+
+const listItem = (id: string) => ({ id, kind: 'file', label: id, chars: 10 })
+
+test('a context list read for one project is not shown or saved under another: the one in view is read instead', async () => {
+  const asked: { workspaceId?: string; answer: () => void }[] = []
+  const w = twoProjects({
+    'context.preview': (input) =>
+      new Promise((resolve) => {
+        asked.push({ workspaceId: input.workspaceId, answer: () => resolve({ context: [listItem(`file:${input.workspaceId}.ts`)], notes: [], chars: 10 }) })
+      })
+  })
+  const view = await mountPanel(w.host)
+  put(draft, 'task for A')
+  const reading = previewContext()
+  await until(() => asked.length === 1)
+  await w.focus(B)
+  asked[0].answer()
+  await wait()
+  assert.deepEqual(read(contextShown), [], "A's list is shown under B")
+  await until(() => asked.length === 2)
+  assert.equal(asked[1].workspaceId, B.id)
+  asked[1].answer()
+  await reading
+  assert.deepEqual(read(contextShown).map((item) => item.id), ['file:ws-b.ts'])
+  assert.equal(read(busy), null)
+  await w.focus(A)
+  assert.deepEqual(read(contextShown), [])
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('"Copy what will be sent" pressed before another project came into focus copies what was asked for and lists nothing of it there', async () => {
+  const asked: { workspaceId?: string; text: boolean; answer: () => void }[] = []
+  const copied: string[] = []
+  const w = twoProjects({
+    'context.preview': (input) =>
+      new Promise((resolve) => {
+        const answer = () => resolve({ context: [listItem(`file:${input.workspaceId}.ts`)], notes: [], chars: 10, ...(input.text ? { text: `text of ${input.workspaceId}` } : {}) })
+        asked.push({ workspaceId: input.workspaceId, text: input.text === true, answer })
+      }),
+    'prompt.copy': (input) => {
+      copied.push(input.text)
+      return { copied: true }
+    }
+  })
+  const view = await mountPanel(w.host)
+  put(draft, 'task for A')
+  const copying = copyContext()
+  await until(() => asked.length === 1)
+  await w.focus(B)
+  asked[0].answer()
+  await wait()
+  assert.deepEqual(read(contextShown), [], "A's list is shown under B")
+  await until(() => asked.length === 2)
+  asked[1].answer()
+  await copying
+  // The press was made in A, so the clipboard has A's text; the list on screen is B's own.
+  assert.deepEqual(copied, ['text of ws-a'])
+  assert.equal(read(notice)?.text, 'Copied to clipboard.', 'the second read took the answer to the press away')
+  assert.deepEqual([asked[1].workspaceId, asked[1].text], [B.id, false])
+  assert.deepEqual(read(contextShown).map((item) => item.id), ['file:ws-b.ts'])
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
 
 test('an answer about the terminals that comes after a newer one is dropped: the panel stays on the project focused last', async () => {
   const asked: ((space: Space | null) => void)[] = []
