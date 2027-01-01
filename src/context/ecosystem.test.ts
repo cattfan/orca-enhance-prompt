@@ -277,6 +277,30 @@ test('a rule file marked alwaysApply: true, or with a pattern for every file, is
   assert.deepEqual(kept.sort(), always)
 })
 
+test('a rule for some paths applies when its pattern has braces, in every way its author may write the list: in one line, in brackets, as "- " lines that are not indented', async () => {
+  const root = tempDir('eco-braces-')
+  writeFiles(root, {
+    '.claude/rules/plain.md': '---\npaths: src/**/*.{ts,tsx}\n---\nPLAIN',
+    '.claude/rules/brackets.md': '---\npaths: ["src/**/*.{ts,tsx}", "web/**"]\n---\nBRACKETS',
+    '.claude/rules/list.md': '---\ndescription: Flush left\npaths:\n- "src/**/*.{ts,tsx}"\n- web/**\nname: list\n---\nLIST',
+    '.cursor/rules/two.mdc': '---\nglobs: lib/**/*.{js,jsx},src/**/*.{ts,tsx}\nalwaysApply: false\n---\nTWO',
+    '.github/instructions/copilot.instructions.md': '---\napplyTo: "**/*.{ts,tsx},**/*.vue"\n---\nCOPILOT',
+    'src/app.tsx': 'export const app = 1\n'
+  })
+  const all = ['.claude/rules/brackets.md', '.claude/rules/list.md', '.claude/rules/plain.md', '.cursor/rules/two.mdc', '.github/instructions/copilot.instructions.md']
+  const { items, scoped } = await readProjectRules(root, await walkFiles(root), [], 9000)
+  // None is taken for a rule without a pattern, which would be sent with every prompt.
+  assert.deepEqual(items.map((item) => item.name), [])
+  const matching = (file: string) => matchScopedRules(scoped, [file], 10).map((rule) => rule.path).sort()
+  assert.deepEqual(matching('src/app.tsx'), all)
+  assert.deepEqual(matching('src/lib/b.ts'), all)
+  assert.deepEqual(matching('web/index.html'), ['.claude/rules/brackets.md', '.claude/rules/list.md'])
+  assert.deepEqual(matching('src/app.css'), [])
+  // A list that is not indented ends where the next name begins.
+  const fm = parseFrontmatter('---\npaths:\n- a/**\n- "b/{c,d}/**"\nname: x\n---\nBody')
+  assert.deepEqual([fm.lists.paths, fm.fields.name, fm.body], [['a/**', 'b/{c,d}/**'], 'x', 'Body'])
+})
+
 test('walkAgentDirs finds gitignored local ECC/Claude/Spec Kit files while still skipping .env and symlink escapes', async () => {
   const base = tempDir('eco-git-')
   const root = join(base, 'repo')
