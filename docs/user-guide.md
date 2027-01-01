@@ -175,6 +175,10 @@ read it, change it, and press Enter yourself. The shortcut never presses Enter.
 - It uses the style, context level and language set under **Settings → Plugins → Enhance Prompt**, your
   rules, and your models in their order. It works for the project that agent is in, also when you
   look at another project meanwhile.
+- A command at the start (`/review the login page for phones`) stays in front as you typed it, also one
+  the project does not list: in an agent's input it is a command. Only what follows is rewritten. With
+  fewer than three words after it (`/model opus`) the text is left as it is, unless the project lists
+  the command. A path (`/api/users`) is no command.
 - When something is in doubt it leaves your text alone, and a notification says why: you typed on
   meanwhile, the agent is asking you something, or the input holds more than it shows (a folded
   paste, an image, a text that scrolls). Your text and a prompt that was written are in **History**.

@@ -79,6 +79,30 @@ export const SCREENS = {
   pauseMs: 250
 }
 
+/** A name with a slash in front, as the CLIs write a command, and what follows it. A path has a slash in it as well (`/api/users`). */
+const COMMAND = /^(\/[A-Za-z][A-Za-z0-9._:-]{0,63})\s+(\S[^]*)$/
+/** The same shape, and no command: a version, a port, a file (`/v1.2`, `/localhost:3000`, `/favicon.ico`). */
+const NO_COMMAND = /[.:]\d|\.(?:[cm]?[jt]sx?|py|go|rs|java|kt|rb|php|cs|vue|svelte|s?css|html?|mdx?|json|ya?ml|toml|xml|sql|sh|ps1|txt|env|lock|ico|png|jpe?g|gif|svg|webp|pdf|zip)$/i
+/** Scripts that put no spaces between words. */
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u
+const SEGMENTS = new Intl.Segmenter(undefined, { granularity: 'word' })
+/** The words of a text: what stands between spaces (a path or a model's name is one), and in a script without spaces the words a dictionary finds. */
+const wordsIn = (text: string) =>
+  text.split(/\s+/).reduce((sum, part) => sum + (UNSPACED.test(part) ? [...SEGMENTS.segment(part)].filter((segment) => segment.isWordLike).length : /[\p{L}\p{N}]/u.test(part) ? 1 : 0), 0)
+/** From so many words on, what follows a command is taken for a request; fewer are its argument (`/model opus`). */
+const REQUEST_WORDS = 3
+
+/**
+ * The command an input begins with, told by its shape alone: in an agent's own input a leading
+ * `/word` is a command to the CLI, whatever the project lists (the person's own, a built-in one).
+ * `request`: enough follows it to be rewritten. Null for a text that begins otherwise, and for a
+ * command with nothing after it (`isBareCommand`).
+ */
+export function commandInInput(text: string): { command: string; request: boolean } | null {
+  const [, command, rest] = COMMAND.exec(text.trim()) ?? []
+  return command && !NO_COMMAND.test(command) ? { command, request: wordsIn(rest) >= REQUEST_WORDS } : null
+}
+
 /** What the worker does for the shortcut. */
 export type DraftWork = {
   /** Why it may not be used now (a Privacy switch), or null. Asked again before the box is changed: a switch can be turned off meanwhile. */

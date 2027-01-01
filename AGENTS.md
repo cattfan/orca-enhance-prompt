@@ -198,6 +198,13 @@ The test suite usually finishes in seconds, but some tests start real processes 
   (`isBareCommand`). The auto-enhance hook, whose rewrite nobody reads before the agent gets it,
   lets a prompt through unchanged when its first word has a command's shape and is not kept as one
   (`hook.may_be_command`): it may be the person's own or the agent's built-in command.
+  The shortcut has a rule of its own (`commandInInput` in `src/draft.ts`), since in an agent's own
+  input a leading `/word` is a command to the CLI whatever the project lists: one the lists do not
+  know is never dropped. With a request after it (three words or more; `Intl.Segmenter` counts them
+  in a script without spaces) it stays in front as it was typed, by the same way as a picked one
+  (`picked`); with less, which is an argument (`/model opus`), the input is left alone and the person
+  is told (`draft.command_short`). A path, a file's name, a version and a port are no commands there
+  either, and `$word` and `@name` go by the lists. The panel and the hook keep the rules above.
   `scripts/eval-prompts.mjs` holds the `not a command` cases, and a case that needs a bare command
   says the project lists it (`listed`).
 - **Orca names a workspace two ways.** `workspace.list` answers `identity:…` for a Git worktree,

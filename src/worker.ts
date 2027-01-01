@@ -6,7 +6,7 @@ import type { JsonValue, OrcaWorkerApi } from 'orca/worker'
 import { apiCatalog, claudeCatalog, claudeProgramSignature, codexCatalog, geminiCatalog, parseCatalog, type Catalog } from './catalog.ts'
 import { CLI_BINARIES, detectClis, detectOtherClis } from './cli.ts'
 import { copyToClipboard } from './clipboard.ts'
-import { forgetDrafts, pressDraft } from './draft.ts'
+import { commandInInput, forgetDrafts, pressDraft } from './draft.ts'
 import { fillWrites } from './input-box.ts'
 import { forgetActivity, recordSave, recordStatus, recordTool } from './context/activity.ts'
 import { clearPersonalCache, discoverPersonalCapabilities, mergeCapabilities } from './context/ecosystem.ts'
@@ -1674,7 +1674,16 @@ function registerDraft(orca: OrcaWorkerApi): void {
       },
       enhance: async (prompt, terminalId, signal) => {
         const started = Date.now()
-        const result = await enhance(focused ? withFocus(orca, focused) : orca, { prompt, terminalId, ...(workspace ? { workspaceId: workspace.id } : {}) }, signal, undefined, RUN_LIMITS.totalMs)
+        const here = focused ? withFocus(orca, focused) : orca
+        // A command the lists do not know is one all the same in an agent's own input: it stays in
+        // front like one picked in the panel. With an argument only there is nothing to rewrite, and a
+        // model would make a request of it; a command of the lists goes on as in the panel.
+        const own = commandInInput(prompt)
+        if (own && !own.request) {
+          const list = await listedCapabilities(here, await readSettings(orca), workspace?.id ?? null, signal).catch(() => null)
+          if (!splitLeadCommand(prompt, list?.items.map((cap) => cap.trigger), true)) return { note: msg('draft.command_short') }
+        }
+        const result = await enhance(here, { prompt, terminalId, ...(own ? { picked: own.command } : {}), ...(workspace ? { workspaceId: workspace.id } : {}) }, signal, undefined, RUN_LIMITS.totalMs)
         // No model was asked: a prompt that is only a command stays as it is.
         if (!result.profile) return { note: result.notes[0] ?? msg('note.command_only') }
         if (signal.aborted) return { prompt: result.enhanced, kept: false }

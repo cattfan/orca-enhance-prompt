@@ -337,6 +337,58 @@ test('a prompt that is only a command stays as it is, and no model is asked', as
   await worker.deactivate()
 })
 
+/** A project that lists one command, `/shipit`, and the answers that make it the workspace in focus. */
+function inProject(files: Record<string, string> = { '.claude/commands/shipit.md': 'Ship it.' }) {
+  const path = projectOf(files).replace(/\\/g, '/')
+  return { 'workspace.list': { workspaces: [{ id: 'w', kind: 'folder', name: 'demo', path, branch: 'main', hostId: null }], truncated: false } }
+}
+
+test('a command the project does not list stays in front, as it was typed, and the request after it is rewritten', async () => {
+  const typed = ['/tdd fix the login page', '/review the auth module please', '/my-plugin:deploy the staging site', '/speckit.plan add an export button', '/Code_Review\nlook at the last commit', '/review 请检查登录页面的表单', '/review ログインページを直して']
+  // With the project's list read (at every level), and where there is none to read.
+  for (const [where, options] of Object.entries({ standard: { settings: { contextLevel: 'standard', allowGit: false }, results: inProject() }, off: { settings: { contextLevel: 'off', allowGit: false }, results: inProject() }, 'no list': {} } as Record<string, Setup>)) {
+    for (const text of typed) {
+      const { worker, box, bar, told, sent, press, history } = await setup({ ...options, text })
+      const [command] = text.split(/\s/)
+      await press()
+      await until(() => box.text.endsWith(ENHANCED), `${where}: ${text}`)
+      await idle({ box, bar })
+      assert.equal(box.text, `${command} ${ENHANCED}`, where)
+      // The model is told of the command, and gets the rest as the request.
+      assert.match(sent.at(-1)!, /invokes the agent command or skill/)
+      assert.ok(!sent.at(-1)!.includes(`<request>\\n${command}`), sent.at(-1))
+      assert.deepEqual([told(), history().length], [[], 1])
+      // And a second press brings all of it back.
+      await press()
+      await until(() => box.text === text, 'back')
+      await idle({ box, bar })
+      await worker.deactivate()
+    }
+  }
+})
+
+test('a command with no more than an argument after it is left as it is, and the person is told; one of the project goes on as before, and a path is no command', async () => {
+  for (const options of [{ settings: { contextLevel: 'standard', allowGit: false }, results: inProject() }, {}] as Setup[]) {
+    for (const text of ['/model opus', '/effort high', '/resume abc', '/model claude-opus-5-6', '/rename login fix', '/rename 登录']) {
+      const { worker, box, told, sent, press, history } = await setup({ ...options, text })
+      await press()
+      await until(() => told().length === 1, text)
+      assert.match(told()[0], /^Your text begins with a command, and what follows is too short to be a request/)
+      assert.deepEqual([box.text, box.typed, sent, history()], [text, '', [], []], text)
+      await worker.deactivate()
+    }
+  }
+  const inFront = { '/shipit storefront': `/shipit ${ENHANCED}`, '/api/users returns 500': ENHANCED, '/api/users returns 500 on every phone': ENHANCED, '/favicon.ico is missing on the login page': ENHANCED, '/v1.2 of the API returns 500': ENHANCED, '/localhost:3000 shows a blank page': ENHANCED }
+  for (const [text, becomes] of Object.entries(inFront)) {
+    const { worker, box, bar, told, press } = await setup({ text, settings: { contextLevel: 'standard', allowGit: false }, results: inProject() })
+    await press()
+    await until(() => box.text.endsWith(ENHANCED), text)
+    await idle({ box, bar })
+    assert.deepEqual([box.text, told()], [becomes, []], text)
+    await worker.deactivate()
+  }
+})
+
 test('with history off, a prompt that could not be typed is not said to be in History; "Single line" is kept to', async () => {
   const off = await setup({ settings: { saveHistory: false }, type: () => true })
   await off.press()
