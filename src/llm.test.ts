@@ -130,6 +130,45 @@ test('an answer cut off at the token limit is an error naming the model and the 
   assert.equal(await complete(groq, 's', 'u'), 'Fix the login page.')
 })
 
+/** Answers with reasoning in front, and the prompt each one holds. */
+const REASONED: [answer: string, prompt: string][] = [
+  ['<think>plan</think>Fix the login page.', 'Fix the login page.'],
+  ['<think>\nplan\n</think>\n\n<think>again</think>\nFix the login page.', 'Fix the login page.'],
+  // The server's template had opened the tag: only the closing one is in the answer.
+  ['They want a login fix.\nKeep it short.\n</think>\n\nFix the login page.', 'Fix the login page.'],
+  ['They want a login fix. I will write it now.</think>\n\nFix the login page.', 'Fix the login page.'],
+  ['They want a login fix. I will write it now. </think>\r\n\r\nFix the login page.', 'Fix the login page.'],
+  ['I will answer "Fix the login page."</think>Fix the login page.', 'Fix the login page.'],
+  ['</think>\n\nFix the login page.', 'Fix the login page.'],
+  // Reasoning about the tag itself, and a prompt that names it too.
+  ['They ask to drop the </think> tag, or `</think>`. Done.\n</think>\n\nDrop the `</think>` tag.', 'Drop the `</think>` tag.'],
+  ['<think>They ask to drop `</think>`. Done.</think>\n\nDrop the `</think>` tag.', 'Drop the `</think>` tag.'],
+  ['They name `<think>` tags.\n</think>\n\nStrip `<think>` tags.', 'Strip `<think>` tags.']
+]
+/** Prompts about the tags, with no reasoning in front: nothing of them may go. */
+const ABOUT_THE_TAG = [
+  'Strip everything up to `</think>` from the answer, then trim it.',
+  'Strip everything up to </think> from the answer.\nThen trim it.',
+  'Trim the answer. Drop everything before </think>',
+  'Drop the closing tag (</think>) as well.\nKeep the rest.',
+  'Strip `<think>…</think>` blocks and keep the rest.',
+  'Strip what stands between <think> and </think> in the answer.',
+  '- Strip <think>reasoning</think>\n- Keep the rest',
+  'Turn "plan</think>answer" into "answer".',
+  'Handle an answer like this one:\n\n```\nreasoning\n</think>\n\nanswer\n```\n\nReturn only the answer.',
+  'Handle an answer like this one:\n\n```\n<think>\nreasoning\n</think>\nanswer\n```\n\nReturn only the answer.'
+]
+
+test('reasoning in front of an answer is left out, also when only its closing tag came; a prompt about that tag stays whole', async () => {
+  for (const [said, prompt] of [...REASONED, ...ABOUT_THE_TAG.map((text) => [text, text])]) {
+    answering(() => ({ choices: [{ finish_reason: 'stop', message: { content: said } }] }))
+    assert.equal(await complete(groq, 's', 'u'), prompt, said)
+  }
+  // Nothing but reasoning is no prompt.
+  answering(() => ({ choices: [{ finish_reason: 'stop', message: { content: 'They want a login fix.\n</think>\n' } }] }))
+  await assert.rejects(complete(groq, 's', 'u'), /empty answer/)
+})
+
 test('a cut-off answer falls back to the next model, and only the whole prompt is kept', async () => {
   answering((url) =>
     url.includes('groq') ? { choices: [{ finish_reason: 'stop', message: { content: 'Fix the login page.' } }] } : { choices: [{ finish_reason: 'length', message: { content: 'Fix the lo' } }] }

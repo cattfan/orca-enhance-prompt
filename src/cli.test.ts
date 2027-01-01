@@ -78,6 +78,12 @@ test("a CLI model is started in an empty temporary folder of its own, not in the
   assert.ok(!existsSync(answer.cwd), answer.cwd + ' is still there')
 })
 
+test('the reasoning a CLI prints in front of its answer is left out, also when only its closing tag came', async () => {
+  const thinks = join(dir, 'thinks.mjs').replace(/\\/g, '/')
+  writeFileSync(thinks, "process.stdin.resume()\nprocess.stdin.on('end', () => process.stdout.write('They want a login fix.\\n</think>\\n\\nFix the login page.'))\n")
+  assert.equal(await runCli({ kind: 'custom-cli', command: node, model: '', customArgs: thinks }, 's', 'u'), 'Fix the login page.')
+})
+
 test("Codex prints the whole prompt before its error: the error is what is told, and a usage limit moves on to the next model", async () => {
   // As `codex exec` does: the prompt it was given on stderr, then what went wrong.
   const codex = standIn('codex-limit', [

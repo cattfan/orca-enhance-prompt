@@ -7,7 +7,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
-import { LlmError } from './llm.ts'
+import { LlmError, withoutReasoning } from './llm.ts'
 import { msg, raw, type Message } from './messages.ts'
 
 export type CliKind = 'claude-code' | 'codex' | 'gemini-cli' | 'antigravity' | 'omp' | 'custom-cli'
@@ -462,7 +462,7 @@ export async function runCli(
       if (result && !result.response.trim() && result.error) throw exitError(options.kind, 0, result.error)
       text = result?.response ?? ''
     }
-    const clean = text.replace(/<think>[\s\S]*?<\/think>/g, '').trim()
+    const clean = withoutReasoning(text)
     if (!clean) throw new LlmError(msg('error.cli_empty', { kind: options.kind }))
     return clean
   } finally {
