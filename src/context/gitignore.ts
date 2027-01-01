@@ -75,7 +75,7 @@ export function parseIgnore(text: string, base = ''): IgnoreFile {
     // without one, a name at any depth below it.
     const anchored = line.includes('/')
     try {
-      const pieces = globPieces(line.replace(/^\//, ''))
+      const pieces = globPieces(line.normalize('NFC').replace(/^\//, ''))
       if (pieces?.length) rules.push({ ...globOf(anchored ? pieces : [folders, ...pieces]), negated, folderOnly })
     } catch {
       // not a pattern this reader knows: skipped

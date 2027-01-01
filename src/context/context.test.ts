@@ -146,6 +146,13 @@ test('a pattern of many wildcards is matched in no time, one of a .gitignore too
   assert.ok(Date.now() - started < 1000, `took ${Date.now() - started} ms`)
 })
 
+test('a name is the same name for a pattern whether its accents are written in one character or two', () => {
+  for (const [form, other] of [['NFC', 'NFD'], ['NFD', 'NFC']]) {
+    const path = 'Bí mật/kế hoạch.md'.normalize(form)
+    for (const pattern of ['Bí mật/', 'kế hoạch.md', '/bí mật/*.md']) assert.ok(isExcluded(path, compileExcludes(pattern.normalize(other))), `${pattern} ${form}`)
+  }
+})
+
 test('files that hold credentials by convention are never read or searched: every spelling of .env, SSH keys, the sign-in files of tools', async () => {
   const { execFileSync } = await import('node:child_process')
   const { gitDiff, gitSearch } = await import('./git.ts')
