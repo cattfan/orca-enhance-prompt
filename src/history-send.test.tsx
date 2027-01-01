@@ -757,6 +757,24 @@ test('Undo after an answer arrived loses neither: what it replaces is offered ba
   await view.unmount()
 })
 
+test('a file still being attached to an opened history entry does not join the prompt Undo brings back: it waits with the entry', async () => {
+  const { view } = await shop()
+  put(draft, 'my own request')
+  reuse(entry('h1', 'from the history', 'Shop'))
+  const undo = read(notice)?.action
+  let finish: (file: AttachedFile) => void = () => undefined
+  const attaching = attach([{ name: 'shot.png', upload: () => new Promise((resolve) => (finish = resolve)) }])
+  await runNoticeAction(undo!.run)
+  finish(shot)
+  await attaching
+  assert.deepEqual([read(draft), read(files)], ['my own request', []], "the entry's file joined the person's own prompt")
+  await pressUndo()
+  assert.deepEqual([read(draft), read(files)], ['from the history', [shot]])
+  put(files, [])
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
 test('Clear and Refine offer Undo: the result, and the request Refine replaced, come back as they were', async () => {
   const { view, sent } = await shop()
   put(draft, 'fix the login page')

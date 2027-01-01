@@ -13,7 +13,7 @@ import { NEEDS_CONSENT, parseOtherAgentsLimits, parsePrivacy } from '../privacy.
 import { stepPercent, totalPercent, type Step } from '../progress.ts'
 import { needsPerson, PANEL_REQUEST_LIMIT_MS, type ProfileInput } from '../protocol.ts'
 import { pathInWorkspaceId, pathKey } from '../workspaces.ts'
-import { capabilities, capabilitiesKnown, capabilitiesOpen, pickedTrigger, consents, feedbackAsk, feedbackOff, feedbackShown, files, ruleDraft, ruleEdit, ruleScope, structureDraft, type Form, terminalWorkspaces, workspaceChoices, tick, workspaceKey, projectName, parked, MAX_PARKED, type Slot, rulesState, structureChoice, workspaceName, tab, draft, result, style, level, modelChoice, outputChoice, excluded, target, historyRaw, confirmClearHistory, form, detected, catalogs, catalogLoading, customModel, type Run, run, dataSummary, privacy, confirmWipe, busy, notice, lastRun, contextShown, contextNotes, KEPT, mayKeep, put, forgetSaved, targets, chats, chatOnly, models, defaults, effectiveStyle, effectiveLevel, effectiveEnter, say, message, errorMessage, historyOpen, hookLast, resultFor, sendAfterEnhance, filteredHistory, personalSkillsEnabled, toolkits, composerTerminals, modelsBusy, confirmDelete, sendNote, runWaits, uploads, uploadsTo, type AttachedFile, type Home, type Notice, type NoticeAction, type Target } from './state.ts'
+import { capabilities, capabilitiesKnown, capabilitiesOpen, pickedTrigger, consents, feedbackAsk, feedbackOff, feedbackShown, files, ruleDraft, ruleEdit, ruleScope, structureDraft, type Form, terminalWorkspaces, workspaceChoices, tick, workspaceKey, projectName, parked, MAX_PARKED, type Slot, rulesState, structureChoice, workspaceName, tab, draft, result, style, level, modelChoice, outputChoice, excluded, target, historyRaw, confirmClearHistory, form, detected, catalogs, catalogLoading, customModel, type Run, run, dataSummary, privacy, confirmWipe, busy, notice, lastRun, contextShown, contextNotes, KEPT, mayKeep, put, forgetSaved, targets, chats, chatOnly, models, defaults, effectiveStyle, effectiveLevel, effectiveEnter, say, message, errorMessage, historyOpen, hookLast, resultFor, sendAfterEnhance, filteredHistory, personalSkillsEnabled, toolkits, composerTerminals, modelsBusy, confirmDelete, sendNote, runWaits, uploads, uploadsTo, type AttachedFile, type Home, type Notice, type NoticeAction, type Target, type Upload } from './state.ts'
 
 let inFlight: AbortController | null = null
 /** The enhance-and-send in flight (enhanceAndSend), so that Cancel and a closing panel stop its send too. */
@@ -1039,13 +1039,13 @@ export async function exportHistory(): Promise<void> {
   await saveFile(exportName('history'), historyMarkdown(entries))
 }
 
+type Back = Partial<Slot> & { style?: string | null }
 /**
  * What a notice's Undo puts back, by the id its button carries: what the composer held before a
  * history entry was opened in it, or before its result was cleared or moved up. Of this project's
- * composer only: a composer never moves to another project (switchWorkspace forgets them).
+ * composer only: a composer never moves to another project (switchWorkspace forgets them). `left`:
+ * what stood there once `back` was taken out; anything else there came since (restoreComposer).
  */
-type Back = Partial<Slot> & { style?: string | null }
-/** `left`: what stood in the composer once `back` was taken out. Anything else there came since (restoreComposer). */
 type Undo = { id: string; back: Back; left: { draft?: string; result: string }; resultFor: string | null }
 const MAX_UNDOS = 5
 let undos: Undo[] = []
@@ -1073,7 +1073,8 @@ function restoreComposer(id: string): void {
   const { back, left } = kept
   // An answer, the person's own words or a file that came since is perhaps nowhere else: it gets an Undo of its own.
   const since = (now: string, was: string | undefined) => was !== undefined && now !== was && now.trim() !== ''
-  const replaced = since(read(draft), left.draft) || since(read(result), left.result) || (back.files !== undefined && read(files).length > 0)
+  const coming = back.files === undefined ? [] : uploadsTo(read(workspaceKey))
+  const replaced = since(read(draft), left.draft) || since(read(result), left.result) || (back.files !== undefined && read(files).length + coming.length > 0)
   const now: Back = { ...snapshot(), style: read(style) }
   const undo = replaced ? keepForUndo(Object.fromEntries(Object.keys(back).map((key) => [key, now[key as keyof Back]])), { ...(back.draft === undefined ? {} : { draft: '' }), result: '' }) : null
   // What was not taken away stays as it is now.
@@ -1087,8 +1088,10 @@ function restoreComposer(id: string): void {
   put(files, slot.files ?? [])
   set(resultFor, kept.resultFor)
   if (back.style !== undefined) set(style, back.style)
-  // Files that were on their way to this prompt when it was put away come to it again.
-  set(uploads, read(uploads).map((entry) => (entry.undo === id ? { id: entry.id, name: entry.name, home: entry.home } : entry)))
+  // Files that were on their way to this prompt when it was put away come to it again; those on
+  // their way to what is put away now wait with that.
+  const own = ({ id: upload, name, home }: Upload): Upload => ({ id: upload, name, home })
+  set(uploads, read(uploads).map((entry) => (entry.undo === id ? own(entry) : undo !== null && coming.includes(entry) ? { ...entry, undo } : entry)))
   if (undo !== null) set(notice, { tone: 'neutral', text: t('Brought back. What had come since was replaced.'), action: undoButton(undo) })
 }
 
