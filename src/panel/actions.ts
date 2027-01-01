@@ -1422,6 +1422,7 @@ export async function clearData(what: 'history' | 'catalogs' | 'all'): Promise<v
     if (what === 'history' || what === 'all') set(historyRaw, [])
     if (what === 'catalogs' || what === 'all') set(catalogs, {})
     if (what === 'all') {
+      const here = read(workspaceKey)
       set(consents, [])
       for (const [now, , empty] of KEPT) set(now, empty as never)
       set(rulesState, { rules: [], structures: [] })
@@ -1438,6 +1439,9 @@ export async function clearData(what: 'history' | 'catalogs' | 'all'): Promise<v
       set(run, null)
       forgetUndo()
       forgetSaved()
+      // What is typed from now on is this project's, not that of whichever one Orca lists next.
+      put(workspaceKey, here)
+      void refreshTargets()
     }
     set(confirmWipe, false)
     const done: Record<typeof what, () => string> = {
