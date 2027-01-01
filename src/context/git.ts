@@ -8,10 +8,14 @@ import { redactFile } from './secrets.ts'
 const ALWAYS = ['-c', 'core.quotepath=off', '-c', 'color.ui=never', '-c', 'core.fsmonitor=false']
 const options = (cwd: string) => ({ cwd, windowsHide: true, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' } })
 
+/** How long a read may take when it names no time of its own, and how many bytes a list of files and the lines of a diff may have. Tests set them. */
+export const GIT_LIMITS = { ms: 4000, list: 20_000_000, diff: 4_000_000 }
+
+/** What a command printed; its first part when it was stopped by a limit, or null then with `whole`. Null when it failed. */
 export function git(
   cwd: string,
   args: string[],
-  { timeoutMs = 4000, maxBytes = 2_000_000, signal }: { timeoutMs?: number; maxBytes?: number; signal?: AbortSignal } = {}
+  { timeoutMs = GIT_LIMITS.ms, maxBytes = 2_000_000, whole = false, signal }: { timeoutMs?: number; maxBytes?: number; whole?: boolean; signal?: AbortSignal } = {}
 ): Promise<string | null> {
   if (signal?.aborted) return Promise.resolve(null)
   return new Promise<string | null>((resolve) => {
@@ -31,7 +35,7 @@ export function git(
           return
         }
         // A too-large output still has a useful prefix.
-        if (error && !stdout) {
+        if (error && (whole || !stdout)) {
           resolve(null)
           return
         }
@@ -42,6 +46,9 @@ export function git(
     // Node throws at once for a command the system refuses (a line too long): that read failed, no more.
   }).catch(() => null)
 }
+
+/** The entries of a list, each with `end` behind it. A limit can cut the last one short: half a name is another name, so that one is left out. */
+const entriesOf = (out: string, end: '\0' | '\n') => out.slice(0, out.lastIndexOf(end) + 1).split(end).filter(Boolean)
 
 export async function isGitRepo(root: string, signal?: AbortSignal): Promise<boolean> {
   return (await git(root, ['rev-parse', '--is-inside-work-tree'], { timeoutMs: 2000, signal }))?.trim() === 'true'
@@ -71,20 +78,21 @@ export const SAFE_PATHSPECS = [
  */
 export async function gitStatus(root: string, signal?: AbortSignal): Promise<{ branchLine: string; changed: string[] } | null> {
   const [out, folder] = await Promise.all([
-    git(root, ['status', '--porcelain=v1', '-z', '-b', '--untracked-files=normal', '--', '.'], { signal }),
+    git(root, ['status', '--porcelain=v1', '-z', '-b', '--untracked-files=normal', '--', '.'], { maxBytes: GIT_LIMITS.list, signal }),
     git(root, ['rev-parse', '--show-prefix'], { signal })
   ])
   // Without the folder's own path no pattern could be held against the names.
   if (out === null || folder === null) return null
   const prefix = folder.replace(/\r?\n$/, '')
   const own = (path: string) => (path.startsWith(prefix) ? path.slice(prefix.length) : path) || './'
-  const fields = out.split('\0').filter(Boolean)
+  const fields = entriesOf(out, '\0')
   const branchLine = fields[0]?.startsWith('##') ? fields.shift()!.slice(3) : ''
   const changed: string[] = []
   for (let index = 0; index < fields.length; index++) {
     const [state, path] = [fields[index].slice(0, 3), own(fields[index].slice(3))]
+    if (!/[RC]/.test(state)) changed.push(state + path)
     // Of a rename or a copy the old name comes second.
-    changed.push(/[RC]/.test(state) ? `${state}${own(fields[++index] ?? '')} -> ${path}` : state + path)
+    else if (++index < fields.length) changed.push(`${state}${own(fields[index])} -> ${path}`)
   }
   return { branchLine, changed }
 }
@@ -153,8 +161,9 @@ export async function gitDiff(
 ): Promise<{ stat: string; diff: string } | null> {
   // Every changed path is asked for, the secret ones too: were those left out here by pathspec,
   // git would report the new name of a renamed secret file as a new file, and its content would
-  // be shown. `isSensitive` decides below, on both sides of a rename.
-  const names = await git(root, [...DIFF, '--name-status', '-z', '--', '.'], { signal })
+  // be shown. `isSensitive` decides below, on both sides of a rename. All of the list or no diff: a
+  // path git did not get to name may be one to refuse, in a folder that has the name of a shown file.
+  const names = await git(root, [...DIFF, '--name-status', '-z', '--', '.'], { maxBytes: GIT_LIMITS.list, whole: true, signal })
   if (names === null) return null
   const changes = parseNameStatus(names)
   // What is refused, and the folders above it: git takes a name for all that is below it too, so a
@@ -183,7 +192,9 @@ export async function gitDiff(
   if (stat === null || !stat.trim()) {
     return null
   }
-  const diff = (await git(root, [...DIFF, '-U2', '--', ...pathspecs], { maxBytes: 4_000_000, signal })) ?? ''
+  const lines = (await git(root, [...DIFF, '-U2', '--', ...pathspecs], { maxBytes: GIT_LIMITS.diff, signal })) ?? ''
+  // (Whole lines: of a key that a limit cut in two the first half would not be known as one.)
+  const diff = lines.slice(0, lines.lastIndexOf('\n') + 1)
   const more = shown < open.length ? `\n…(${open.length - shown} more changed files)` : ''
   // A key pasted into a source file is in the diff too: masked where it is certainly one.
   return { stat: stat.trim() + more, diff: diff.length > maxChars ? `${maskedStart(diff, maxChars)}\n…(diff truncated)` : redactDiff(diff) }
@@ -221,9 +232,9 @@ export function maskedStart(text: string, maxChars: number): string {
 }
 
 export async function gitFiles(root: string, signal?: AbortSignal): Promise<string[] | null> {
-  const out = await git(root, ['ls-files', '-co', '--exclude-standard'], { maxBytes: 16_000_000, timeoutMs: 6000, signal })
+  const out = await git(root, ['ls-files', '-co', '--exclude-standard'], { maxBytes: GIT_LIMITS.list, timeoutMs: 6000, signal })
   // (In a merge conflict git lists a file once for each side.)
-  return out === null ? null : [...new Set(out.split('\n'))].filter(Boolean).slice(0, 50_000)
+  return out === null ? null : [...new Set(entriesOf(out, '\n'))].slice(0, 50_000)
 }
 
 /** The words that begin a declaration, in the languages people mostly write. */
