@@ -943,3 +943,30 @@ test('a long run is announced once its prompt is in the input, and not when a pr
     Date.now = now
   }
 })
+
+test('"Delete everything" while a press still reads the screen: that press asks no model and saves nothing', async () => {
+  const key = process.env.OPENAI_API_KEY
+  // A model that needs nothing saved: it is still there when everything is deleted.
+  process.env.OPENAI_API_KEY = 'k'
+  try {
+    const reading = await setup({ settings: { allowEnvKeys: true }, storage: { models: null } })
+    const { shown } = SCREENS
+    SCREENS.shown = async (place) => {
+      await reading.worker.request('data.clear', { what: 'all' })
+      return shown(place)
+    }
+    const answer = await reading.press()
+    await idle(reading)
+    assert.deepEqual([reading.sent.length, reading.history(), reading.box.text], [0, [], 'login page is broken'])
+    assert.equal(answer, 'Stopped: your text stays as you typed it.')
+    SCREENS.shown = shown
+    // The next press is a new one.
+    assert.match(await reading.press(), /^Enhancing/)
+    await until(() => reading.box.text === ENHANCED, 'typed')
+    await idle(reading)
+    await reading.worker.deactivate()
+  } finally {
+    if (key === undefined) delete process.env.OPENAI_API_KEY
+    else process.env.OPENAI_API_KEY = key
+  }
+})

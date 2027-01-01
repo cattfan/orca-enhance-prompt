@@ -1694,6 +1694,7 @@ function withFocus(orca: OrcaWorkerApi, focused: { terminals: readonly { id: str
 /** The shortcut that enhances the text typed in an agent's own input, in place (src/draft.ts). */
 function registerDraft(orca: OrcaWorkerApi): void {
   orca.commands.register('draft.enhance', async () => {
+    const wipesBefore = wipes
     const { sendMode } = await readSettings(orca)
     const focused = await orca.host.call('workspace.readContext', {}).catch(() => null)
     const workspace = focused ? await findFocusedWorkspace(orca, focused) : null
@@ -1702,6 +1703,8 @@ function registerDraft(orca: OrcaWorkerApi): void {
     const answer = await pressDraft(orca, {
       refused: async () => {
         const { privacy } = await readSettings(orca)
+        // "Delete everything" stops the runs there are (forgetDrafts); a press that still reads the screen is none yet.
+        if (wipes !== wipesBefore) return msg('draft.stopped')
         return !privacy.allowTerminalRead ? msg('note.terminal_off') : !privacy.allowTerminalSend ? msg('error.send_off') : null
       },
       place: {

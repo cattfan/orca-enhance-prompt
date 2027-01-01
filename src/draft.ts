@@ -117,7 +117,7 @@ export function commandInInput(text: string): { command: string; request: boolea
 
 /** What the worker does for the shortcut. */
 export type DraftWork = {
-  /** Why it may not be used now (a Privacy switch), or null. Asked again before the box is changed: a switch can be turned off meanwhile. */
+  /** Why it may not be used now (a Privacy switch, or "Delete everything" since the press), or null. Asked again before the box is changed: a switch can be turned off meanwhile. */
   refused: () => Promise<Message | null>
   place: Place
   singleLine: boolean
