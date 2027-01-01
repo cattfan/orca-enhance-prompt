@@ -15,7 +15,7 @@ import type { CapabilityKind, ModelsView, ProjectCapability } from '../protocol.
 import type { Message } from '../messages.ts'
 import { isOwnNetworkUrl, isThisMachineUrl } from '../addresses.ts'
 import { asksForKey, endpointUrl, keepsSavedKey, sameEndpoint } from '../llm.ts'
-import { type Catalog, type FeedbackAsk, type Form, type LastRun, type Run, type Target, catalogs, contextShown, defaults, enabledProfiles, effectiveLevel, effectiveStyle, files, lastRun, modelChoice, models, outputChoice, pickedTrigger, profileChoice, projectName, result, rulesState, sendNote, structureChoice, say, workspaceChoices, workspaceName } from './state.ts'
+import { type Catalog, type FeedbackAsk, type Form, type LastRun, type Run, type Target, catalogs, contextNotes, contextShown, defaults, enabledProfiles, effectiveLevel, effectiveStyle, files, lastRun, modelChoice, models, outputChoice, pickedTrigger, profileChoice, projectName, result, rulesState, sendNote, structureChoice, say, workspaceChoices, workspaceName } from './state.ts'
 
 /**
  * The names of the panel's sections, on its header icons (the Enhance section shows the brand instead).
@@ -79,6 +79,12 @@ export function listedContext(): ContextItemView[] {
     .map((entry) => ({ id: attachmentItemId(entry.path), kind: 'file', label: entry.path.split(/[\\/]/).pop() || entry.name, chars: entry.chars ?? 0 }))
   return [...attached.filter((row) => !shown.some((item) => item.id === row.id)), ...shown]
 }
+
+/**
+ * Whether the context was not read yet for what the composer holds: the list has at most rows that
+ * only stand for items unticked earlier (state.ts: restoreSaved). The options then read it once.
+ */
+export const contextUnread = () => read(contextShown).every((item) => item.chars === 0) && read(contextNotes).length === 0
 
 /**
  * Under the result: what the run that wrote it could not do or read (a model that cannot see the

@@ -6,7 +6,7 @@ import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { attach, changeUiLanguage, clearResult, enhanceNow, enhanceOrSend, pickTarget, pressClearHistory, refineResult, refreshTargets, removeEntry, reuse, runNoticeAction, send, toggleItem } from './panel/actions.ts'
 import { busy, chatOnly, chats, confirmClearHistory, contextShown, draft, excluded, files, filteredHistory, history, historyByProject, historyOpen, historyScope, lastRun, notice, put, result, resultFor, tab, target, targets, type AttachedFile, type Target } from './panel/state.ts'
 import { mountPanel } from './panel/testing.ts'
-import { enterKey, listedContext, targetLabel, type EnterPress } from './panel/view.ts'
+import { contextUnread, enterKey, listedContext, targetLabel, type EnterPress } from './panel/view.ts'
 import { msg, withMessage } from './messages.ts'
 import { PRESETS } from './presets.ts'
 import type { HistoryEntry } from './history.ts'
@@ -557,17 +557,30 @@ test('a file still being attached when a history entry is opened belongs to the 
   await view.unmount()
 })
 
-test('an unticked item that no row shows, as 3.0.1 left behind, is not in force when the panel opens again; one with a row is', async () => {
+test('an unticked item that no row shows, as 3.0.1 left behind, gets a row when the panel opens again and stays unticked: nothing held back is sent without a tick', async () => {
   const log = { path: '/tmp/attachments/att-2/build.log', name: 'build.log', bytes: 30, type: 'text/plain', chars: 30 }
   const slot = { name: 'Other', draft: 'other request', result: '', lastRun: null, contextShown: [], contextNotes: [], excluded: ['git:diff'], at: 1 }
   const saved = { draft: 'my request', contextShown: [tree], files: [log], excluded: ['git:diff', 'tree', 'attach:att-2/build.log'], workspaceKey: 'w1', parked: { w2: slot } }
   const { view, inputs } = await shop({ persisted: { plugin: JSON.parse(JSON.stringify(saved)) } })
+  assert.deepEqual(read(excluded), ['git:diff', 'tree', 'attach:att-2/build.log'], 'opening the panel ticked what the person had unticked')
+  const row = { id: 'git:diff', kind: 'git', label: 'git:diff', chars: 0 }
+  assert.deepEqual(listedContext().map((item) => item.id), ['attach:att-2/build.log', 'tree', 'git:diff'], 'an item is left out of every run and nothing shows it')
+  assert.deepEqual(read(contextShown), [tree, row])
+  // The options read the project's context when they open: such a row alone is no list that was read.
+  assert.equal(contextUnread(), false)
+  put(contextShown, [row])
+  assert.equal(contextUnread(), true)
+  put(contextShown, [tree, row])
   await enhanceNow()
-  assert.deepEqual(inputs[0].exclude, ['tree', 'attach:att-2/build.log'], 'an item is left out of every run and nothing shows it')
-  // Gone from what is saved as well, for this project and the one that waits.
-  const kept = view.persisted.plugin as unknown as { excluded: string[]; parked: Record<string, { draft: string; excluded: string[] }> }
-  assert.deepEqual(kept.excluded, ['tree', 'attach:att-2/build.log'])
-  assert.deepEqual([kept.parked.w2.draft, kept.parked.w2.excluded], ['other request', []])
+  assert.deepEqual(inputs[0].exclude, ['git:diff', 'tree', 'attach:att-2/build.log'], 'an item the person had unticked was sent')
+  // The same for the project that waits, and in what is saved.
+  const kept = view.persisted.plugin as unknown as { excluded: string[]; contextShown: unknown[]; parked: Record<string, { draft: string; excluded: string[]; contextShown: unknown[] }> }
+  assert.deepEqual([kept.excluded, kept.contextShown], [['git:diff', 'tree', 'attach:att-2/build.log'], [tree, row]])
+  assert.deepEqual([kept.parked.w2.draft, kept.parked.w2.excluded, kept.parked.w2.contextShown], ['other request', ['git:diff'], [row]])
+  // The person's own tick sends it again.
+  toggleItem('git:diff', true)
+  await enhanceNow()
+  assert.deepEqual(inputs[1].exclude, ['tree', 'attach:att-2/build.log'])
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })
