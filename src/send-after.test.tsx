@@ -718,3 +718,48 @@ test('a save the person cancels says nothing, and one Orca refuses says so', asy
   assert.deepEqual(read(notice), { tone: 'danger', text: 'The file could not be saved.' })
   await view.unmount()
 })
+
+const until = async (check: () => boolean) => {
+  for (let i = 0; i < 200 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.ok(check(), 'timed out waiting')
+}
+
+test('the one-step send judges by the newest list of terminals: a project focused while the list was read holds it back', async () => {
+  const sent: string[] = []
+  const lists: ((place: { targets: Target[]; workspace: string; project: string; workspaceId: string }) => void)[] = []
+  const shop = { targets: [agent('done')], workspace: 'main', project: 'Shop', workspaceId: 'w1' }
+  const billing = { targets: [agent('done', 't2')], workspace: 'main', project: 'Billing', workspaceId: 'w2' }
+  let answered = false
+  const host = mockHost({
+    requests: {
+      'models.get': models,
+      'targets.list': () => (answered ? new Promise((resolve) => lists.push(resolve)) : shop),
+      'prompt.enhance': (input) => {
+        answered = true
+        return answer(`Better: ${input.prompt}`)
+      },
+      'prompt.send': (input) => {
+        sent.push(input.text)
+        return { accepted: true }
+      }
+    }
+  })
+  const view = await mountPanel(host)
+  setSendAfterEnhance(true)
+  put(draft, 'fix the login page')
+  const sending = enhanceAndSend()
+  await until(() => lists.length === 1)
+  // Another project comes into focus while the list asked for after the run is on its way.
+  const switched = refreshTargets()
+  await until(() => lists.length === 2)
+  lists[0](shop)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.deepEqual(sent, [], 'it was sent by a list older than the one on its way')
+  lists[1](billing)
+  await Promise.all([sending, switched])
+  assert.deepEqual(sent, [])
+  assert.match(read(notice)?.text ?? '', /The project in focus changed while it ran/)
+  assert.deepEqual(view.errors, [])
+  set(sendAfterEnhance, false)
+  await view.unmount()
+})

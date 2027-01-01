@@ -287,9 +287,39 @@ export function pickTarget(terminalId: string): void {
   set(target, terminalId)
 }
 
-export async function refreshTargets(): Promise<void> {
+/** The lists of terminals asked for so far, and the newest of them that was answered. */
+let listsAsked = 0
+let listAnswered = 0
+/** The list asked for last: what it says counts (newestTargets). */
+let newestList: Promise<void> = Promise.resolve()
+
+/**
+ * Reads the terminals of the project in focus. Two lists asked for in a row (Orca's events come close
+ * together) can be answered in the other order: an answer older than the one shown is dropped, or
+ * the panel would go back to a project the person has left.
+ */
+export function refreshTargets(): Promise<void> {
+  newestList = readTargets((listsAsked += 1))
+  return newestList
+}
+
+/** Waits until the list asked for last is in, also one asked for while this waits. */
+async function newestTargets(): Promise<void> {
+  for (let list: Promise<void> | null = null; list !== newestList; ) {
+    list = newestList
+    await list
+  }
+}
+
+async function readTargets(asked: number): Promise<void> {
+  const overtaken = () => {
+    if (asked < listAnswered) return true
+    listAnswered = asked
+    return false
+  }
   try {
     const { targets: list, chats: chatList, workspace, project, workspaceId, workspacePath, choices } = await plugin.request('targets.list', { known: read(terminalWorkspaces) })
+    if (overtaken()) return
     set(workspaceChoices, choices ?? [])
     // Once known, the workspace of these terminals stays known (the next lookup needs no guess).
     if (workspaceId) learnTerminals(list.map((item) => item.terminalId), workspaceId)
@@ -316,6 +346,7 @@ export async function refreshTargets(): Promise<void> {
     }
     void refreshCapabilities()
   } catch {
+    if (overtaken()) return
     set(targets, [])
     set(chats, [])
   }
@@ -757,8 +788,10 @@ export async function enhanceAndSend(): Promise<void> {
   }
   set(busy, 'send')
   try {
-    // The states as they are now, not as they were when the run began.
+    // The states as they are now, not as they were when the run began, and by the list asked for last:
+    // Orca may say meanwhile that another project is in focus.
     await refreshTargets()
+    await newestTargets()
     // Cancelled, or the panel is closing, after the model had answered: nothing goes out.
     if (step.cancelled) return
     const why = heldBack(start, done)
