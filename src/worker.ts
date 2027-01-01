@@ -1278,6 +1278,7 @@ function registerModelHandlers(orca: OrcaWorkerApi): void {
   })
 
   orca.panels.handle('models.catalog', async (input) => {
+    const wipesBefore = wipes
     const preset = presetById(input.preset)
     const config = await loadModels(orca)
     const saved = input.profileId ? config.profiles.find((entry) => entry.id === input.profileId) : undefined
@@ -1309,7 +1310,8 @@ function registerModelHandlers(orca: OrcaWorkerApi): void {
     if (running) return running
     const fetching = (async (): Promise<Catalog> => {
       const catalog = await fetchCatalog(orca, { presetId: preset.id, env, provider, baseUrl, command, profile, typedKey: input.apiKey?.trim() })
-      if (catalog.models.length > 0 && !catalog.standIn) {
+      // "Delete everything" was pressed meanwhile: the list is shown, not kept.
+      if (catalog.models.length > 0 && !catalog.standIn && wipes === wipesBefore) {
         await orca.storage.set(cacheKey, { ...catalog, models: catalog.models.map((model) => ({ ...model })) })
         // Lists of earlier Claude Code versions are never read again.
         if (preset.id === 'claude-code') {
