@@ -130,8 +130,9 @@ export async function fetchWithin(url: URL, init: RequestInit): Promise<Response
   for (let followed = 0; ; followed++) {
     const response = await fetch(at, request)
     const location = [301, 302, 303, 307, 308].includes(response.status) ? response.headers.get('location') : null
-    if (location === null || followed === MAX_REDIRECTS) return response
+    if (location === null) return response
     await response.body?.cancel()
+    if (followed === MAX_REDIRECTS) throw new Error('redirected too many times')
     const next = new URL(location, at)
     if (next.origin !== at.origin) throw new LlmError(msg('error.redirected', { url: at.origin, to: next.origin }), 'unavailable')
     // "See other" asks for a plain GET; every other redirect means this request, elsewhere.
