@@ -645,6 +645,28 @@ test('keys held down start one run, not two; after "Delete everything" a press n
   await cleared.worker.deactivate()
 })
 
+test('"Delete everything" while the shortcut\'s model answers: its request is not written into the history that was just emptied', async () => {
+  const model = held()
+  const { worker, box, bar, press, host } = await setup({
+    answer: model.answer,
+    results: {
+      // The history is gone by now, the rest is being deleted.
+      'secrets.delete': async () => {
+        model.now()
+        await new Promise((resolve) => setTimeout(resolve, 80))
+        return { ok: true }
+      }
+    }
+  })
+  await press()
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  await worker.request('data.clear', { what: 'all' })
+  await idle({ box, bar })
+  assert.ok(host.callsOf('secrets.delete').length > 0, 'the model answered outside of the deletion')
+  assert.deepEqual([host.data().storage.history, box.typed, box.text], [undefined, '', 'login page is broken'])
+  await worker.deactivate()
+})
+
 test('while Orca cannot say whether the agent waits for the person, nothing is typed, and the person is told', async () => {
   const { worker, host, box, press, told, history } = await setup()
   await worker.request('data.clear', { what: 'all' })

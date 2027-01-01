@@ -869,7 +869,7 @@ test('when the panel stops waiting, a late answer is dropped and not saved to hi
 
 // A run is not tied to one request: Orca ends a panel's request after 120 s, and a slow model on a
 // large context can take longer. The limits are shortened here; the model answers after `delay`.
-async function longRuns(delay: number, body: (ctx: { ask: (input: Record<string, unknown>, signal?: AbortSignal) => Promise<Awaited<ReturnType<typeof main.enhanceRequest>>>; calls: () => number; stopped: () => number; host: ReturnType<typeof mockHost> }) => Promise<void>) {
+async function longRuns(delay: number, body: (ctx: { ask: (input: Record<string, unknown>, signal?: AbortSignal) => Promise<Awaited<ReturnType<typeof main.enhanceRequest>>>; calls: () => number; stopped: () => number; host: ReturnType<typeof mockHost>; clear: () => Promise<void> }) => Promise<void>) {
   const saved = { ...main.RUN_LIMITS }
   Object.assign(main.RUN_LIMITS, { sliceMs: 150, totalMs: 1200, orphanMs: 200 })
   let calls = 0
@@ -887,8 +887,14 @@ async function longRuns(delay: number, body: (ctx: { ask: (input: Record<string,
   const host = mockHost({ storage: { models: { profiles: [profile('one', 'openai')] } }, secrets: { 'apiKey.one': 'k1' }, results: { 'workspace.readContext': null } })
   let orca: Parameters<typeof main.default>[0] | null = null
   const worker = await mountWorker({ default: (api: Parameters<typeof main.default>[0]) => { orca = api; main.default(api) } }, { host })
+  /** "Delete everything", then the model is set up again. */
+  const clear = async () => {
+    await worker.request('data.clear', { what: 'all' })
+    await orca!.storage.set('models', { profiles: [profile('one', 'openai')] })
+    await orca!.secrets.set('apiKey.one', 'k1')
+  }
   try {
-    await body({ ask: (input, signal) => main.enhanceRequest(orca!, input as never, signal ?? new AbortController().signal, 'enhance'), calls: () => calls, stopped: () => stopped, host })
+    await body({ ask: (input, signal) => main.enhanceRequest(orca!, input as never, signal ?? new AbortController().signal, 'enhance'), calls: () => calls, stopped: () => stopped, host, clear })
   } finally {
     Object.assign(main.RUN_LIMITS, saved)
     await worker.deactivate()
@@ -971,6 +977,61 @@ test('a run lives only while the panel waits for it: cancelled, or nobody asking
     assert.equal(stopped(), 3)
     assert.equal(host.data().storage.history, undefined)
   }))
+
+test('"Delete everything" while a run is going stops it, and nothing of it is saved afterwards: not when the panel waits for it, nor when it asks again later', () =>
+  longRuns(400, async ({ ask, calls, stopped, host, clear }) => {
+    const going = assert.rejects(ask({ prompt: 'the secret plan', level: 'off', runId: 'd1', resumable: true }), /Cancelled/)
+    await pause(60)
+    await clear()
+    await going
+    assert.deepEqual([calls(), stopped(), host.data().storage.history], [1, 1, undefined])
+    // Between two requests of the panel: still at the model, and with its answer there already.
+    main.RUN_LIMITS.orphanMs = 5000
+    for (const [runId, wait] of [['d2', 0], ['d3', 350]] as const) {
+      assert.equal((await ask({ prompt: 'the secret plan', level: 'off', runId, resumable: true })).pending, true)
+      await pause(wait)
+      await clear()
+      if (runId === 'd2') assert.equal(stopped(), 2)
+      await assert.rejects(ask({ prompt: 'the secret plan', runId, resume: true }), /Cancelled|no longer going/)
+      assert.equal(host.data().storage.history, undefined, runId)
+    }
+    // A run after it is kept as ever.
+    assert.equal((await ask({ prompt: 'fix it', level: 'off', runId: 'd4' })).enhanced, 'the enhanced prompt')
+    assert.equal((host.data().storage.history as unknown[]).length, 1)
+  }))
+
+test('"Delete everything" while the model answers: neither a run of the panel nor auto-enhance writes its request into the history that was just emptied', async () => {
+  for (const by of ['panel', 'hook']) {
+    let answer = () => {}
+    globalThis.fetch = (() => new Promise((resolve) => (answer = () => resolve(new Response(JSON.stringify(openaiAnswer('the enhanced prompt')), { status: 200 }))))) as typeof fetch
+    const host = mockHost({
+      settings: { autoEnhanceMode: 'ai' },
+      storage: { models: { profiles: [profile('one', 'openai')] }, history: [] },
+      secrets: { 'apiKey.one': 'k1' },
+      results: {
+        ...hostFor(null),
+        // The history is gone by now, the rest is being deleted: here the model answers.
+        'secrets.delete': async () => {
+          answer()
+          await pause(80)
+          return { ok: true }
+        }
+      }
+    })
+    const worker = await mountWorker(main, { host })
+    const run = by === 'panel' ? worker.request('prompt.enhance', { prompt: 'the secret plan', level: 'off' }).then(() => 'answered', (error: Error) => error.message) : worker.hooks.fire('agent.prompt.before', { agent: 'claude', terminalId: 't1', prompt: 'the secret plan', inputKind: 'launch' as const })
+    await pause(40)
+    await worker.request('data.clear', { what: 'all' })
+    const outcome = await run
+    await pause(40)
+    assert.equal(host.data().storage.history, undefined, by)
+    assert.ok(host.callsOf('secrets.delete').length > 0, 'the model answered outside of the deletion')
+    if (by === 'panel') assert.match(String(outcome), /Cancelled/)
+    // The prompt Orca is sending goes out all the same: it is not the plugin's to stop.
+    else assert.equal(typeof outcome === 'object' && outcome.kind === 'continue' && outcome.event.prompt, 'the enhanced prompt')
+    await worker.deactivate()
+  }
+})
 
 test("a workspace on this machine is read even when Orca names its host 'local' (Orca 1.4.25x)", async () => {
   const root = project()

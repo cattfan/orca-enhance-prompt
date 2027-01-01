@@ -58,7 +58,7 @@ The panel says this under every switch (**Risk and when to use it**). In short:
 
 **Notify when a long enhance finishes** (Settings section, off by default) shows a desktop notification after runs longer than 8 s, also when the run failed; it names the model and the time (for a failed run the time only), never your prompt or the error's text.
 
-The same section shows what is stored and has **Clear history**, **Clear model lists** and **Delete everything** (history, model lists, saved models and their keys, your rules and structures, the confirmations and **Read personal skills**, the saved drafts and results, which workspace each terminal is in, and the files you attached; press twice). **Clear history** takes a second press too (**Press again to clear history**), here as in the History tab; **Clear model lists** acts at once, and the lists are fetched again when they are needed.
+The same section shows what is stored and has **Clear history**, **Clear model lists** and **Delete everything** (history, model lists, saved models and their keys, your rules and structures, the confirmations and **Read personal skills**, the saved drafts and results, which workspace each terminal is in, and the files you attached; press twice). **Delete everything** first stops a prompt that is being enhanced, so its request is not saved afterwards. **Clear history** takes a second press too (**Press again to clear history**), here as in the History tab; **Clear model lists** acts at once, and the lists are fetched again when they are needed.
 
 ## Where your prompt goes
 
