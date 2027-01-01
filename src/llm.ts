@@ -115,6 +115,31 @@ export function keepsSavedKey(before: string, now: string): boolean {
   return before === now || sameEndpoint(before, now)
 }
 
+/** Redirects followed for one request, all of them within the address's own origin. */
+const MAX_REDIRECTS = 5
+
+/**
+ * `fetch` for an address the person configured. A redirect to another origin is refused: followed, it
+ * would hand the prompt, and a key in `x-api-key`, to a host nobody set up here. Within the origin it is
+ * followed with the same request. Refused as "unavailable", as an answer that is no JSON is: a proxy's
+ * sign-in page often comes this way, and the next model may still answer.
+ */
+export async function fetchWithin(url: URL, init: RequestInit): Promise<Response> {
+  let at = url
+  let request: RequestInit = { ...init, redirect: 'manual' }
+  for (let followed = 0; ; followed++) {
+    const response = await fetch(at, request)
+    const location = [301, 302, 303, 307, 308].includes(response.status) ? response.headers.get('location') : null
+    if (location === null || followed === MAX_REDIRECTS) return response
+    await response.body?.cancel()
+    const next = new URL(location, at)
+    if (next.origin !== at.origin) throw new LlmError(msg('error.redirected', { url: at.origin, to: next.origin }), 'unavailable')
+    // "See other" asks for a plain GET; every other redirect means this request, elsewhere.
+    if (response.status === 303) request = { ...request, method: 'GET', body: undefined }
+    at = next
+  }
+}
+
 async function readError(response: Response): Promise<string> {
   const body = await response.text().catch(() => '')
   try {
@@ -227,7 +252,7 @@ export async function complete(
     // endpointUrl throws LlmError for a bad URL; let it through unchanged below.
     response =
       config.provider === 'anthropic'
-        ? await fetch(endpointUrl(config.baseUrl, '/v1/messages'), {
+        ? await fetchWithin(endpointUrl(config.baseUrl, '/v1/messages'), {
             method: 'POST',
             signal,
             headers: {
@@ -255,7 +280,7 @@ export async function complete(
               ]
             })
           })
-        : await fetch(endpointUrl(config.baseUrl, '/chat/completions'), {
+        : await fetchWithin(endpointUrl(config.baseUrl, '/chat/completions'), {
             method: 'POST',
             signal,
             headers: {

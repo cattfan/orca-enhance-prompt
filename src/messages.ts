@@ -101,6 +101,7 @@ export const MESSAGES = {
   'error.no_key': 'No API key. Add one in the Enhance Prompt panel (Models tab).',
   'error.no_key_env': 'No API key. Add one in the Enhance Prompt panel (Models tab) or set {env}.',
   'error.unreachable': 'Could not reach {url}: {detail}',
+  'error.redirected': '{url} redirects to another address ({to}), so nothing was sent there. If that address is right, set it as the Base URL of this model.',
   'error.http': '{status}: {detail}',
   'error.empty_answer': 'The model returned an empty answer.',
   'error.cut_off': '{model} reached its limit of {max} tokens before it finished. Raise Max tokens for this model in the Models tab.',

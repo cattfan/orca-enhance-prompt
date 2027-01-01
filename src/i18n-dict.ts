@@ -334,6 +334,7 @@ export const VI: Record<string, string> = {
   'No API key. Add one in the Enhance Prompt panel (Models tab).': 'Chưa có API key. Thêm key trong panel Enhance Prompt (tab Model).',
   'No API key. Add one in the Enhance Prompt panel (Models tab) or set {env}.': 'Chưa có API key. Thêm key trong panel Enhance Prompt (tab Model) hoặc đặt {env}.',
   'Could not reach {url}: {detail}': 'Không kết nối được {url}: {detail}',
+  '{url} redirects to another address ({to}), so nothing was sent there. If that address is right, set it as the Base URL of this model.': '{url} chuyển hướng sang một địa chỉ khác ({to}), nên không có gì được gửi tới đó. Nếu địa chỉ đó đúng, hãy đặt nó làm Base URL của model này.',
   '{status}: {detail}': '{status}: {detail}',
   'The model returned an empty answer.': 'Model trả về câu trả lời rỗng.',
   '{model} reached its limit of {max} tokens before it finished. Raise Max tokens for this model in the Models tab.':
@@ -905,6 +906,7 @@ export const ZH: Record<string, string> = {
   'No API key. Add one in the Enhance Prompt panel (Models tab).': '没有 API 密钥。请在 Enhance Prompt 面板（“模型”）中添加。',
   'No API key. Add one in the Enhance Prompt panel (Models tab) or set {env}.': '没有 API 密钥。请在 Enhance Prompt 面板（“模型”）中添加，或设置 {env}。',
   'Could not reach {url}: {detail}': '无法连接 {url}：{detail}',
+  '{url} redirects to another address ({to}), so nothing was sent there. If that address is right, set it as the Base URL of this model.': '{url} 重定向到另一个地址（{to}），因此没有向那里发送任何内容。如果该地址正确，请把它设为此模型的 Base URL。',
   '{status}: {detail}': '{status}：{detail}',
   'The model returned an empty answer.': '模型返回了空回答。',
   '{model} reached its limit of {max} tokens before it finished. Raise Max tokens for this model in the Models tab.':
@@ -1474,6 +1476,7 @@ export const ES: Record<string, string> = {
   'No API key. Add one in the Enhance Prompt panel (Models tab).': 'Sin clave de API. Añade una en el panel Enhance Prompt (pestaña Modelos).',
   'No API key. Add one in the Enhance Prompt panel (Models tab) or set {env}.': 'Sin clave de API. Añade una en el panel Enhance Prompt (pestaña Modelos) o define {env}.',
   'Could not reach {url}: {detail}': 'No se pudo llegar a {url}: {detail}',
+  '{url} redirects to another address ({to}), so nothing was sent there. If that address is right, set it as the Base URL of this model.': '{url} redirige a otra dirección ({to}), así que no se envió nada allí. Si esa dirección es correcta, ponla como URL base de este modelo.',
   '{status}: {detail}': '{status}: {detail}',
   'The model returned an empty answer.': 'El modelo devolvió una respuesta vacía.',
   '{model} reached its limit of {max} tokens before it finished. Raise Max tokens for this model in the Models tab.': '{model} llegó a su límite de {max} tokens antes de terminar. Sube los tokens máximos de este modelo en la pestaña Modelos.',
@@ -2032,6 +2035,7 @@ export const ZH_TW: Record<string, string> = {
   'No API key. Add one in the Enhance Prompt panel (Models tab).': '沒有 API 金鑰。請在 Enhance Prompt 面板（“模型”）中新增。',
   'No API key. Add one in the Enhance Prompt panel (Models tab) or set {env}.': '沒有 API 金鑰。請在 Enhance Prompt 面板（“模型”）中新增，或設定 {env}。',
   'Could not reach {url}: {detail}': '無法連線 {url}：{detail}',
+  '{url} redirects to another address ({to}), so nothing was sent there. If that address is right, set it as the Base URL of this model.': '{url} 重新導向到另一個位址（{to}），因此沒有向那裡傳送任何內容。如果該位址正確，請把它設為此模型的 Base URL。',
   '{status}: {detail}': '{status}：{detail}',
   'The model returned an empty answer.': '模型返回了空回答。',
   '{model} reached its limit of {max} tokens before it finished. Raise Max tokens for this model in the Models tab.':
