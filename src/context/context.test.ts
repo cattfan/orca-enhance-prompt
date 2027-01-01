@@ -137,6 +137,15 @@ test('braces in a pattern stand for each of their alternatives; a name that only
   assert.ok(compilePatterns('{a,b}'.repeat(40)).length < 1000)
 })
 
+test('a pattern of many wildcards is matched in no time, one of a .gitignore too', () => {
+  const path = `${'a/'.repeat(60)}${'a'.repeat(80)}`
+  const patterns = ['**/'.repeat(30) + 'b', '**/a/'.repeat(20) + 'b', '*a'.repeat(20) + 'b', '**a'.repeat(20) + 'b', `${'**/'.repeat(30)}a*a`]
+  const started = Date.now()
+  assert.deepEqual(patterns.map((pattern) => isExcluded(path, compilePatterns(pattern))), [false, false, false, false, true])
+  assert.deepEqual(patterns.map((pattern) => isIgnored([parseIgnore(pattern)], path)), [false, false, false, false, true])
+  assert.ok(Date.now() - started < 1000, `took ${Date.now() - started} ms`)
+})
+
 test('files that hold credentials by convention are never read or searched: every spelling of .env, SSH keys, the sign-in files of tools', async () => {
   const { execFileSync } = await import('node:child_process')
   const { gitDiff, gitSearch } = await import('./git.ts')

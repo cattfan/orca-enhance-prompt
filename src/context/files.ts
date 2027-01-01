@@ -2,6 +2,7 @@
 import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { ignoresEntry, parseIgnore, type IgnoreFile } from './gitignore.ts'
+import { across, character, ends, folders, globOf, inName, sameForm, type Glob, type Piece } from './glob.ts'
 
 const WALK_SKIP = new Set([
   '.git', 'node_modules', '.orca', 'dist', 'build', 'out', 'target', '.next', '.nuxt', '.venv', 'venv',
@@ -88,13 +89,16 @@ export function isBinaryPath(path: string): boolean {
  * default patterns would lose them. A pattern that names the path (`.claude/skills/build/`) does.
  */
 const OUTPUT_FOLDERS = new Set(['dist', 'build', 'out', 'coverage'])
-const OUTSIDE_AGENT_FOLDERS = `(?!(?:${[...AGENT_DOTDIRS].map((name) => name.replace(/\./g, '\\.')).join('|')})/)`
+const AGENT_FOLDER = new RegExp(`^(?:${[...AGENT_DOTDIRS].map((name) => name.replace(/\./g, '\\.')).join('|')})/`, 'i')
+
+/** A pattern, read: `folder` when it names folders only, `outsideAgents` when it does not reach into the agent folders. */
+export type Pattern = Glob & { folder: boolean; outsideAgents: boolean }
 
 /**
  * The person's "Exclude patterns": a path one of them matches is held back from every read of the
  * project (`staticParts` and `dynamicParts` in index.ts), not from the code search alone.
  */
-export function compileExcludes(lines: string): RegExp[] {
+export function compileExcludes(lines: string): Pattern[] {
   return compilePatterns(lines, true)
 }
 
@@ -143,7 +147,7 @@ function expandBraces(pattern: string): string[] {
  * the name, and one that begins with `/` starts at the project's root, as in a .gitignore. `./` at
  * the start says nothing, and a `\` (a path as Windows writes it) is a `/`.
  */
-export function compilePatterns(lines: string, asExcludes = false): RegExp[] {
+export function compilePatterns(lines: string, asExcludes = false): Pattern[] {
   return lines
     .split('\n')
     .map((line) => line.trim())
@@ -151,31 +155,26 @@ export function compilePatterns(lines: string, asExcludes = false): RegExp[] {
     .flatMap(expandBraces)
     .flatMap((written) => {
       const pattern = written.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '')
-      const fromRoot = pattern.startsWith('/')
-      const dirOnly = pattern.endsWith('/')
+      const folder = pattern.endsWith('/')
       const body = pattern.replace(/^\/+|\/+$/g, '')
       // Nothing but slashes: no path is called that.
       if (!body) return []
-      const escaped = body
-        .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-        .replace(/\*\*\//g, '\u0001')
-        .replace(/\*\*/g, '\u0000')
-        .replace(/\*/g, '[^/]*')
-        .replace(/\?/g, '[^/]')
-        .replace(/\u0001/g, '(?:.*/)?')
-        .replace(/\u0000/g, '.*')
-      if (fromRoot || body.includes('/')) {
-        return new RegExp(`^${escaped}${dirOnly ? '/' : '(/|$)'}`, 'i')
-      }
-      if (asExcludes && dirOnly && OUTPUT_FOLDERS.has(body.toLowerCase())) {
-        return new RegExp(`^${OUTSIDE_AGENT_FOLDERS}(?:.*/)?${escaped}/`, 'i')
-      }
-      return new RegExp(`(^|/)${escaped}${dirOnly ? '/' : '(/|$)'}`, 'i')
+      const pieces = sameForm(body).split(/(\*\*\/|\*\*(?!\*\/)|[*?])/).filter(Boolean).map((part) => WILDCARDS[part] ?? part)
+      const anywhere = !pattern.startsWith('/') && !body.includes('/')
+      return { ...globOf(anywhere ? [folders, ...pieces] : pieces), folder, outsideAgents: asExcludes && folder && anywhere && OUTPUT_FOLDERS.has(body.toLowerCase()) }
     })
 }
 
-export function isExcluded(path: string, patterns: RegExp[]): boolean {
-  return patterns.some((pattern) => pattern.test(path))
+const WILDCARDS: Record<string, Piece> = { '*': inName, '**': across, '**/': folders, '?': character(/[^/]/) }
+
+export function isExcluded(path: string, patterns: readonly Pattern[]): boolean {
+  const name = sameForm(path)
+  return patterns.some((pattern) => {
+    if (pattern.outsideAgents && AGENT_FOLDER.test(path)) return false
+    // The path itself, or a folder it is in.
+    for (const at of ends(name, pattern)) if (name[at] === '/' || (at === name.length && !pattern.folder)) return true
+    return false
+  })
 }
 
 /**

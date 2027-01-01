@@ -5,7 +5,7 @@ import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import type { CapabilityKind, ProjectCapability } from '../protocol.ts'
-import { compilePatterns, isBinaryPath, isExcluded, isSensitive, readAgentConfig, readText } from './files.ts'
+import { compilePatterns, isBinaryPath, isExcluded, isSensitive, readAgentConfig, readText, type Pattern } from './files.ts'
 import { redactCode } from './secrets.ts'
 
 export type Frontmatter = {
@@ -162,7 +162,7 @@ function ruleGlobs(fm: Frontmatter): string[] {
 }
 
 /** Path globs from a modular rule's frontmatter (`paths`, `globs`, `applyTo`). */
-export function rulePatterns(fm: Frontmatter): RegExp[] {
+export function rulePatterns(fm: Frontmatter): Pattern[] {
   const raw = ruleGlobs(fm)
   if (raw.length === 0) return []
   return compilePatterns(raw.join('\n'))
@@ -181,7 +181,7 @@ export function ruleAlwaysApplies(fm: Frontmatter): boolean {
 }
 
 /** A path-scoped modular rule (`.claude/rules/`, `.cursor/rules/`, `.github/instructions/`). */
-export type ScopedRule = { path: string; patterns: RegExp[]; content: string }
+export type ScopedRule = { path: string; patterns: Pattern[]; content: string }
 
 /** Returns scoped rules whose frontmatter globs match at least one active file path. */
 export function matchScopedRules(scoped: readonly ScopedRule[], activeFiles: readonly string[], max = 4): ScopedRule[] {
