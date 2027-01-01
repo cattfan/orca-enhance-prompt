@@ -15,10 +15,11 @@ export function globOf(pieces: readonly Piece[]): Glob {
   return { pieces, longest: pieces.reduce<string>((longest, piece) => (typeof piece === 'string' && piece.length > longest.length ? piece : longest), '') }
 }
 
-/** The same name in one form: case does not count. */
+/** The same name in one form: case does not count, nor whether an accent is a character of its own. */
 export function sameForm(name: string): string {
+  const composed = name.normalize('NFC')
   // (Letter by letter: one whose capital is two letters stays, so that `?` still stands for it.)
-  return /^[\x20-\x7e]*$/.test(name) ? name.toUpperCase() : name.replace(/./gsu, (char) => (char.toUpperCase().length === char.length ? char.toUpperCase() : char))
+  return /^[\x20-\x7e]*$/.test(composed) ? composed.toUpperCase() : composed.replace(/./gsu, (char) => (char.toUpperCase().length === char.length ? char.toUpperCase() : char))
 }
 
 /** One character that `allowed` takes. */
