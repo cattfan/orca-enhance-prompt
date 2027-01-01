@@ -660,6 +660,29 @@ test('Enter, or another text, between two parts of a long prompt: nothing more i
   await whole.worker.deactivate()
 })
 
+test('an input that empties only after the run gave up: the own text comes back with a press', async () => {
+  const keys: string[] = []
+  let busy = true
+  const slow = await setup({
+    type: (_box, more) => {
+      if (busy) keys.push(more)
+      else slow.take(more)
+      return true
+    }
+  })
+  await slow.press()
+  await until(() => slow.told().length === 1, 'told')
+  assert.match(slow.told()[0], /could not be emptied/)
+  await idle(slow)
+  busy = false
+  for (const late of keys) slow.take(late)
+  assert.equal(slow.box.text, '')
+  assert.equal(await slow.press(), 'Putting your own text back.')
+  await until(() => slow.box.text === 'login page is broken', 'back')
+  await idle(slow)
+  await slow.worker.deactivate()
+})
+
 test('a word typed right after the prompt was sent is not replaced by the old request', async () => {
   let typed = false
   const sent = await setup({
