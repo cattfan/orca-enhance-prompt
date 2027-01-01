@@ -114,6 +114,19 @@ const ago = (at: number) => {
 
 // ---------------------------------------------------------------- History
 
+/** An opened entry's enhanced prompt, in a box with a capped height: the line under it says when more is below. */
+function EntryText({ text }: { text: string }) {
+  const cut = useMoreBelow(text)
+  return (
+    <>
+      <div ref={cut.ref} className="bg-muted/50 max-h-64 overflow-y-auto rounded-md border p-2 text-[13px] break-words whitespace-pre-wrap">
+        {text}
+      </div>
+      <MoreBelow cut={cut} />
+    </>
+  )
+}
+
 export function HistorySection() {
   const all = read(history)
   const list = read(filteredHistory)
@@ -161,9 +174,7 @@ export function HistorySection() {
                 {open === entry.id ? entry.original.slice(0, 600) : entry.original.split('\n')[0].slice(0, 160)}
               </span>
             </button>
-            {open === entry.id ? (
-              <div className="bg-muted/50 max-h-64 overflow-y-auto rounded-md border p-2 text-[13px] break-words whitespace-pre-wrap">{entry.enhanced}</div>
-            ) : null}
+            {open === entry.id ? <EntryText text={entry.enhanced} /> : null}
             <div className="flex items-center justify-between gap-2">
               <span className="text-muted-foreground truncate text-xs">
                 {`${t(STYLE_LABELS[isStyle(entry.style) ? entry.style : 'balanced'])} · ${entry.model}${entry.source === 'hook' ? ` · ${t('auto')}` : ''}${entry.project && scope === 'all' ? ` · ${entry.project}` : ''} · ${ago(entry.at)}`}

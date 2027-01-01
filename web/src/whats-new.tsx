@@ -7,7 +7,7 @@ import { openIssues, openLink } from '../../src/panel/actions.ts'
 import { VERSION } from '../../src/version.ts'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Segmented } from './common'
+import { MoreBelow, Segmented, useMoreBelow } from './common'
 
 type Release = { version: string; date: string; body: string }
 
@@ -120,6 +120,7 @@ export function WhatsNew() {
   }, [open, lang, loaded?.lang])
   const releases = loaded?.releases ?? []
   const [view, setView] = useState('new')
+  const cut = useMoreBelow(view, loaded)
   // After an update (not on the first install), show what changed once.
   useEffect(() => {
     const seen = localStorage.getItem(SEEN_KEY)
@@ -148,7 +149,7 @@ export function WhatsNew() {
           ]}
           onChange={setView}
         />
-        <div className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1">
+        <div ref={cut.ref} className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1">
           {view === 'new' && latest ? (
             <ReleaseBody body={latest.body} />
           ) : (
@@ -165,6 +166,7 @@ export function WhatsNew() {
             </div>
           )}
         </div>
+        <MoreBelow cut={cut} />
         {/* Right after an update is a good moment to ask what could be better. */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
           <p className="text-muted-foreground min-w-0 flex-1 basis-48 text-xs">{t('Got an idea, or something that could work better? Send your feedback: it is how the plugin improves.')}</p>

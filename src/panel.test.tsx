@@ -642,6 +642,13 @@ test('a list the panel cuts shows that it goes on: the skills list and the resul
   const result = functionSource('enhance.tsx', 'ResultCard')
   assert.match(result, /<Textarea\s+ref=\{(\w+)\.ref\}\s+aria-label=\{t\('Enhanced prompt'\)\}/, 'the result box is not watched for what is below what it shows')
   assert.match(result, /<MoreBelow cut=\{\w+\} \/>/, 'the result box draws no cue under it')
+  // So did an opened history entry and What's new, whose boxes were cut with nothing under them.
+  const opened = functionSource('sections.tsx', 'EntryText')
+  assert.match(opened, /<div ref=\{(\w+)\.ref\} className="[^"]*max-h-64 overflow-y-auto/, 'an opened history entry is not watched for what is below what it shows')
+  assert.match(opened, /<MoreBelow cut=\{\w+\} \/>/, 'an opened history entry draws no cue under it')
+  const news = functionSource('whats-new.tsx', 'WhatsNew')
+  assert.match(news, /<div ref=\{(\w+)\.ref\} className="[^"]*overflow-y-auto/, "What's new is not watched for what is below what it shows")
+  assert.match(news, /<MoreBelow cut=\{\w+\} \/>/, "What's new draws no cue under its text")
   // A pick list has no height of its own: it gets the room Radix reports, and where even that is too
   // little, its arrows stand on a line at the cut edge.
   const content = /<SelectContent[^>]*>/.exec(functionSource('common.tsx', 'Pick'))?.[0]
