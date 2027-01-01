@@ -8,6 +8,62 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 Translations: [Tiếng Việt](docs/changelog/CHANGELOG.vi.md), [中文](docs/changelog/CHANGELOG.zh-CN.md),
 [繁體中文](docs/changelog/CHANGELOG.zh-TW.md).
 
+## [3.0.2] - 2027-01-01
+
+### Fixed
+
+- The shortcut in an agent's input keeps a command at the start (`/review`, `/my-plugin:deploy`) as you typed it, also one your project does not list. One of those with only an argument (`/model opus`) is left alone, and a notification says so.
+- Pressing Enter as soon as the enhanced prompt appears no longer types your old request back into the agent's input.
+- The shortcut works for the project of the agent you pressed it in, also when you switch to another project while it runs.
+- A long prompt you send to Codex before all of it is in the input gets nothing typed after it any more, and a notification says that the agent got only a part.
+- The shortcut gives your own text back in more cases: after a long prompt in Codex, when the agent empties its input late, and when you press it on a prompt, or half of one, that a failed change left there.
+- With **Notify when a long enhance finishes** on, a run you stopped with the shortcut is no longer announced as ready.
+- Auto-enhance with rules no longer adds its text to a prompt that is only a command, such as `/compact`.
+- A file you attach stays with the project you attached it in, and a prompt you enhance while it is still being attached waits for it instead of going without it. If you are in another project by then, nothing runs: the prompt waits in its own project, and a note says so.
+- The list of what will be sent always belongs to the project in front of you, and Enter works while that list is still being read.
+- Opening a history entry no longer keeps items you unticked, or files you attached, for the prompt before it. **Undo** brings them back.
+- **Undo** gives back your own text, and the style you had picked, even after you open several history entries in a row or go to another project and back. **Clear** and **Refine** offer it too, and an answer that came in meanwhile is offered back.
+- An item you unticked that had gone from the context list shows there again, still unticked, so you can tick it.
+- While a prompt is being written, a history entry no longer opens over it: the answer used to land under the entry.
+- With **Send right after enhancing** on, Ctrl+Enter no longer sends the same prompt again after you go to another project and back.
+- A prompt you typed before Orca could name the project is there again when you come back to it.
+- Holding Enter or Ctrl+Enter a moment too long no longer enhances or sends the prompt again and again.
+- A command typed in full is the first one offered, so Enter picks that one.
+- The panel no longer jumps back to the project you just left when you switch quickly.
+- An opened history entry and **What's new** show when there is more below.
+- In very large repositories the code search finds the files your request names, and a note says so when it had to stop early.
+- The code search finds files again when your git settings have `submodule.recurse` on.
+- At the Max level, the last lines of the agent's terminal have room of their own, also when many files match.
+- During a merge conflict, a conflicted file is listed once instead of three times.
+- In a workspace that is a folder of a larger repository, the git status lists only that folder's files, your exclude patterns apply to them, and the files you changed rank higher in the code search.
+- With very many changed files, the git status lists the first ones and says how many more there are.
+- Rules for some paths apply when their pattern has braces (`src/**/*.{ts,tsx}`) or their list is not indented.
+- A pattern with many `**/` in it, yours or a rule's, no longer freezes the plugin.
+- On Windows, hundreds of changed files that your patterns exclude no longer end the run, and the diff of the other files is kept.
+- A file you add to **Always include files**, or take off the list, counts from the next prompt on.
+- Without git, a large folder no longer hides `package.json`, the README and your source files.
+- When Codex fails, the panel shows Codex's own error instead of a piece of your prompt, and a usage limit moves on to the next model.
+- With a picture attached, Codex is no longer told to read a file named `-` as well.
+- A model's reasoning no longer ends up in the prompt when its server sends only the closing `</think>` tag at the end of a line, and a prompt that names these tags in code, in quotes or inside a sentence is no longer cut.
+- Claude Code installed through npm on Windows offers opus, sonnet, haiku and fable when its model list cannot be read.
+- Changes to two models made at the same moment are both kept.
+- When a model has an address of its own and no key, its form says which environment variable's key is sent there, and to which host.
+
+### Security
+
+- A saved API key no longer goes to another provider: when you give a model another provider or address and type no key, the saved key is removed, and the form says so before you save. If you moved a model this way in an earlier version, type the new provider's key for it once.
+- Asking a server on your own network for its models no longer sends it a key from your environment that it does not need.
+- An API address that redirects to another address gets an error that names it, and neither your prompt nor your key is sent there. Only a step from `http` to `https` on the same host is still followed.
+- Exclude patterns written as `/internal/`, `./internal/`, `internal\notes.md` or with braces (`*.{log,tmp}`) now hold the files back. Before, they matched nothing and the files could be sent.
+- A file under **Always include files** is held back by your exclude patterns however its path is written (`./docs/a.md`, `docs\a.md`).
+- Exclude patterns with accented letters match whichever way the file's name is stored.
+- Passwords in changed configuration files are masked whatever your git settings are (`diff.noprefix`, `diff.mnemonicPrefix`, colours and others).
+- When git cannot finish the list of your changed files in time, no diff is sent, since a file your patterns hold back could be in it.
+- Passwords in connection strings (`postgres://user:…@host`, `Server=…;Password=…`) are masked in source code and JSON files too. Placeholders such as `${PASSWORD}` stay readable.
+- **Delete everything** first stops a prompt that is being enhanced, in whichever project, and deletes a model that is being saved and drops a model list that is being loaded at that moment, so nothing of them comes back afterwards.
+- After **Delete everything**, what you type stays in its project instead of showing in the next one you open.
+- Turning off **Send to terminals** or **Read terminal output** while the shortcut works stops it before it changes the agent's input.
+
 ## [3.0.1] - 2027-01-01
 
 ### Changed
@@ -731,6 +787,7 @@ Translations: [Tiếng Việt](docs/changelog/CHANGELOG.vi.md), [中文](docs/ch
 - Auto-enhance hook for prompts Orca sends to agents (rules or AI), toggled from the status bar.
 - Bracketed paste for multi-line prompts.
 
+[3.0.2]: https://github.com/cattfan/orca-enhance-prompt/releases/tag/v3.0.2
 [3.0.1]: https://github.com/cattfan/orca-enhance-prompt/releases/tag/v3.0.1
 [3.0.0]: https://github.com/cattfan/orca-enhance-prompt/releases/tag/v3.0.0
 [2.9.0]: https://github.com/cattfan/orca-enhance-prompt/releases/tag/v2.9.0

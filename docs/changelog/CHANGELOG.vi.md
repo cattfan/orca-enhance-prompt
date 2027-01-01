@@ -3,6 +3,62 @@
 Bản tiếng Việt của [CHANGELOG.md](../../CHANGELOG.md), hiện trong mục **Có gì mới** của panel khi
 panel dùng tiếng Việt. Định dạng theo [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/).
 
+## [3.0.2] - 2027-01-01
+
+### Sửa lỗi
+
+- Phím tắt trong ô nhập của agent giữ nguyên lệnh đứng đầu (`/review`, `/my-plugin:deploy`) đúng như bạn gõ, kể cả lệnh dự án không liệt kê. Lệnh không được liệt kê mà chỉ kèm một tham số (`/model opus`) được để yên, và có thông báo nói rõ.
+- Nhấn Enter ngay khi prompt đã cải thiện vừa hiện ra không còn làm yêu cầu cũ bị gõ lại vào ô nhập của agent.
+- Phím tắt luôn làm việc cho dự án của agent mà bạn bấm phím trong đó, kể cả khi bạn chuyển sang dự án khác trong lúc nó chạy.
+- Khi bạn gửi một prompt dài cho Codex lúc nó chưa vào hết ô nhập, không còn chữ nào bị gõ thêm phía sau, và có thông báo rằng agent mới nhận một phần.
+- Phím tắt trả lại chữ của bạn trong nhiều trường hợp hơn: sau một prompt dài trong Codex, khi agent xoá ô nhập chậm, và khi bạn bấm nó trên một prompt, hay nửa prompt, còn sót lại sau lần đổi bị lỗi.
+- Khi bật **Báo khi một lần cải thiện lâu chạy xong**, lượt chạy bạn đã dừng bằng phím tắt không còn được báo là đã xong.
+- Tự cải thiện bằng quy tắc không còn thêm chữ vào một prompt chỉ là lệnh, như `/compact`.
+- File bạn đính kèm ở lại đúng dự án bạn đính kèm, và prompt được cải thiện khi file còn đang tải lên sẽ chờ file xong rồi mới chạy, thay vì chạy mà thiếu file. Nếu lúc đó bạn đang ở dự án khác thì không có gì chạy: prompt chờ ở dự án của nó, và có ghi chú nói rõ.
+- Danh sách những gì sẽ gửi luôn là của dự án trước mặt bạn, và Enter dùng được cả khi danh sách đó còn đang được đọc.
+- Mở một mục lịch sử không còn giữ lại các mục bạn đã bỏ chọn, hay file bạn đã đính kèm, cho prompt trước đó. **Hoàn tác** đưa chúng trở lại.
+- **Hoàn tác** trả lại đúng chữ của bạn và kiểu bạn đã chọn, kể cả sau khi mở liên tiếp nhiều mục lịch sử hoặc sang dự án khác rồi quay lại. **Xoá** cùng **Tinh chỉnh tiếp** cũng có nút này, và câu trả lời đến trong lúc đó cũng lấy lại được.
+- Mục bạn đã bỏ chọn mà biến mất khỏi danh sách ngữ cảnh nay hiện lại, vẫn ở trạng thái bỏ chọn, để bạn chọn lại được.
+- Khi một prompt đang được viết, mục lịch sử không còn mở đè lên nó: trước đây câu trả lời rơi vào dưới mục đó.
+- Khi bật **Cải thiện xong gửi luôn**, Ctrl+Enter không còn gửi lại cùng một prompt sau khi bạn sang dự án khác rồi quay lại.
+- Prompt bạn gõ trước khi Orca xác định được tên dự án vẫn còn đó khi bạn quay lại.
+- Giữ Enter hoặc Ctrl+Enter hơi lâu không còn làm prompt bị cải thiện hay gửi đi nhiều lần.
+- Lệnh gõ đủ tên được xếp đầu danh sách gợi ý, nên Enter chọn đúng lệnh đó.
+- Panel không còn nhảy về dự án bạn vừa rời khi bạn chuyển nhanh.
+- Mục lịch sử đang mở và **Có gì mới** cho biết khi bên dưới còn nội dung.
+- Trong repository rất lớn, việc tìm trong code thấy được các file mà yêu cầu của bạn nhắc tới, và có ghi chú khi phải dừng sớm.
+- Việc tìm trong code lại thấy được file khi cài đặt git của bạn bật `submodule.recurse`.
+- Ở mức Tối đa, những dòng cuối trong terminal của agent có chỗ riêng, kể cả khi nhiều file khớp.
+- Khi đang xung đột merge, file bị xung đột chỉ được liệt kê một lần thay vì ba.
+- Trong workspace là một thư mục của repository lớn hơn, git status chỉ liệt kê file của thư mục đó, mẫu loại trừ của bạn áp dụng cho chúng, và file bạn đã đổi được xếp cao hơn khi tìm trong code.
+- Khi có rất nhiều file thay đổi, git status liệt kê những file đầu và cho biết còn bao nhiêu file nữa.
+- Quy tắc cho một số đường dẫn có hiệu lực khi mẫu của nó có ngoặc nhọn (`src/**/*.{ts,tsx}`) hoặc danh sách của nó không thụt lề.
+- Mẫu có nhiều `**/`, của bạn hay của một quy tắc, không còn làm plugin bị treo.
+- Trên Windows, hàng trăm file thay đổi thuộc mẫu loại trừ của bạn không còn làm lượt chạy dừng lại, và phần diff của các file khác vẫn được giữ.
+- File bạn thêm vào **Always include files**, hoặc bỏ khỏi danh sách đó, có hiệu lực ngay từ prompt kế tiếp.
+- Khi không dùng git, một thư mục lớn không còn che mất `package.json`, README và các file mã nguồn.
+- Khi Codex lỗi, panel hiện đúng lỗi của Codex thay vì một đoạn prompt của bạn, và khi hết hạn mức thì chuyển sang model kế tiếp.
+- Khi có ảnh đính kèm, Codex không còn bị yêu cầu đọc thêm một file tên `-`.
+- Phần suy luận của model không còn lọt vào prompt khi máy chủ chỉ gửi thẻ đóng `</think>` ở cuối dòng, và một prompt nhắc tới các thẻ này trong code, trong ngoặc kép hay giữa câu không còn bị cắt.
+- Claude Code cài qua npm trên Windows có sẵn opus, sonnet, haiku và fable khi không đọc được danh sách model.
+- Thay đổi ở hai model thực hiện cùng lúc đều được giữ lại.
+- Khi một model có địa chỉ riêng mà không có key, form của nó cho biết key từ biến môi trường nào được gửi tới đó, và tới máy chủ nào.
+
+### Bảo mật
+
+- API key đã lưu không còn bị gửi tới nhà cung cấp khác: khi bạn đổi nhà cung cấp hoặc địa chỉ của một model mà không nhập key, key đã lưu bị xoá, và form báo trước khi bạn lưu. Nếu bạn từng đổi một model như vậy ở phiên bản trước, hãy nhập lại key của nhà cung cấp mới một lần.
+- Khi hỏi danh sách model của một máy chủ trong mạng của bạn, plugin không còn gửi cho nó key từ biến môi trường mà nó không cần.
+- Địa chỉ API chuyển hướng sang địa chỉ khác sẽ báo lỗi và nêu địa chỉ đó; prompt và key của bạn không được gửi tới đó. Chỉ bước chuyển từ `http` sang `https` trên cùng máy chủ vẫn được theo.
+- Mẫu loại trừ viết là `/internal/`, `./internal/`, `internal\notes.md` hoặc có ngoặc nhọn (`*.{log,tmp}`) nay chặn được các file đó, không đọc và không gửi đi. Trước đây chúng không khớp gì và file có thể bị gửi đi.
+- File trong **Always include files** bị mẫu loại trừ của bạn chặn lại dù đường dẫn được viết kiểu nào (`./docs/a.md`, `docs\a.md`).
+- Mẫu loại trừ có chữ có dấu khớp dù tên file được lưu theo cách nào.
+- Mật khẩu trong các file cấu hình đã thay đổi được che dù cài đặt git của bạn thế nào (`diff.noprefix`, `diff.mnemonicPrefix`, màu sắc và các cài đặt khác).
+- Khi git không kịp liệt kê hết các file thay đổi, không có diff nào được gửi, vì trong đó có thể có file mà mẫu loại trừ của bạn chặn.
+- Mật khẩu trong chuỗi kết nối (`postgres://user:…@host`, `Server=…;Password=…`) được che cả trong mã nguồn và file JSON. Chỗ điền sẵn như `${PASSWORD}` vẫn đọc được.
+- **Xoá toàn bộ** trước hết dừng prompt đang được cải thiện, ở bất kỳ dự án nào, xoá cả model đang được lưu và bỏ danh sách model đang được tải đúng lúc đó, nên không có gì của chúng quay lại sau đó.
+- Sau khi **Xoá toàn bộ**, chữ bạn gõ ở lại dự án của nó thay vì hiện ra ở dự án bạn mở tiếp theo.
+- Tắt **Gửi vào terminal** hoặc **Đọc output terminal** khi phím tắt đang chạy sẽ dừng nó trước khi nó đổi ô nhập của agent.
+
 ## [3.0.1] - 2027-01-01
 
 ### Thay đổi
