@@ -97,6 +97,15 @@ export async function gitLog(root: string, count: number, signal?: AbortSignal):
   return git(root, ['log', `-n${count}`, '--no-merges', '--pretty=format:%h %s (%cr)'], { signal })
 }
 
+/**
+ * How every diff is asked for. The person's own git settings must not change what is read below: the
+ * name in `diff --git a/… b/…` decides how a file is masked (`redactDiff`), so its prefixes are
+ * given here, and no colour stands in front of it; no program of theirs writes the lines
+ * (`textconv` may show what a file keeps encrypted); a submodule is one line, not its files; and
+ * renames are looked for up to git's usual limit, or the new name of a secret file is a new file.
+ */
+const DIFF = ['diff', 'HEAD', '-M', '-l1000', '--no-color', '--no-ext-diff', '--no-textconv', '--submodule=short', '--src-prefix=a/', '--dst-prefix=b/']
+
 /** Most files a diff may leave out by name; past this the diff is skipped rather than risk a leak. */
 const MAX_DIFF_EXCLUSIONS = 300
 
@@ -132,7 +141,7 @@ export async function gitDiff(
   // Every changed path is asked for, the secret ones too: were those left out here by pathspec,
   // git would report the new name of a renamed secret file as a new file, and its content would
   // be shown. `isSensitive` decides below, on both sides of a rename.
-  const names = await git(root, ['diff', 'HEAD', '--name-status', '-z', '-M', '--', '.'], { signal })
+  const names = await git(root, [...DIFF, '--name-status', '-z', '--', '.'], { signal })
   if (names === null) return null
   const refused = new Set<string>()
   for (const paths of parseNameStatus(names)) {
@@ -142,11 +151,11 @@ export async function gitDiff(
   }
   if (refused.size > MAX_DIFF_EXCLUSIONS) return null
   const pathspecs = [...SAFE_PATHSPECS, ...[...refused].map((path) => `:(exclude,literal)${path}`)]
-  const stat = await git(root, ['diff', 'HEAD', '-M', '--stat=100', '--', ...pathspecs], { signal })
+  const stat = await git(root, [...DIFF, '--stat=100', '--', ...pathspecs], { signal })
   if (stat === null || !stat.trim()) {
     return null
   }
-  const diff = (await git(root, ['diff', 'HEAD', '-M', '-U2', '--no-ext-diff', '--', ...pathspecs], { maxBytes: 4_000_000, signal })) ?? ''
+  const diff = (await git(root, [...DIFF, '-U2', '--', ...pathspecs], { maxBytes: 4_000_000, signal })) ?? ''
   // A key pasted into a source file is in the diff too: masked where it is certainly one.
   return { stat: stat.trim(), diff: diff.length > maxChars ? `${maskedStart(diff, maxChars)}\n…(diff truncated)` : redactDiff(diff) }
 }
@@ -159,7 +168,7 @@ export async function gitDiff(
 export function redactDiff(diff: string): string {
   return diff
     .split(/^(?=diff --git )/m)
-    .map((part) => redactFile((/^diff --git .* b\/(.*)$/m.exec(part)?.[1] ?? '').replace(/"$/, ''), part))
+    .map((part) => redactFile((/^diff --git .* "?b\/(.*)$/m.exec(part)?.[1] ?? '').replace(/"$/, ''), part))
     .join('')
 }
 

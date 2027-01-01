@@ -161,6 +161,9 @@ The test suite usually finishes in seconds, but some tests start real processes 
   credential stands without quotes. Mask before cutting (a file's lines to width, a long
   diff to length: `maskedStart`), or a key the cut splits is shown in part. `redactSecrets` on code turns
   `const token = getToken()` into `token = [redacted]`; do not use it there.
+  A part of a diff is masked by the name in its `diff --git a/… b/…` line, so every diff is asked for
+  with `DIFF` (`src/context/git.ts`), which overrides what the person's own git settings would change:
+  the prefixes, the colours, `textconv`, the files of a submodule, the rename limit.
 - **A CLI model runs in an empty temporary folder** and knows that folder (its path, "not a git
   repository", the platform): `runCli` ends the instructions with `NOT_THE_PROJECT` (`src/cli.ts`),
   so none of it is taken for the person's project and written into a prompt.
