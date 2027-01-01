@@ -67,9 +67,22 @@ const CODE_URL_PARAMETER = /(:\/\/[^\s"'`]{0,500}?[?&;](?:password|pwd)=)([^\s"'
 const CODE_PAIRS = /(?<=(["'`]))[A-Za-z][\w .-]{0,40}=(?:(?!\1)[^\\\n]|\\.)*/g
 /** The password in such a row: of pairs joined by `;` (ADO.NET, ODBC, Azure), and by blanks (libpq). Either may have quotes of its own. */
 const PAIR_PASSWORD = /((?:^|;)\s*(?:password|pwd|accountkey|sharedaccesskey)\s*=\s*)(\\?["'](?:[^"'\\]|\\(?!["']))+\\?["']|[^;]+)/gi
-const WORD_PASSWORD = /((?:^|\s)(?:password|pwd)=)('[^']+'|\S+)/gi
-/** What stands where a value is put in later: `${PASSWORD}`, `{password}`, `#{password}`, `$password`, `<password>`, `%s`, `%(password)s`, `%PASSWORD%`. */
-const PLACEHOLDER = /^(?:[$#]?\{.*\}|\$[A-Za-z_]+|<.*>|%(?:\(\w+\))?[a-z]|%\w+%)$/
+const WORD_PASSWORD = /((?:^|\s)(?:password|pwd)=)('[^']+'|[$#]?\{[^{}]*\}\S*|\S+)/gi
+/**
+ * What stands where a value is put in later: `${PASSWORD}`, `{password}`, `#{password}`, `$password`,
+ * `$DB_PASSWORD_2`, `$config[password]`, `$this->password`, `\(password)`, `<password>`, `%s`, `%[1]s`,
+ * `%(password)s`, `%PASSWORD%`, and `?` and `$1` of SQL. It may stand in quotes or in a call
+ * (`crypt($1,`), and what SQL goes on with (a cast, a comma, a bracket) may follow it. A quote alone
+ * is where the text ends and the program adds the value. Digits elsewhere in a `$name` make it a
+ * password (`$ecret123`).
+ */
+const PLACEHOLDER =
+  /^(?:\w+\()*\\?["']?(?:[$#]?\{.*\}|\$(?:[A-Za-z_]+(?:_\d+)?|[A-Z][A-Z\d]*(?:_[A-Z\d]+)+|\d+|\w+(?:\[[^\]]*\]|->\w+)+)|\\\(.+\)|<.*>|%(?:\(\w+\)|\[\d+\])?[a-z]|%\w+%|\?)\\?["']?(?:::\w+)?[),]*$|^\\?["']$/
+/** A parameter SQL calls by its name, `:password` or `@password`. A password can look like that, so it counts only in a row that is SQL or gives another name such a value. */
+const NAMED_PARAMETER = /^(?:\w+\()*[@:][A-Za-z_]+\d*(?:::\w+)?[),]*$/
+const SQL_ROW = /\b(?:set|where)\s|=\s*[@:]\w.*=\s*[@:]\w/i
+/** After `http://localhost:`, a port and a query, not a password: an `@` further on is the query's (`3000?email=me@…`). */
+const PORT_AND_QUERY = /^https?:\/\/[^:]*:(?:\d{1,5}|\$?\{[^{}]*\})\?[\w.%[\]-]+=/i
 /** The key of an Azure storage connection string. */
 const ACCOUNT_KEY = /\b(AccountKey[ \t]*=[ \t]*)([^\s"',;]{6,})/gi
 /**
@@ -150,9 +163,14 @@ function continuesName(text: string, offset: number): boolean {
 function maskConnections(text: string): string {
   const mask = (match: string, lead: string, value: string) => (PLACEHOLDER.test(value) ? match : `${lead}[redacted]`)
   return text
-    .replace(CODE_URL_PASSWORD, mask)
+    .replace(CODE_URL_PASSWORD, (match, lead: string, value: string) => (PORT_AND_QUERY.test(match) ? match : mask(match, lead, value)))
     .replace(CODE_URL_PARAMETER, mask)
-    .replace(CODE_PAIRS, (row) => (row.includes(';') ? row.replace(PAIR_PASSWORD, mask) : / \w+=/.test(row) ? row.replace(WORD_PASSWORD, mask) : row))
+    .replace(CODE_PAIRS, (row) => {
+      const pairs = row.includes(';') ? PAIR_PASSWORD : / \w+=/.test(row) ? WORD_PASSWORD : null
+      if (!pairs) return row
+      const sql = SQL_ROW.test(row)
+      return row.replace(pairs, (match, lead: string, value: string) => (sql && NAMED_PARAMETER.test(value) ? match : mask(match, lead, value)))
+    })
 }
 
 /** An address with a scheme and no sign-in part (`https://auth.example.com/oauth2/token`): an endpoint, not a secret. */

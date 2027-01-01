@@ -224,9 +224,40 @@ test('in source code and JSON the password of a connection string is masked, and
     'String url = "jdbc:postgresql://db/shop?user=" + user + "&password=" + password;',
     'body: "password=" + encodeURIComponent(password), type: "password=text"',
     'this.user=user;this.password=readPassword();',
-    'var a="b";password=readPassword();user="c";'
+    'var a="b";password=readPassword();user="c";',
+    // The parameters of SQL, whatever stands behind them, and a function around one.
+    'await db.query("UPDATE users SET password=$1 WHERE id=$2", [hash, id])',
+    'db.Exec("UPDATE users SET name=$1, password=$2, seen=now() WHERE id=$3", name, hash, id)',
+    'cur.execute("UPDATE users SET password=? WHERE id=?", (hash, id))',
+    'c.prepareStatement("UPDATE users SET seen=1 WHERE (email=? AND password=?)")',
+    'cmd.CommandText = "UPDATE Users SET Name=@name, Password=@password WHERE Id=@id";',
+    '$q = "SELECT id FROM users WHERE email=:email AND password=:password";',
+    'users.where("email=:email AND password=:password")',
+    'db.query("UPDATE users SET password=crypt($1, gen_salt(\'bf\')) WHERE id=$2")',
+    'cur.execute("UPDATE users SET password=%s, seen=now() WHERE id=%s", (hash, id))',
+    '$q = "UPDATE users SET password=\'$hash\' WHERE id=\'$id\'";',
+    'sql = "UPDATE users SET id=1, password=\'" + hash + "\'"',
+    'const q = `UPDATE users SET password=${hash}, name=${name} WHERE id=${id}`',
+    'const text = `host=${host} password=${user.password || config.password} port=5432`',
+    // A value put in by its place, by Swift, by PHP, and a name with a number in it.
+    'url := fmt.Sprintf("postgres://%[1]s:%[2]s@%[3]s/shop", user, password, host)',
+    'let url = "postgres://app:\\(password)@db/shop"',
+    '$dsn = "host=$host;password=$config[password]";',
+    '$dsn = "host=$host dbname=shop password=$this->password";',
+    'psql postgres://app:$DB_PASSWORD_2@db/shop',
+    // A port, and an @ further on.
+    'fetch("http://localhost:3000?email=me@example.com")'
   ]
   for (const line of kept) assert.equal(redactCode(line), line)
+  // A password that only begins like one of these is a password.
+  for (const secret of ['$ecret123', '@dm1n2026', ':hunter2', '?what4', '%Summer26', '$1x9Kq', '3000?x@y', '\\(x7Kq', 'SHA1(abc)']) {
+    assert.ok(!redactCode(`"host=db user=app password=${secret} dbname=shop"`).includes(secret), secret)
+    assert.ok(!redactCode(`"Server=db;User Id=app;Password=${secret};"`).includes(secret), secret)
+    assert.ok(!redactCode(`"postgres://app:${secret}@db/shop"`).includes(secret), secret)
+  }
+  // So is a text given to the column, and one that looks like a parameter where there is no SQL.
+  assert.equal(redactCode(`"UPDATE users SET password='${value}' WHERE id=1"`), '"UPDATE users SET password=[redacted] WHERE id=1"')
+  assert.equal(redactCode('"Server=db;User Id=app;Password=@Summer;"'), '"Server=db;User Id=app;Password=[redacted];"')
   // One long line with nothing to find is read once, not again from each of its quotes.
   const started = Date.now()
   redactCode('"a=b;c",http://x/?a&'.repeat(10_000))
