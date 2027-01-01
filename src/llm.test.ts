@@ -223,7 +223,10 @@ test('a redirect within the same address is followed with the request as it was,
     assert.deepEqual([second.request, second.key, second.body], ['POST /v2/chat/completions', 'Bearer crafted-key', first.body])
     assert.ok(second.body.includes('crafted prompt'))
     assert.deepEqual((await apiCatalog('openai', servers.moved, 'crafted-key')).models.map((model) => model.id), ['m'])
-    await assert.rejects(complete({ ...config, baseUrl: `${servers.moved}/loop` }, 's', 'u'), /308/)
+    // A loop is an address that cannot be reached: the next model is tried.
+    const loop = await complete({ ...config, baseUrl: `${servers.moved}/loop` }, 's', 'u').catch((caught: unknown) => caught)
+    assert.ok(loop instanceof LlmError)
+    assert.deepEqual([loop.code, loop.text?.code, isTransient(loop)], ['unavailable', 'error.unreachable', true])
   } finally {
     await servers.close()
   }
