@@ -116,6 +116,8 @@ The test suite usually finishes in seconds, but some tests start real processes 
   A box that is empty after the new text was typed is most likely a prompt that was sent, not a failed
   change. Once a look has shown the text in it, it was sent: no error. Before that only an agent that
   began to work since (`working`) tells so; with no such sign the person is told (`draft.not_seen`).
+  No answer about the box, or a question over it, does not say that it is empty: unless the agent began
+  to work, that is a failed change (`draft.not_filled`), and the next part of a long prompt is not typed.
   Either way nothing is typed into that empty box, or the old request would stand before their next
   message; without the sign their text stays `owed`. Only a terminal that took nothing of the new text
   gets the old one back by itself.
