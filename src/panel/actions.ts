@@ -32,7 +32,7 @@ function wentTo(terminalId: string | null): boolean {
 }
 /** The project of the run in flight; filled in if the panel learns its key only after the run started. */
 let runOrigin: Home | null = null
-/** The projects something was asked for in and is not answered yet: a run, a read of the context list, attached files. */
+/** The projects something was asked for in and is not answered yet (a run, a read of the context list, attached files), or has an Undo in. */
 const homes = new Set<Home>()
 /** Projects Orca has removed: an answer for one of them is dropped, never shown elsewhere. */
 const removedWorkspaces = new Set<string>()
@@ -161,7 +161,7 @@ function switchWorkspace(key: string, name: string | null, terminalIds: string[]
   // Which request the result on screen was made from is known for the composer that was just
   // put away, not for this one: Ctrl+Enter enhances here until a run says otherwise.
   set(resultFor, null)
-  forgetUndo()
+  opened = null
   put(workspaceKey, key)
   set(workspaceName, name)
   set(composerTerminals, terminalIds)
@@ -1042,11 +1042,12 @@ export async function exportHistory(): Promise<void> {
 type Back = Partial<Slot> & { style?: string | null }
 /**
  * What a notice's Undo puts back, by the id its button carries: what the composer held before a
- * history entry was opened in it, or before its result was cleared or moved up. Of this project's
- * composer only: a composer never moves to another project (switchWorkspace forgets them). `left`:
- * what stood there once `back` was taken out; anything else there came since (restoreComposer).
+ * history entry was opened in it, or before its result was cleared or moved up. It is for the
+ * composer of its project (`home`) only: the notice stays on screen when another one comes into
+ * focus. `left`: what stood there once `back` was taken out; anything else there came since
+ * (restoreComposer).
  */
-type Undo = { id: string; back: Back; left: { draft?: string; result: string }; resultFor: string | null }
+type Undo = { id: string; home: Home; back: Back; left: { draft?: string; result: string }; resultFor: string | null }
 const MAX_UNDOS = 5
 let undos: Undo[] = []
 /** The history entry in the composer as it was opened, and the Undo that holds the person's own text from before it (null: there was none). */
@@ -1054,21 +1055,30 @@ let opened: { draft: string; result: string; undo: string | null } | null = null
 
 function keepForUndo(back: Back, left: Undo['left']): string {
   const id = newId('undo')
-  undos = [...undos, { id, back, left, resultFor: read(resultFor) }].slice(-MAX_UNDOS)
+  setUndos([...undos, { id, home: homeHere(), back, left, resultFor: read(resultFor) }].slice(-MAX_UNDOS))
   return id
+}
+
+function setUndos(next: Undo[]): void {
+  for (const { home } of undos) if (!next.some((entry) => entry.home === home)) homes.delete(home)
+  undos = next
 }
 
 const undoButton = (id: string) => ({ label: t('Undo'), run: { kind: 'composer.restore' as const, id } })
 
 function forgetUndo(): void {
-  undos = []
+  setUndos([])
   opened = null
 }
 
 function restoreComposer(id: string): void {
   const kept = undos.find((entry) => entry.id === id)
   if (!kept) return
-  undos = undos.filter((entry) => entry !== kept)
+  if (!isHere(kept.home)) {
+    set(notice, { tone: 'warning', text: t('That text belongs to {name}: go back to that project, then press Undo.', { name: kept.home.name ?? '?' }), action: undoButton(id) })
+    return
+  }
+  setUndos(undos.filter((entry) => entry !== kept))
   if (opened?.undo === id) opened = null
   const { back, left } = kept
   // An answer, the person's own words or a file that came since is perhaps nowhere else: it gets an Undo of its own.
@@ -1130,7 +1140,7 @@ export function reuse(entry: HistoryEntry): void {
   const untouched = opened !== null && had.draft === opened.draft && had.result === opened.result && !attached
   const left = { draft: entry.original, result: entry.enhanced }
   const undo = untouched ? opened!.undo : replaced ? keepForUndo({ ...had, style: read(style) }, left) : null
-  undos = undos.map((kept) => (kept.id === undo ? { ...kept, left } : kept))
+  setUndos(undos.map((kept) => (kept.id === undo ? { ...kept, left } : kept)))
   if (undo !== null && coming.length > 0) set(uploads, read(uploads).map((upload) => (coming.includes(upload) ? { ...upload, undo } : upload)))
   opened = { ...left, undo }
   put(draft, entry.original)
