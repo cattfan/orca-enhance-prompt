@@ -709,6 +709,51 @@ test('a word typed right after the prompt was sent is not replaced by the old re
   await sent.worker.deactivate()
 })
 
+test('a prompt, or the half of one, that stands in the input after the run gave up: a press brings the own text back instead of enhancing it', async () => {
+  const late: string[] = []
+  const slow = await setup({
+    type: (_box, keys) => {
+      if (keys.includes('Steps:')) late.push(keys)
+      else slow.take(keys)
+      return true
+    }
+  })
+  await slow.press()
+  await until(() => slow.told().length === 1, 'told')
+  await idle(slow)
+  for (const keys of late) slow.take(keys)
+  assert.equal(slow.box.text, ENHANCED)
+  assert.equal(await slow.press(), 'Putting your own text back.')
+  await until(() => slow.box.text === 'login page is broken', 'back')
+  await idle(slow)
+  // That is their text again, and the next press enhances it.
+  assert.match(await slow.press(), /^Enhancing/)
+  await idle(slow)
+  await slow.worker.deactivate()
+
+  let blind = true
+  const half = await inParts((at, written) => !(blind && at === 'look' && written === 2))
+  await half.press()
+  await until(() => half.told().length === 1, 'told')
+  await idle(half)
+  blind = false
+  assert.ok(half.box.text.startsWith('- step 0:') && !half.box.text.includes('- step 59:'))
+  assert.equal(await half.press(), 'Putting your own text back.')
+  await until(() => half.box.text === 'login page is broken', 'back')
+  await idle(half)
+  await half.worker.deactivate()
+
+  // Nothing was typed into an input that could not be emptied: a text of signs alone is not taken for it.
+  const stuck = await setup({ type: () => true })
+  await stuck.press()
+  await until(() => stuck.told().length === 1, 'told')
+  await idle(stuck)
+  stuck.box.text = '???'
+  assert.match(await stuck.press(), /^Enhancing/)
+  await idle(stuck)
+  await stuck.worker.deactivate()
+})
+
 test('a terminal that stops taking keys halfway: the own text is put back, or comes back with a press', async () => {
   const LONG = Array.from({ length: 160 }, (_, index) => `- step ${index}: check the width of the form`).join('\n')
   // The second of two writes is refused, or throws: a half of the prompt stands there.
