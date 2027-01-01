@@ -7,49 +7,56 @@
 // macOS. Not read: `.git/info/exclude`, the person's global ignore file and a .gitignore above the
 // project's folder (docs/privacy.md says so).
 
-type IgnoreRule = { negated: boolean; folderOnly: boolean; match: RegExp }
+import { across, character, ends, folders, globOf, inName, sameForm, type Glob, type Piece } from './glob.ts'
+
+type IgnoreRule = Glob & { negated: boolean; folderOnly: boolean }
 /** The lines of one .gitignore; `base` is its folder from the project's root: `''` or `'packages/app/'`. */
 export type IgnoreFile = { base: string; rules: IgnoreRule[] }
 
-const literal = (char: string) => char.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-
-/** A pattern as the source of a regular expression; null when it cannot be read. */
-function globSource(glob: string): string | null {
-  let out = ''
+/** A pattern piece by piece; null when it cannot be read. */
+function globPieces(glob: string): Piece[] | null {
+  const out: Piece[] = []
+  let literal = ''
+  const wildcard = (...piece: Piece[]) => {
+    if (literal) out.push(sameForm(literal))
+    literal = ''
+    out.push(...piece)
+  }
   for (let at = 0; at < glob.length; at++) {
     const char = glob[at]
     if (char === '\\') {
       // The next character stands for itself; a pattern that ends in a backslash says nothing.
       if (++at >= glob.length) return null
-      out += literal(glob[at])
+      literal += glob[at]
     } else if (char === '*') {
       const from = at
       while (glob[at + 1] === '*') at++
       const alone = at > from && (from === 0 || glob[from - 1] === '/') && (at + 1 === glob.length || glob[at + 1] === '/')
       if (!alone) {
-        out += '[^/]*'
+        wildcard(inName)
       } else if (at + 1 === glob.length) {
         // `a/**`: everything inside.
-        out += '.*'
+        wildcard(across)
       } else {
         // `**/` and `/**/`: any folders, or none.
-        out += '(?:.*/)?'
+        wildcard(folders)
         at++
       }
     } else if (char === '?') {
-      out += '[^/]'
+      wildcard(character(/[^/]/))
     } else if (char === '[') {
       const negated = glob[at + 1] === '!' || glob[at + 1] === '^'
       const first = at + (negated ? 2 : 1)
       // A `]` right after the opening is one of the characters.
       const end = glob.indexOf(']', first + 1)
       if (end < 0 || glob.slice(first, end).includes('[:')) return null
-      out += `(?!/)[${negated ? '^' : ''}${glob.slice(first, end).replace(/[\\\]^]/g, '\\$&')}]`
+      wildcard(character(new RegExp(`(?!/)[${negated ? '^' : ''}${glob.slice(first, end).replace(/[\\\]^]/g, '\\$&')}]`, 'i')))
       at = end
     } else {
-      out += literal(char)
+      literal += char
     }
   }
+  wildcard()
   return out
 }
 
@@ -67,10 +74,9 @@ export function parseIgnore(text: string, base = ''): IgnoreFile {
     // With a slash at its start or inside, the pattern is a path from the folder of its file;
     // without one, a name at any depth below it.
     const anchored = line.includes('/')
-    const source = globSource(line.replace(/^\//, ''))
-    if (!source) continue
     try {
-      rules.push({ negated, folderOnly, match: new RegExp(`^${anchored ? '' : '(?:.*/)?'}${source}$`, 'i') })
+      const pieces = globPieces(line.replace(/^\//, ''))
+      if (pieces?.length) rules.push({ ...globOf(anchored ? pieces : [folders, ...pieces]), negated, folderOnly })
     } catch {
       // not a pattern this reader knows: skipped
     }
@@ -87,9 +93,9 @@ export function ignoresEntry(files: readonly IgnoreFile[], path: string, folder:
   for (let f = files.length - 1; f >= 0; f--) {
     const { base, rules } = files[f]
     if (!path.startsWith(base)) continue
-    const inside = path.slice(base.length)
+    const inside = sameForm(path.slice(base.length))
     for (let r = rules.length - 1; r >= 0; r--) {
-      if ((folder || !rules[r].folderOnly) && rules[r].match.test(inside)) return !rules[r].negated
+      if ((folder || !rules[r].folderOnly) && ends(inside, rules[r]).has(inside.length)) return !rules[r].negated
     }
   }
   return false

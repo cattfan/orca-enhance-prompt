@@ -151,7 +151,9 @@ The test suite usually finishes in seconds, but some tests start real processes 
   configuration and `CLAUDE.local.md`, a person's own notes, as well (`isAgentConfig`,
   `isPersonalNotes`). A new read of a project file goes through it. The list of a project's files
   comes from git, or from `walkFiles`, which keeps out what the project's `.gitignore` files name
-  (`src/context/gitignore.ts`); a new way of listing files does the same.
+  (`src/context/gitignore.ts`); a new way of listing files does the same. A pattern, the person's or
+  the project's, is matched by `src/context/glob.ts`, never by a regular expression made from it: with
+  many wildcards in it that runs for minutes, and a project's own file can hold one.
 - **All words of a request are searched with one `git grep`** (`gitSearch` in `src/context/git.ts`),
   its lines counted per word as they come. One process for each word, side by side, ran out of time in
   a repository of 30,000 files, and what it had found by then was taken for all there is. A search that
