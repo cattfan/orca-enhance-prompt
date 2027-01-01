@@ -16,7 +16,7 @@ export type Target = { terminalId: string; label: string; agent: string | null; 
 /** What a notice's button does, as plain data: actions.ts runs it (`runNoticeAction`), the web UI only draws the button. */
 export type NoticeAction =
   | { kind: 'history.restore'; id: string }
-  | { kind: 'composer.restore' }
+  | { kind: 'composer.restore'; id: string }
   | { kind: 'send.anyway'; terminalId: string; text: string }
   | { kind: 'send.again'; terminalId: string; text: string }
 export type Notice = { tone: 'success' | 'danger' | 'warning' | 'neutral'; text: string; action?: { label: string; run: NoticeAction } } | null
@@ -182,11 +182,15 @@ export const files = atom<AttachedFile[]>([])
  * switchWorkspace), so what comes later, a run's answer or an attached file, still finds its project.
  */
 export type Home = { key: string | null; name: string | null }
-/** Files on their way to the worker, shown with a spinner in the project they were attached in. */
-export type Upload = { id: string; name: string; home: Home }
+/**
+ * Files on their way to the worker, shown with a spinner in the project they were attached in.
+ * `undo`: the prompt they were attached to was put away for a history entry (actions.ts: reuse), and
+ * they come back with it.
+ */
+export type Upload = { id: string; name: string; home: Home; undo?: string }
 export const uploads = atom<Upload[]>([])
 /** The files still on their way to the composer of the project with this key. */
-export const uploadsTo = (key: string | null): Upload[] => read(uploads).filter((entry) => entry.home.key === key)
+export const uploadsTo = (key: string | null): Upload[] => read(uploads).filter((entry) => entry.undo === undefined && entry.home.key === key)
 /** The project of a run that was asked for while a file of its prompt was on its way: it starts once the file is there. Null: none waits. */
 export const runWaits = atom<Home | null>(null)
 

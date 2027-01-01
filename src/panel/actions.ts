@@ -153,7 +153,7 @@ function switchWorkspace(key: string, name: string | null, terminalIds: string[]
   // Which request the result on screen was made from is known for the composer that was just
   // put away, not for this one: Ctrl+Enter enhances here until a run says otherwise.
   set(resultFor, null)
-  beforeReuse = null
+  forgetUndo()
   put(workspaceKey, key)
   set(workspaceName, name)
   set(composerTerminals, terminalIds)
@@ -481,9 +481,10 @@ export async function attach(list: readonly { name: string; upload: () => Promis
   set(uploads, [...read(uploads), ...coming.map(({ id, name }) => ({ id, name, home }))])
   for (const { id, name, upload } of coming) {
     const file = await upload().catch((error: unknown) => ({ error }))
-    if (!('error' in file)) keepFile(home, file)
+    const undo = read(uploads).find((entry) => entry.id === id)?.undo
+    if (!('error' in file)) keepFile(home, undo, file)
     set(uploads, read(uploads).filter((entry) => entry.id !== id))
-    const run = waitingRun?.home.key === home.key ? waitingRun : null
+    const run = undo === undefined && waitingRun?.home.key === home.key ? waitingRun : null
     if ('error' in file) {
       const why = message(file.error)
       set(notice, { tone: 'danger', text: run ? t('Not enhanced: {name} could not be attached. {error}', { name, error: why }) : why })
@@ -494,8 +495,11 @@ export async function attach(list: readonly { name: string; upload: () => Promis
 }
 
 /** An attached file is there: it joins the prompt it was attached to, wherever that is now. */
-function keepFile(home: Home, file: AttachedFile): void {
-  if (isHere(home)) put(files, [...read(files), file])
+function keepFile(home: Home, undo: string | undefined, file: AttachedFile): void {
+  if (undo !== undefined) {
+    const kept = undos.find((entry) => entry.id === undo)
+    if (kept) kept.back = { ...kept.back, files: [...(kept.back.files ?? []), file] }
+  } else if (isHere(home)) put(files, [...read(files), file])
   else if (home.key !== null && !removedWorkspaces.has(home.key)) {
     const slot = read(parked)[home.key] ?? snapshotFor(home.name)
     park(home.key, { ...slot, files: [...(slot.files ?? []), file], at: Date.now() })
@@ -947,12 +951,14 @@ export function setSendAfterEnhance(on: boolean): void {
 
 /** Runs what a notice's button stands for (state.ts: NoticeAction). */
 export async function runNoticeAction(action: NoticeAction): Promise<void> {
-  // The composer is in use (a run, a send): what the button would do waits, and says so.
+  // The composer is in use (a run, a send): what the button would do waits, and says so. An Undo is
+  // offered again with it: what it brings back is nowhere else.
   if (action.kind !== 'history.restore' && inUse()) {
-    set(notice, { tone: 'warning', text: t('Something is still running here. Try again when it has finished.') })
+    const again = action.kind === 'composer.restore' ? { action: undoButton(action.id) } : {}
+    set(notice, { tone: 'warning', text: t('Something is still running here. Try again when it has finished.'), ...again })
     return
   }
-  if (action.kind === 'composer.restore') restoreComposer()
+  if (action.kind === 'composer.restore') restoreComposer(action.id)
   else if (action.kind === 'send.anyway') await sendTo(action.terminalId, action.text, true)
   else if (action.kind === 'send.again') await sendTo(action.terminalId, action.text, false)
   else {
@@ -994,22 +1000,62 @@ export async function exportHistory(): Promise<void> {
   await saveFile(exportName('history'), historyMarkdown(entries))
 }
 
-/** What the composer held before a history entry was opened in it, and in which project: for Undo. */
-let beforeReuse: { slot: Slot; key: string | null } | null = null
+/**
+ * What a notice's Undo puts back, by the id its button carries: what the composer held before a
+ * history entry was opened in it, or before its result was cleared or moved up. Of this project's
+ * composer only: a composer never moves to another project (switchWorkspace forgets them).
+ */
+type Undo = { id: string; back: Partial<Slot>; resultFor: string | null }
+const MAX_UNDOS = 5
+let undos: Undo[] = []
+/** The history entry in the composer as it was opened, and the Undo that holds the person's own text from before it (null: there was none). */
+let opened: { draft: string; result: string; undo: string | null } | null = null
 
-function restoreComposer(): void {
-  const kept = beforeReuse
-  beforeReuse = null
-  // Only in the project it was taken in: a composer never moves to another project.
-  if (!kept || kept.key !== read(workspaceKey)) return
-  put(draft, kept.slot.draft)
-  put(result, kept.slot.result)
-  put(lastRun, kept.slot.lastRun)
-  put(contextShown, kept.slot.contextShown)
-  put(contextNotes, kept.slot.contextNotes)
-  put(excluded, kept.slot.excluded)
-  put(files, kept.slot.files ?? [])
-  set(resultFor, null)
+function keepForUndo(back: Partial<Slot>): string {
+  const id = newId('undo')
+  undos = [...undos, { id, back, resultFor: read(resultFor) }].slice(-MAX_UNDOS)
+  return id
+}
+
+const undoButton = (id: string) => ({ label: t('Undo'), run: { kind: 'composer.restore' as const, id } })
+
+function forgetUndo(): void {
+  undos = []
+  opened = null
+}
+
+function restoreComposer(id: string): void {
+  const kept = undos.find((entry) => entry.id === id)
+  if (!kept) return
+  undos = undos.filter((entry) => entry !== kept)
+  if (opened?.undo === id) opened = null
+  // What was not taken away stays as it is now.
+  const slot = { ...snapshot(), ...kept.back }
+  put(draft, slot.draft)
+  put(result, slot.result)
+  put(lastRun, slot.lastRun)
+  put(contextShown, slot.contextShown)
+  put(contextNotes, slot.contextNotes)
+  put(excluded, slot.excluded)
+  put(files, slot.files ?? [])
+  set(resultFor, kept.resultFor)
+  // Files that were on their way to this prompt when it was put away come to it again.
+  set(uploads, read(uploads).map((entry) => (entry.undo === id ? { id: entry.id, name: entry.name, home: entry.home } : entry)))
+}
+
+/** Clear, above the result. An edited result is in no history, so the notice offers Undo. */
+export function clearResult(): void {
+  const undo = keepForUndo({ result: read(result), lastRun: read(lastRun) })
+  put(result, '')
+  set(notice, { tone: 'neutral', text: t('Enhanced prompt cleared.'), action: undoButton(undo) })
+}
+
+/** Refine: the enhanced prompt becomes the request, to enhance it again. The notice's Undo brings the person's own request back. */
+export function refineResult(): void {
+  const undo = keepForUndo({ draft: read(draft), result: read(result), lastRun: read(lastRun) })
+  put(draft, read(result))
+  put(result, '')
+  set(notice, { tone: 'neutral', text: t('The enhanced prompt took the place of your request.'), action: undoButton(undo) })
 }
 
 /**
@@ -1017,9 +1063,18 @@ function restoreComposer(): void {
  * Undo; an entry written in another project says so, since it is about to be sent in this one.
  */
 export function reuse(entry: HistoryEntry): void {
+  // A run that still waits for a file was asked for with the prompt that is put away now.
+  takeBack()
   const had = snapshot()
-  const replaced = !isEmpty(had) && (had.draft !== entry.original || had.result !== entry.enhanced || read(files).length > 0 || had.excluded.length > 0)
-  beforeReuse = replaced ? { slot: had, key: read(workspaceKey) } : null
+  const coming = uploadsTo(read(workspaceKey))
+  const attached = read(files).length > 0 || coming.length > 0
+  const replaced = (!isEmpty(had) || attached) && (had.draft !== entry.original || had.result !== entry.enhanced || attached || had.excluded.length > 0)
+  // One entry opened after another: what is the person's own is what stood there before the first,
+  // as long as they changed nothing of what was opened. An entry itself is in the history.
+  const untouched = opened !== null && had.draft === opened.draft && had.result === opened.result && !attached
+  const undo = untouched ? opened!.undo : replaced ? keepForUndo(had) : null
+  if (undo !== null && coming.length > 0) set(uploads, read(uploads).map((upload) => (coming.includes(upload) ? { ...upload, undo } : upload)))
+  opened = { draft: entry.original, result: entry.enhanced, undo }
   put(draft, entry.original)
   put(result, entry.enhanced)
   // What the composer showed about its last run was about another prompt, and so were the items
@@ -1036,11 +1091,11 @@ export function reuse(entry: HistoryEntry): void {
   const here = read(projectName)
   const elsewhere = entry.project && entry.project !== here ? entry.project : null
   set(resultFor, elsewhere ? null : entry.original.trim())
-  if (!elsewhere && !replaced) return
+  if (!elsewhere && undo === null) return
   set(notice, {
     tone: elsewhere ? 'warning' : 'neutral',
     text: elsewhere ? t('This prompt was written in {name}: read it before you send it here.', { name: elsewhere }) : t('Opened from the history. What the composer held was replaced.'),
-    ...(replaced ? { action: { label: t('Undo'), run: { kind: 'composer.restore' as const } } } : {})
+    ...(undo !== null ? { action: undoButton(undo) } : {})
   })
 }
 
@@ -1336,7 +1391,7 @@ export async function clearData(what: 'history' | 'catalogs' | 'all'): Promise<v
       set(capabilitiesKnown, false)
       set(pickedTrigger, null)
       set(toolkits, [])
-      beforeReuse = null
+      forgetUndo()
       forgetSaved()
     }
     set(confirmWipe, false)
